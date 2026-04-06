@@ -1,0 +1,420 @@
+# agent/agent_mcp.py
+"""
+ChatSUMO Agent (MCP client side)
+
+Responsibilities:
+- Call the Planner to decide the next action (BUILD_NET / BUILD_ROUTES / RUN / ANALYZE / MODIFY / STOP)
+- Call MCP tools through MCPUplink (tools exposed by Providers implemented with FastMCP/the official SDK)
+- Update state (artifacts / KPI / history)
+- Run to completion (with a max-step safety limit)
+
+Dependencies:
+- agent/state.py: AgentState, StepRecord, KPI
+- agent/mcp_uplink.py: MCPUplink (provides .call(tool, args) -> dict)
+- agent/llm_planner.py: decide_next_action(llm, state) -> dict
+"""
+
+from __future__ import annotations
+import os
+import inspect
+import asyncio
+from typing import Optional, Dict, Any
+
+from agent.state import AgentState, StepRecord, KPI
+from agent.llm_planner import decide_next_action
+from agent.event_planner import TrafficEventPlannerAgent
+
+
+class ChatSUMOAgentMCP:
+    """
+    ChatSUMO Agent (calls Providers through MCP)
+    - mcp: MCPUplink instance (already connected and indexed by tool)
+    - llm: optional real LLM handle (passed to the planner); if omitted, a rule-based placeholder planner is used
+    """
+
+    def __init__(self, mcp, llm: Any | None = None) -> None:
+        self.mcp = mcp
+        self.llm = llm
+        self.event_planner = TrafficEventPlannerAgent()
+
+    def _should_pause_for_user(self, obs) -> bool:
+        return isinstance(obs, dict) and obs.get("requires_user_input") is True
+    
+    async def step(self, state: AgentState) -> None:
+        """
+        Execute one "plan -> call -> observe -> record" step.
+        """
+        # 1) Let the Planner decide.
+        plan = self.event_planner.decide_next_action(state)
+        if plan is None:
+            plan = decide_next_action(self.llm, state)
+        if inspect.isawaitable(plan):          # Support async planners.
+            plan = await plan                  # <- Important
+        plan: Dict[str, Any] = plan or {}
+
+        raw: str = plan.get("raw", "")
+        action: str = plan.get("action", "STOP")
+        params: Dict[str, Any] = plan.get("params", {}) or {}
+        reason: str = plan.get("reason", "")
+        decision = plan.get("decision", {}) or {}
+        
+        # # Print the planner's decision before executing each step.
+        print(f"[planner] raw={raw} | params={params}")
+
+        ws = state.workspace
+        os.makedirs(ws, exist_ok=True)
+
+        obs: str = ""
+        kpi: Optional[KPI] = None
+        
+        try:
+            # 2) Call MCP tools according to the chosen action.
+            if action == "BUILD_NET":
+                net_path, attempts = await self._action_build_net(ws, params)
+                state.artifacts.net = net_path
+                obs = {"net": net_path, "attempts": attempts, "status": "ok"}
+
+            elif action == "BUILD_ROUTES":
+                if not state.artifacts.net:
+                    raise RuntimeError("BUILD_ROUTES requires an existing net first")
+                rou_path, cfg_path = await self._action_build_routes_and_cfg(
+                    ws, state, params
+                )
+                state.artifacts.routes = rou_path
+                state.artifacts.cfg = cfg_path
+                obs = f"routes -> {rou_path}; cfg -> {cfg_path}"
+                
+            elif action == "RUN":
+                if not state.artifacts.cfg:
+                    raise RuntimeError("RUN requires an existing cfg first")
+                run_info = await self._action_run(state, params)
+                obs = run_info
+
+            elif action == "ANALYZE":
+                tripinfo = os.path.join(ws, "tripinfo.xml")
+                mean_speed = await self._action_analyze_mean_speed(tripinfo)
+                kpi = KPI(mean_speed=mean_speed)
+                obs = f"KPI mean_speed={mean_speed:.3f}"
+            
+            elif action == "MODIFY":
+                # You can extend more modify capabilities here as needed
+                # (requires a sumo-traci provider):
+                # - tls_set_program
+                # - edge_set_speed
+                # - remove_edge
+                print(f"[agent] MODIFY with params={params}")
+                modification = await self._action_modify(params, state)
+                obs = modification
+            
+            if kpi:
+                state.last_kpi = kpi
+                last = state.context.get("last_mean_speed")
+                state.context["last_mean_speed"] = kpi.mean_speed
+                if last is not None and abs(kpi.mean_speed - last) < 0.5:
+                    # Append a STOP record.
+                    state.last_kpi = kpi
+                    state.history.append(StepRecord(
+                        thought="KPI CONVERGED",
+                        action="STOP", params={}, observation="delta<0.5s", kpi=kpi
+                    ))
+                    return
+
+            elif action == "STOP":
+                obs = "stopped by planner"
+
+            # else:
+            #     obs = f"unknown action: {action}"
+
+        except Exception as e:
+            obs = f"ERROR: {e}"
+
+        # 3) Write to history.
+        if self._should_pause_for_user(obs):
+            # Do not continue with any fallback / next step here.
+            # Just record the observation so the outer run loop can see a "paused" state.
+            state.history.append(StepRecord(
+                thought = "awaiting_user_input",
+                action="STOP",
+                params=params,
+                observation=obs,
+                kpi=None
+            ))
+            return state
+
+        state.history.append(StepRecord(thought = reason, action=action, params=params, observation=obs, kpi=kpi))
+        return state
+
+
+    async def run_until_done(
+        self, state: AgentState, max_steps: int = 10
+    ) -> AgentState:
+        """
+        Run step() repeatedly until STOP or the max step limit is reached.
+        """
+        for _ in range(max_steps):
+            await self.step(state)
+            if state.history and state.history[-1].action == "STOP":
+                break
+        return state
+
+    # -------------------------
+    # Private action handlers (invoked through MCP)
+    # -------------------------
+
+    async def _action_build_net(self, out_dir: str, params: Dict[str, Any]) -> tuple[str, int]:
+        """
+        Build a network (prefer OSM, otherwise roundabout).
+        Required MCP tools:
+          - build_net_from_osm(osm_path, out_dir) -> {net}
+          - or build_net_from_roundabout(radius, lanes, out_dir) -> {net}
+        """
+        typ = params.get("type", "build_from_realworld")
+        last_res: Dict[str, Any] = {}
+
+        for attempt in range(1, 4):
+            if typ == "roundabout":
+                radius = int(params.get("radius", 35))
+                lanes = int(params.get("lanes", 1))
+                res = await self.mcp.call(
+                    "build_net_from_roundabout",
+                    {"radius": radius, "lanes": lanes, "out_dir": out_dir},
+                )
+            else:
+                city_name = params.get("city_name", "UnknownCity")
+                volume = int(params.get("volume"))
+                distance_miles = float(params.get("distance_miles"))
+                print(
+                    f"[agent] Building net from OSM for city={city_name}, "
+                    f"volume={volume}, distance_miles={distance_miles}, attempt={attempt}"
+                )
+                res = await self.mcp.call(
+                    "build_from_realworld",
+                    {
+                        "city_name": city_name,
+                        "volume": volume,
+                        "distance_miles": distance_miles,
+                        "out_dir": out_dir,
+                    },
+                )
+
+            last_res = res or {}
+            net = last_res.get("net") or (last_res.get("artifacts") or {}).get("net")
+            if net and os.path.isfile(net):
+                return net, attempt
+
+        missing_net = last_res.get("net")
+        raise RuntimeError(
+            f"BUILD_NET failed after 3 attempts: network file not found: {missing_net or last_res}"
+        )
+
+    async def _action_build_routes_and_cfg(
+        self, out_dir: str, state: AgentState, params: Dict[str, Any]
+    ) -> tuple[str, str]:
+        """
+        Builds routes (Random OR Flow) and then generates the SUMO configuration.
+        """
+        mode = params.get("mode", "random")  # Default to 'random' if not specified
+        routes_path = ""
+
+        # --- OPTION A: Specific Traffic Flow ---
+        if mode == "flow":
+            from_edge = params.get("from_edge")
+            to_edge = params.get("to_edge")
+            vph = int(params.get("vph", 1000))
+            
+            if not from_edge or not to_edge:
+                raise ValueError("Mode 'flow' requires 'from_edge' and 'to_edge' parameters.")
+
+            # Call your new Traffic Generator Provider
+            # (Ensure 'provider_traffic_generator.py' is added to PROVIDERS in app_chat.py)
+            res_flow = await self.mcp.call(
+                "generate_flow_route",
+                {
+                    "net_path": state.artifacts.net,
+                    "from_edge": from_edge,
+                    "to_edge": to_edge,
+                    "vph": vph,
+                    "route_output_path": out_dir
+                }
+            )
+            if res_flow.get("success") is False:
+                raise RuntimeError(f"Flow generation failed: {res_flow.get('error')}")
+            
+            routes_path = os.path.join(out_dir, "routes.rou.xml")
+            print(f"[agent] Generated specific flow routes: {routes_path}")
+
+        # --- OPTION B: Random Background Traffic (Default) ---
+        else:
+            flows = int(params.get("flows", 800))
+            period = int(params.get("period", 3600))
+            
+            # Call the existing Random Builder Provider
+            res_rou = await self.mcp.call(
+                "build_routes_random",
+                {
+                    "net": state.artifacts.net,
+                    "flows": flows,
+                    "period": period,
+                    "out_dir": out_dir,
+                },
+            )
+            routes_path = res_rou.get("routes")
+            if not routes_path:
+                raise RuntimeError(f"Random route generation failed: {res_rou}")
+            print(f"[agent] Generated random routes: {routes_path}")
+
+        # --- COMMON STEP: Write the .sumocfg file ---
+        # This ensures that whether we used Random or Flow, we get a valid config to RUN.
+        net_abs = os.path.abspath(state.artifacts.net)
+        rou_abs = os.path.abspath(routes_path)
+        tripinfo_abs = os.path.abspath(os.path.join(out_dir, "tripinfo.xml"))
+
+        res_cfg = await self.mcp.call(
+            "write_sumocfg",
+            {
+                "net": net_abs,
+                "routes": rou_abs,
+                "options": {"tripinfo_output": tripinfo_abs},
+            },
+        )
+        cfg = res_cfg.get("cfg")
+        if not cfg:
+            raise RuntimeError(f"WRITE_CFG failed: {res_cfg}")
+
+        return routes_path, cfg
+
+    async def _action_run(
+        self, state: AgentState, params: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """
+        Run the simulation.
+        Required MCP tools:
+          - run(cfg_path, gui, step_limit, outputs) -> {artifacts: {...}}
+        """
+        step_limit = int(params.get("steps", 1800))
+        gui = bool(params.get("gui", True))
+        res_run = await self.mcp.call(
+            "run",
+            {
+                "cfg_path": state.artifacts.cfg,
+                "gui": gui,
+                "step_limit": step_limit,
+                "outputs": ["tripinfo"],
+                "event_specs": state.context.get("pending_event_specs") or [],
+            },
+            timeout=max(600.0, float(step_limit) * 0.5),  # Increase if needed.
+        )
+        state.context["last_run"] = res_run
+        state.context["pending_event_specs"] = []
+        return res_run
+
+    async def _action_analyze_mean_speed(self, tripinfo_path: str) -> float:
+        """
+        Read mean speed.
+        Required MCP tools:
+          - tripinfo_mean_speed(path) -> {value: float}
+        """
+        res = await self.mcp.call("tripinfo_mean_speed", {"path": tripinfo_path})
+        val = res.get("value")
+        if val is None:
+            raise RuntimeError(f"ANALYZE failed: {res}")
+        return float(val)
+
+    async def _action_modify(self, params: Dict[str, Any], state: AgentState) -> str:
+        """
+        Modify the scenario (example operations based on sumo-traci).
+        Supported MCP tools depend on your provider_sumo_traci.py implementation:
+          - tls_set_program(tls_id, program_xml) -> {}
+          - edge_set_speed(edge_id, vmax) -> {}
+          - veh_reroute(vehicle_ids[], via_edges[]) -> {}
+        """
+        # Decide the concrete operation from params.route; this is a simple dispatch example.
+        op = params.get(
+            "op"
+        )  # e.g. "edge_set_speed" / "tls_set_program" / "remove_edge"
+        if not op:
+            return "modify: no-op (no 'op' provided)"
+
+        if op == "edge_set_speed":
+            # Required parameters: edge_id, vmax
+            edge_id = params.get("edge_id")
+            vmax = params.get("vmax")
+            if not edge_id or vmax is None:
+                raise ValueError("edge_set_speed requires edge_id and vmax")
+            await self.mcp.call(
+                "edge_set_speed", {"edge_id": edge_id, "vmax": float(vmax)}
+            )
+            return f"edge_set_speed({edge_id} -> {vmax})"
+
+        if op == "tls_set_program":
+            tls_id = params.get("tls_id")
+            program_xml = params.get("program_xml")
+            if not tls_id or not program_xml:
+                raise ValueError("tls_set_program requires tls_id and program_xml")
+            await self.mcp.call(
+                "tls_set_program", {"tls_id": tls_id, "program_xml": program_xml}
+            )
+            return f"tls_set_program({tls_id})"
+
+        if op == "remove_edge":
+            edge_id = params.get("edge_id")
+            volume = int(params.get("volume", 800))
+            if not edge_id:
+                raise ValueError("remove_edge requires edge_id")
+            print(state.artifacts.net)
+            res = await self.mcp.call(
+                "remove_edge",
+                {"net_path": state.artifacts.net, "edge_id": edge_id, "volume": volume}
+            )
+            return res
+
+        if op == "inject_leading_vehicle_slowdown":
+            road_name = params.get("road_name")
+            edge_id = params.get("edge_id")
+            trigger_time_s = params.get("trigger_time_s")
+            duration_s = params.get("duration_s")
+            target_speed_mps = params.get("target_speed_mps", 0.2)
+            if not edge_id:
+                raise ValueError("inject_leading_vehicle_slowdown requires edge_id")
+            if trigger_time_s is None or duration_s is None:
+                raise ValueError(
+                    "inject_leading_vehicle_slowdown requires trigger_time_s and duration_s"
+                )
+
+            event_spec = {
+                "type": "leading_vehicle_slowdown",
+                "road_name": str(road_name or edge_id),
+                "edge_id": str(edge_id),
+                "trigger_time_s": float(trigger_time_s),
+                "duration_s": float(duration_s),
+                "target_speed_mps": float(target_speed_mps),
+            }
+            pending_specs = list(state.context.get("pending_event_specs") or [])
+            pending_specs.append(event_spec)
+            state.context["pending_event_specs"] = pending_specs
+            state.pending_modification = True
+            state.last_mod_op = op
+            state.last_mod_target = str(edge_id)
+            return {
+                "status": "scheduled",
+                "event": event_spec,
+                "message": (
+                    f"Scheduled slowdown on selected edge {edge_id} at "
+                    f"{trigger_time_s}s for {duration_s}s"
+                ),
+            }
+
+        # Unknown modification operation.
+        return f"modify: unknown op '{op}'"
+
+    async def _maybe_confirm(self, question: str) -> None:
+        """
+        Uses optional self.confirm(question)->bool (async or sync).
+        If confirm hook not installed, proceed silently.
+        """
+        confirm_fn = getattr(self, "confirm", None)
+        if confirm_fn is None:
+            return
+        ok = await confirm_fn(question) if asyncio.iscoroutinefunction(confirm_fn) else confirm_fn(question)
+        if not ok:
+            raise RuntimeError("User declined the step.")

@@ -1,0 +1,54 @@
+# Python cache and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.codex
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+.codex/
+
+# Environment and local config
+.env
+.env.*
+
+# Streamlit local state
+.streamlit/secrets.toml
+
+# Project runtime outputs
+runs/
+saved_simulation/
+providers/cache/
+*.log
+*.out
+
+# SUMO-generated artifacts
+*.net.xml
+*.rou.xml
+*.sumocfg
+*.trip.xml
+*.tripinfo.xml
+*.add.xml
+*.edgedata.xml
+*.osm.xml
+
+# Images and archives generated during runs
+*.png
+*.zip

@@ -1,0 +1,1134 @@
+# app_chat.py
+import os, json, asyncio, logging, sys, time, shutil
+import streamlit as st
+from pathlib import Path
+import xml.etree.ElementTree as ET
+import plotly.graph_objects as go
+
+# === Project-local modules (rename according to your path layout) ===
+from agent.state import AgentState, KPI
+from agent.mcp_uplink import MCPUplink
+from agent.agent_mcp import ChatSUMOAgentMCP
+# from agent.policy import PolicyEngine
+from mcp import StdioServerParameters
+
+logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+
+WORKSPACE = Path("./runs/session_chat")
+SAVED_SIMULATIONS_DIR = Path("./saved_simulation")
+
+# ---- Providers (kept consistent with run_demo_mcp.py) ----
+def _normalize_sumo_home(raw_path: str | None) -> str | None:
+    if not raw_path:
+        return None
+
+    raw = raw_path.strip()
+    if not raw:
+        return None
+
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = (Path.cwd() / path).resolve()
+    else:
+        path = path.resolve()
+
+    if path.name in {"sumo", "sumo-gui"} and path.parent.name == "bin":
+        return str(path.parent.parent)
+    if path.name in {"bin", "tools"}:
+        return str(path.parent)
+    return str(path)
+
+
+def _build_sumo_environment() -> tuple[dict[str, str], str | None, str | None]:
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    configured_home = _normalize_sumo_home(st.session_state.get("sumo_home_input"))
+    if not configured_home:
+        return env, None, None
+
+    sumo_home = Path(configured_home)
+    if not sumo_home.exists():
+        return env, None, f"SUMO path does not exist: {sumo_home}"
+
+    bin_dir = sumo_home / "bin"
+    tools_dir = sumo_home / "tools"
+    if not bin_dir.exists() and not tools_dir.exists():
+        return env, None, (
+            f"`{sumo_home}` does not look like a SUMO installation. "
+            "Expected `bin/` or `tools/` inside that directory."
+        )
+
+    env["SUMO_HOME"] = str(sumo_home)
+
+    if bin_dir.exists():
+        path_entries = [str(bin_dir), env.get("PATH", "")]
+        env["PATH"] = os.pathsep.join(entry for entry in path_entries if entry)
+
+    if tools_dir.exists():
+        pythonpath_entries = [str(tools_dir), env.get("PYTHONPATH", "")]
+        env["PYTHONPATH"] = os.pathsep.join(entry for entry in pythonpath_entries if entry)
+        if str(tools_dir) not in sys.path:
+            sys.path.append(str(tools_dir))
+
+    os.environ["SUMO_HOME"] = str(sumo_home)
+    if bin_dir.exists():
+        os.environ["PATH"] = env["PATH"]
+    if tools_dir.exists():
+        os.environ["PYTHONPATH"] = env["PYTHONPATH"]
+
+    return env, str(sumo_home), None
+
+
+def stdio_params(pyfile: str) -> StdioServerParameters:
+    env, _, _ = _build_sumo_environment()
+    return StdioServerParameters(
+        command=sys.executable,
+        args=[pyfile],
+        cwd=os.getcwd(),
+        env=env,
+    )
+
+def _reset_run_workspace(path: str = "./runs/session_chat") -> None:
+    """Delete previous run artifacts and recreate the workspace dir."""
+    try:
+        if os.path.exists(path):
+            shutil.rmtree(path, ignore_errors=True)
+        os.makedirs(path, exist_ok=True)
+        logging.info("Workspace reset: %s", path)
+    except Exception as e:
+        logging.warning("Failed to reset workspace %s: %s", path, e)
+
+def _build_providers() -> list[StdioServerParameters]:
+    return [
+        stdio_params("providers/provider_sumo_builder.py"),
+        stdio_params("providers/provider_sumo_runner.py"),
+        stdio_params("providers/provider_metrics.py"),
+        stdio_params("providers/provider_sumo_modifier.py"),
+        stdio_params("providers/provider_traffic_generator.py"),
+    ]
+
+
+FALLBACK_TOOL_MAP = {
+    "build_net_from_realworld": 0,
+    "build_net_from_roundabout": 0,
+    "build_routes_random": 0,
+    "write_sumocfg": 0,
+    "run": 1,
+    "tripinfo_mean_speed": 2,
+    "tripinfo_travel_time_summary": 2,
+    "emissions_total": 2,
+    "edgedata_density_summary": 2,
+    "edge_set_speed": 3,
+    "tls_apply_program": 3,
+    "cfg_add_additional": 3,
+    "generate_flow_route": 5,
+}
+
+# ---- Convert each step into a human-readable narration ----
+def narrate_step(action: str, params: dict, observation, kpi: KPI | None) -> str:
+    a = action.upper()
+    if a == "BUILD_NET":
+        if isinstance(observation, dict):
+            net_path = observation.get("net", "OK")
+            attempts = observation.get("attempts")
+            if attempts:
+                return f"✅ Network file built: `{net_path}` (attempt {attempts}/3)."
+            return f"✅ Network file built: `{net_path}`."
+        return f"✅ Network file built: `{observation}`."
+    if a == "BUILD_ROUTES":
+        return "✅ Generated random routes and wrote the SUMO config."
+    if a == "RUN":
+        if isinstance(observation, dict):
+            event_results = observation.get("event_results") or []
+            if event_results:
+                first = event_results[0]
+                if first.get("status") == "completed":
+                    queue_text = "queue formed" if first.get("queue_formed") else "no clear queue formed"
+                    vehicle_id = (first.get("control_params") or {}).get("selected_vehicle_id") or first.get("vehicle_id")
+                    return (
+                        "▶️ Simulation finished. "
+                        f"Controlled vehicle `{vehicle_id}` on `{first.get('road_name')}`; {queue_text} "
+                        f"(max followers={first.get('max_queue_length', 0)})."
+                    )
+                return f"▶️ Simulation finished. Event status: {first.get('message') or first.get('status')}."
+        return "▶️ Simulation finished. (log saved)"
+    if a == "ANALYZE":
+        ms = (kpi.mean_speed if kpi else None)
+        if ms is not None:
+            return f"📊 Mean speed ≈ {ms:.3f} m/s ({ms*3.6:.1f} km/h)."
+        return "📊 Analyzed results."
+    if a == "MODIFY":
+        # if "patch" in observation:
+        #     p = observation["patch"]
+        #     return f"🔧 Modified edge {p.get('edge_id')}."
+        
+        return f"🔧 Applied a modification {observation}."
+    if a == "STOP":
+        if isinstance(observation, dict) and observation.get("requires_user_input") == True:
+            user_req = observation.get("user_request")
+            instructions = user_req.get("instructions")
+            return f"⚠️ Awaiting your input: {instructions}"
+
+        if isinstance(observation, str):
+            if observation == "stopped by planner":
+                return "✅ Done."
+            return f"ℹ️ {observation}"
+
+        return "✅ Done."
+    return f"ℹ️ {action} finished."
+
+
+def _extract_error_message(observation) -> str | None:
+    if isinstance(observation, str):
+        if observation.startswith("ERROR:"):
+            return observation[len("ERROR:"):].strip()
+        return None
+
+    if isinstance(observation, dict):
+        if observation.get("status") == "error":
+            return str(observation.get("error") or observation.get("message") or "Unknown error")
+        if observation.get("error"):
+            return str(observation["error"])
+
+    return None
+
+
+def _default_dashboard_metrics() -> dict:
+    return {
+        "mean_speed": {"value": "N/A", "delta": None, "raw": None},
+        "travel_time": {"value": "N/A", "delta": None, "raw": None},
+        "co2": {"value": "N/A", "delta": None, "raw": None},
+        "completed_trips": {"value": "N/A", "delta": None, "raw": None},
+    }
+
+
+def _default_scenario_snapshot() -> dict | None:
+    return None
+
+
+def _format_number(value: float) -> str:
+    if float(value).is_integer():
+        return f"{int(value):,}"
+    return f"{value:,.1f}"
+
+
+def _format_delta(current: float | None, previous: float | None, unit: str, decimals: int = 1) -> str | None:
+    if current is None or previous is None:
+        return None
+
+    delta = float(current) - float(previous)
+    sign = "+" if delta > 0 else ""
+    return f"{sign}{delta:.{decimals}f} {unit}"
+
+
+def _metric_unit(metric_key: str) -> str:
+    return {
+        "mean_speed": "m/s",
+        "travel_time": "s",
+        "co2": "t",
+        "completed_trips": "trips",
+    }[metric_key]
+
+
+def _metric_decimals(metric_key: str) -> int:
+    return {
+        "mean_speed": 3,
+        "travel_time": 1,
+        "co2": 3,
+        "completed_trips": 0,
+    }[metric_key]
+
+
+def _build_scenario_snapshot(prompt: str | None = None) -> dict | None:
+    metrics = st.session_state.get("dashboard_metrics", _default_dashboard_metrics())
+    raw_metrics = {
+        key: value.get("raw")
+        for key, value in metrics.items()
+    }
+    if not any(v is not None for v in raw_metrics.values()):
+        return None
+
+    return {
+        "label": prompt or "Scenario",
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "metrics": metrics,
+    }
+
+
+def _render_scenario_compare() -> None:
+    baseline = st.session_state.get("compare_baseline")
+    current = st.session_state.get("latest_scenario")
+    if not baseline or not current:
+        return
+
+    st.markdown("### Scenario Compare")
+    st.caption(
+        f"Baseline: {baseline['label']} ({baseline['timestamp']})  |  "
+        f"Current: {current['label']} ({current['timestamp']})"
+    )
+
+    compare_rows = []
+    metric_labels = {
+        "mean_speed": "Mean speed",
+        "travel_time": "Travel time",
+        "co2": "Total CO2",
+        "completed_trips": "Completed trips",
+    }
+
+    for metric_key, label in metric_labels.items():
+        base_metric = baseline["metrics"].get(metric_key, {})
+        curr_metric = current["metrics"].get(metric_key, {})
+        base_raw = base_metric.get("raw")
+        curr_raw = curr_metric.get("raw")
+
+        diff = _format_delta(
+            curr_raw,
+            base_raw,
+            _metric_unit(metric_key),
+            decimals=_metric_decimals(metric_key),
+        )
+
+        better = "Tie"
+        if base_raw is not None and curr_raw is not None:
+            if metric_key in {"mean_speed", "completed_trips"}:
+                if curr_raw > base_raw:
+                    better = "Current"
+                elif curr_raw < base_raw:
+                    better = "Baseline"
+            else:
+                if curr_raw < base_raw:
+                    better = "Current"
+                elif curr_raw > base_raw:
+                    better = "Baseline"
+
+        compare_rows.append(
+            {
+                "Metric": label,
+                "Baseline": base_metric.get("value", "N/A"),
+                "Current": curr_metric.get("value", "N/A"),
+                "Delta": diff or "N/A",
+                "Better": better,
+            }
+        )
+
+    st.table(compare_rows)
+
+
+async def _refresh_dashboard_metrics(uplink: MCPUplink, state: AgentState) -> None:
+    tripinfo_path = os.path.join(state.workspace, "tripinfo.xml")
+    if not os.path.exists(tripinfo_path):
+        return
+
+    mean_speed_res = await uplink.call("tripinfo_mean_speed", {"path": tripinfo_path})
+    travel_time_res = await uplink.call(
+        "tripinfo_travel_time_summary", {"path": tripinfo_path}
+    )
+    emissions_res = await uplink.call("emissions_total", {"path": tripinfo_path, "unit": "kg"})
+
+    mean_speed = mean_speed_res.get("value")
+    avg_travel_time = travel_time_res.get("avg_travel_time_s")
+    trips_count = travel_time_res.get("count") or emissions_res.get("trips_count")
+    co2_total = (emissions_res.get("totals") or {}).get("CO2_abs")/1000
+    previous_metrics = st.session_state.get("dashboard_metrics", _default_dashboard_metrics())
+
+    previous_mean_speed = previous_metrics.get("mean_speed", {}).get("raw")
+    previous_travel_time = previous_metrics.get("travel_time", {}).get("raw")
+    previous_co2 = previous_metrics.get("co2", {}).get("raw")
+    previous_completed_trips = previous_metrics.get("completed_trips", {}).get("raw")
+
+    st.session_state["dashboard_metrics"] = {
+        "mean_speed": {
+            "value": f"{float(mean_speed):.3f} m/s" if mean_speed is not None else "N/A",
+            "delta": _format_delta(mean_speed, previous_mean_speed, "m/s", decimals=3),
+            "raw": float(mean_speed) if mean_speed is not None else None,
+        },
+        "travel_time": {
+            "value": f"{float(avg_travel_time):.1f} s" if avg_travel_time is not None else "N/A",
+            "delta": _format_delta(avg_travel_time, previous_travel_time, "s", decimals=1),
+            "raw": float(avg_travel_time) if avg_travel_time is not None else None,
+        },
+        "co2": {
+            "value": f"{float(co2_total):.3f} t" if co2_total is not None else "N/A",
+            "delta": _format_delta(co2_total, previous_co2, "t", decimals=3),
+            "raw": float(co2_total) if co2_total is not None else None,
+        },
+        "completed_trips": {
+            "value": _format_number(float(trips_count)) if trips_count is not None else "N/A",
+            "delta": _format_delta(trips_count, previous_completed_trips, "trips", decimals=0),
+            "raw": float(trips_count) if trips_count is not None else None,
+        },
+    }
+
+
+def render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_trips_slot) -> None:
+    metrics = st.session_state.get("dashboard_metrics", _default_dashboard_metrics())
+    mean_speed_slot.metric(
+        "Mean speed",
+        metrics["mean_speed"]["value"],
+        metrics["mean_speed"]["delta"],
+    )
+    travel_time_slot.metric(
+        "Travel time",
+        metrics["travel_time"]["value"],
+        metrics["travel_time"]["delta"],
+    )
+    co2_slot.metric(
+        "Total CO2",
+        metrics["co2"]["value"],
+        metrics["co2"]["delta"],
+    )
+    completed_trips_slot.metric(
+        "Completed trips",
+        metrics["completed_trips"]["value"],
+        metrics["completed_trips"]["delta"],
+    )
+
+
+def _stage_label(action: str | None) -> tuple[str, float]:
+    mapping = {
+        "BUILD_NET": ("Building network", 0.25),
+        "BUILD_ROUTES": ("Generating routes", 0.45),
+        "RUN": ("Running simulation", 0.70),
+        "ANALYZE": ("Analyzing results", 0.90),
+        "MODIFY": ("Applying modification", 0.55),
+        "STOP": ("Finishing up", 1.0),
+    }
+    return mapping.get(action or "", ("Preparing run", 0.10))
+
+
+def render_loading_status(status_slot, stage: str, detail: str = "", progress: float = 0.0, tone: str = "info") -> None:
+    with status_slot.container():
+        st.markdown("### Current Step")
+        progress = max(0.0, min(1.0, progress))
+        st.progress(progress)
+        message = f"**{stage}**"
+        if detail:
+            message += f"  \n{detail}"
+
+        if tone == "error":
+            st.error(message)
+        elif tone == "success":
+            st.success(message)
+        else:
+            st.info(message)
+
+
+def _log_tti_event(tti_log: list[dict], t0: float, ev_type: str, **kwargs) -> None:
+    tti_log.append({
+        "ts": time.time(),
+        "t_rel": time.time() - t0,
+        "type": ev_type,
+        **kwargs,
+    })
+
+
+def _get_or_create_agent_state(user_text: str) -> AgentState:
+    if "agent_state" not in st.session_state:
+        st.session_state.agent_state = AgentState.create(
+            goal=user_text, workspace="./runs/session_chat"
+        )
+    state: AgentState = st.session_state.agent_state
+    state.goal = user_text
+    return state
+
+
+def _sync_selected_edge_to_state(state: AgentState) -> None:
+    selected_edge = st.session_state.get("selected_edge")
+    if isinstance(selected_edge, dict) and selected_edge.get("edge_id"):
+        state.context["selected_edge"] = {
+            "edge_id": selected_edge.get("edge_id"),
+            "edge_name": selected_edge.get("edge_name"),
+            "lanes": selected_edge.get("lanes"),
+            "speed_limit": selected_edge.get("speed_limit"),
+            "net_path": selected_edge.get("net_path"),
+        }
+    else:
+        state.context.pop("selected_edge", None)
+
+
+def _record_step_error(error_message: str, progress: float, status_slot) -> None:
+    st.session_state["last_run_failed"] = True
+    st.session_state["last_run_error"] = error_message
+    render_loading_status(
+        status_slot,
+        "Run failed",
+        error_message,
+        progress,
+        tone="error",
+    )
+    with st.chat_message("assistant"):
+        st.error(f"ChatSUMO stopped because of an error: {error_message}")
+    st.session_state.history.append(
+        ("assistant", f"**Error:** {error_message}")
+    )
+
+
+def _render_step_update(rec, status_slot) -> tuple[str, float]:
+    action = rec.action
+    reason = rec.thought or ""
+    stage, progress = _stage_label(action)
+    render_loading_status(status_slot, stage, reason, progress)
+
+    with st.chat_message("assistant"):
+        st.markdown(f"**Planner** -> `{action}` · {reason}")
+
+    return action, progress
+
+
+def _persist_tti_log(state: AgentState, tti_log: list[dict]) -> None:
+    tti_path = Path(state.workspace) / "tti_log.json"
+    with open(tti_path, "w") as f:
+        json.dump(tti_log, f, indent=2)
+
+
+async def _run_agent_steps(agent: ChatSUMOAgentMCP, state: AgentState, status_slot, tti_log: list[dict], t0: float, max_steps: int = 8) -> None:
+    for _ in range(max_steps):
+        _log_tti_event(tti_log, t0, "action_start")
+        await agent.step(state)
+
+        if not state.history:
+            raise RuntimeError("Agent step completed without producing a history record.")
+
+        rec = state.history[-1]
+        _log_tti_event(tti_log, t0, "action_end", action=rec.action)
+
+        action, progress = _render_step_update(rec, status_slot)
+
+        error_message = _extract_error_message(rec.observation)
+        if error_message:
+            _record_step_error(error_message, progress, status_slot)
+            break
+
+        message = narrate_step(action, rec.params or {}, rec.observation, rec.kpi)
+        with st.chat_message("assistant"):
+            st.markdown(message)
+
+        _persist_tti_log(state, tti_log)
+
+        if action == "STOP":
+            break
+
+
+async def _finalize_chat_turn(uplink: MCPUplink, state: AgentState, user_text: str, status_slot) -> None:
+    if not st.session_state.get("last_run_failed", False):
+        await _refresh_dashboard_metrics(uplink, state)
+        latest_snapshot = _build_scenario_snapshot(user_text)
+        if latest_snapshot:
+            st.session_state["latest_scenario"] = latest_snapshot
+        render_loading_status(status_slot, "Run complete", "Artifacts and KPIs are ready.", 1.0, tone="success")
+
+
+# ---- One complete turn: from user language to execution and reply ----
+async def chat_turn(user_text: str, status_slot):
+    tti_log = []
+    t0 = time.time()
+    st.session_state["last_run_failed"] = False
+    st.session_state["last_run_error"] = None
+    render_loading_status(status_slot, "Connecting to providers", "Starting ChatSUMO run...", 0.05)
+    _log_tti_event(tti_log, t0, "user_input", text=user_text)
+    
+    try:
+        providers = _build_providers()
+        async with MCPUplink(providers, fallback_tool_map=FALLBACK_TOOL_MAP) as uplink:
+            state = _get_or_create_agent_state(user_text)
+            _sync_selected_edge_to_state(state)
+            agent = ChatSUMOAgentMCP(uplink, llm=None)
+            await _run_agent_steps(agent, state, status_slot, tti_log, t0)
+            await _finalize_chat_turn(uplink, state, user_text, status_slot)
+    except Exception as e:
+        logging.exception("chat_turn failed: %s", e)
+        st.session_state["last_run_failed"] = True
+        st.session_state["last_run_error"] = str(e)
+        render_loading_status(status_slot, "Run failed", str(e), 1.0, tone="error")
+        with st.chat_message("assistant"):
+            st.error(f"ChatSUMO stopped because of an error: {e}")
+        st.session_state.history.append(("assistant", f"**Error:** {e}"))
+
+def _net_from_cfg(cfg_path: str) -> str | None:
+    """Return absolute path to the net file referenced by a .sumocfg."""
+    cfg_abs = os.path.abspath(cfg_path)
+    root = ET.parse(cfg_abs).getroot()
+    netfile_el = root.find(".//net-file")
+    if netfile_el is None:
+        return None
+    rel = netfile_el.get("value", "").strip()
+    return os.path.abspath(os.path.join(os.path.dirname(cfg_abs), rel))
+
+
+def _parse_edge_mean_speeds(edgedata_path: str) -> dict[str, float]:
+    if not edgedata_path or not os.path.exists(edgedata_path):
+        return {}
+
+    root = ET.parse(edgedata_path).getroot()
+    speed_by_edge: dict[str, list[float]] = {}
+
+    for interval in root.findall("interval"):
+        for edge in interval.findall("edge"):
+            edge_id = edge.get("id")
+            speed_raw = edge.get("speed")
+            if not edge_id or speed_raw is None:
+                continue
+            try:
+                speed = float(speed_raw)
+            except (TypeError, ValueError):
+                continue
+            speed_by_edge.setdefault(edge_id, []).append(speed)
+
+    return {
+        edge_id: sum(values) / len(values)
+        for edge_id, values in speed_by_edge.items()
+        if values
+    }
+
+
+def _speed_color(speed: float | None) -> str:
+    if speed is None:
+        return "#64748b"
+    if speed < 4:
+        return "#dc2626"
+    if speed < 8:
+        return "#f97316"
+    if speed < 12:
+        return "#eab308"
+    if speed < 16:
+        return "#84cc16"
+    return "#22c55e"
+
+
+def _format_edge_selection(properties: dict | None) -> str:
+    if not properties:
+        return "Click a road on the map to view the currently selected edge here."
+
+    speed = properties.get("mean_speed")
+    speed_text = f"{float(speed):.2f} m/s" if speed is not None else "unavailable"
+    return (
+        f"**Selected edge:** `{properties.get('edge_id', '-')}`  \n"
+        f"**Road name:** {properties.get('edge_name') or '-'}  \n"
+        f"**Mean speed:** {speed_text}  \n"
+        f"**Speed limit:** {properties.get('speed_limit', '-')} m/s  \n"
+        f"**Lanes:** {properties.get('lanes', '-')}"
+    )
+
+
+def _extract_edge_selection(map_state: dict | None, edge_lookup: dict[str, dict]) -> dict | None:
+    if not map_state:
+        return None
+
+    feature = map_state.get("last_active_drawing")
+    if isinstance(feature, dict):
+        properties = feature.get("properties")
+        if isinstance(properties, dict) and properties.get("edge_id"):
+            return properties
+
+    tooltip_edge = map_state.get("last_object_clicked_tooltip")
+    if isinstance(tooltip_edge, str):
+        return edge_lookup.get(tooltip_edge)
+
+    popup_edge = map_state.get("last_object_clicked_popup")
+    if isinstance(popup_edge, str):
+        return edge_lookup.get(popup_edge)
+
+    return None
+
+
+def render_clickable_network_map(net_path: str, map_key: str):
+    """
+    Render a clickable Leaflet map for geo-enabled SUMO networks.
+    Returns the currently selected edge properties or None.
+    """
+    try:
+        import folium
+        from streamlit_folium import st_folium
+        from sumolib.net import readNet
+    except Exception as e:
+        raise RuntimeError(
+            "Clickable map requires folium, streamlit-folium, and sumolib."
+        ) from e
+
+    net = readNet(net_path)
+    if not (hasattr(net, "hasGeoProj") and net.hasGeoProj()):
+        raise RuntimeError("Clickable map currently requires a geo-enabled SUMO network.")
+
+    edge_mean_speeds = _parse_edge_mean_speeds(
+        os.path.join(os.path.dirname(net_path), "edgedata.xml")
+    )
+    selected_edge = st.session_state.get("selected_edge")
+    selected_edge_id = None
+    if isinstance(selected_edge, dict) and selected_edge.get("net_path") == os.path.abspath(net_path):
+        selected_edge_id = selected_edge.get("edge_id")
+
+    features = []
+    edge_lookup: dict[str, dict] = {}
+    latitudes = []
+    longitudes = []
+
+    for edge in net.getEdges():
+        if edge.isSpecial() or edge.getFunction() == "internal":
+            continue
+
+        shape = edge.getShape()
+        if not shape:
+            continue
+
+        coords = []
+        for x, y in shape:
+            lon, lat = net.convertXY2LonLat(x, y)
+            coords.append([lon, lat])
+            longitudes.append(lon)
+            latitudes.append(lat)
+
+        if not coords:
+            continue
+
+        mean_speed = edge_mean_speeds.get(edge.getID())
+        properties = {
+            "edge_id": edge.getID(),
+            "edge_name": edge.getName() or "",
+            "mean_speed": round(mean_speed, 2) if mean_speed is not None else None,
+            "speed_limit": round(edge.getSpeed(), 2),
+            "lanes": edge.getLaneNumber(),
+            "color": _speed_color(mean_speed),
+            "selected": edge.getID() == selected_edge_id,
+            "net_path": os.path.abspath(net_path),
+        }
+        edge_lookup[edge.getID()] = properties
+        features.append(
+            {
+                "type": "Feature",
+                "properties": properties,
+                "geometry": {"type": "LineString", "coordinates": coords},
+            }
+        )
+
+    if not features or not latitudes or not longitudes:
+        raise RuntimeError("No geo edges available for interactive selection.")
+
+    fmap = folium.Map(
+        location=[sum(latitudes) / len(latitudes), sum(longitudes) / len(longitudes)],
+        zoom_start=13,
+        tiles="OpenStreetMap",
+        control_scale=True,
+    )
+
+    def _style(feature):
+        props = feature["properties"]
+        is_selected = props.get("selected", False)
+        return {
+            "color": props.get("color", "#64748b"),
+            "weight": 7 if is_selected else 4,
+            "opacity": 1.0 if is_selected else 0.8,
+        }
+
+    folium.GeoJson(
+        {"type": "FeatureCollection", "features": features},
+        style_function=_style,
+        highlight_function=lambda _: {"weight": 8, "color": "#38bdf8", "opacity": 1.0},
+        tooltip=folium.GeoJsonTooltip(
+            fields=["edge_id", "edge_name", "mean_speed", "speed_limit", "lanes"],
+            aliases=["Edge ID", "Road", "Mean speed", "Speed limit", "Lanes"],
+            sticky=True,
+            labels=True,
+        ),
+        popup=folium.GeoJsonPopup(
+            fields=["edge_id"],
+            aliases=["Selected"],
+            labels=True,
+        ),
+        name="network",
+    ).add_to(fmap)
+
+    map_state = st_folium(
+        fmap,
+        key=map_key,
+        use_container_width=True,
+        height=560,
+        returned_objects=[
+            "last_active_drawing",
+            "last_object_clicked_tooltip",
+            "last_object_clicked_popup",
+        ],
+    )
+    return _extract_edge_selection(map_state, edge_lookup)
+
+
+def render_interactive_network_map(net_path: str):
+    """
+    Render an interactive Plotly map from a SUMO .net.xml.
+    Uses lon/lat when geo projection is available; otherwise falls back to XY space.
+    """
+    try:
+        from sumolib.net import readNet
+    except Exception as e:
+        raise RuntimeError("sumolib is required to render the interactive map.") from e
+
+    net = readNet(net_path)
+    edge_mean_speeds = _parse_edge_mean_speeds(
+        os.path.join(os.path.dirname(net_path), "edgedata.xml")
+    )
+    use_geo = hasattr(net, "hasGeoProj") and net.hasGeoProj()
+    traces: dict[str, dict[str, list]] = {}
+    center_x = []
+    center_y = []
+
+    for edge in net.getEdges():
+        if edge.isSpecial() or edge.getFunction() == "internal":
+            continue
+
+        shape = edge.getShape()
+        if not shape:
+            continue
+
+        mean_speed = edge_mean_speeds.get(edge.getID())
+        color = _speed_color(mean_speed)
+        trace = traces.setdefault(color, {"x": [], "y": [], "hover": []})
+
+        speed_text = (
+            f"mean speed: {mean_speed:.2f} m/s<br>"
+            if mean_speed is not None
+            else "mean speed: unavailable<br>"
+        )
+        label = (
+            f"edge: {edge.getID()}<br>"
+            f"name: {edge.getName() or '-'}<br>"
+            f"{speed_text}"
+        ) + (
+            f"speed limit: {edge.getSpeed():.2f} m/s<br>"
+            f"lanes: {edge.getLaneNumber()}"
+        )
+
+        for x, y in shape:
+            if use_geo:
+                lon, lat = net.convertXY2LonLat(x, y)
+                trace["x"].append(lon)
+                trace["y"].append(lat)
+                center_x.append(lon)
+                center_y.append(lat)
+            else:
+                trace["x"].append(x)
+                trace["y"].append(y)
+                center_x.append(x)
+                center_y.append(y)
+            trace["hover"].append(label)
+
+        trace["x"].append(None)
+        trace["y"].append(None)
+        trace["hover"].append(None)
+
+    if not center_x or not center_y:
+        raise RuntimeError("No plottable edges found in the network.")
+
+    if use_geo:
+        fig = go.Figure()
+        for color, trace in traces.items():
+            fig.add_trace(
+                go.Scattermapbox(
+                    lon=trace["x"],
+                    lat=trace["y"],
+                    mode="lines",
+                    line={"width": 3.5, "color": color},
+                    hovertext=trace["hover"],
+                    hoverinfo="text",
+                    showlegend=False,
+                )
+            )
+        fig.update_layout(
+            mapbox={
+                "style": "open-street-map",
+                "center": {"lon": sum(center_x) / len(center_x), "lat": sum(center_y) / len(center_y)},
+                "zoom": 13,
+            },
+            margin={"l": 0, "r": 0, "t": 0, "b": 0},
+            height=520,
+        )
+    else:
+        fig = go.Figure()
+        for color, trace in traces.items():
+            fig.add_trace(
+                go.Scattergl(
+                    x=trace["x"],
+                    y=trace["y"],
+                    mode="lines",
+                    line={"width": 2.5, "color": color},
+                    hovertext=trace["hover"],
+                    hoverinfo="text",
+                    showlegend=False,
+                )
+            )
+        fig.update_layout(
+            margin={"l": 0, "r": 0, "t": 0, "b": 0},
+            height=520,
+            xaxis={"visible": False},
+            yaxis={"visible": False, "scaleanchor": "x", "scaleratio": 1},
+            plot_bgcolor="#0f172a",
+            paper_bgcolor="#0f172a",
+        )
+
+    fig.add_annotation(
+        x=0.01,
+        y=0.02,
+        xref="paper",
+        yref="paper",
+        text="Speed legend: red < 4, orange < 8, yellow < 12, lime < 16, green >= 16 m/s, gray = unavailable",
+        showarrow=False,
+        align="left",
+        font={"size": 11, "color": "#e5e7eb"},
+        bgcolor="rgba(15,23,42,0.85)",
+    )
+
+    return fig
+
+
+def _resolve_preview_net_path(state) -> str | None:
+    cfg_path = "./runs/session_chat/sim.sumocfg"
+    net_path = _net_from_cfg(cfg_path) if cfg_path else None
+    if not net_path or not os.path.exists(net_path):
+        return None
+
+    current_selection = st.session_state.get("selected_edge")
+    if (
+        isinstance(current_selection, dict)
+        and current_selection.get("net_path") != os.path.abspath(net_path)
+    ):
+        st.session_state.selected_edge = None
+
+    return net_path
+
+
+def _render_selected_edge_caption() -> None:
+    selected_edge = st.session_state.get("selected_edge")
+    if selected_edge:
+        edge_id = selected_edge.get("edge_id")
+        st.caption(
+            "You can now submit requests based on the currently selected road. "
+            f"The system will automatically use edge `{edge_id}`. Example: "
+            "`At 300 seconds into the simulation, make the leading vehicle suddenly slow down to an almost complete stop for 20 seconds.`"
+        )
+    else:
+        st.caption("Tip: Click a road first to select the target edge, then submit a traffic-event instruction.")
+
+
+def _render_clickable_preview(net_path: str) -> None:
+    st.markdown("**Interactive network map:**")
+    selected = render_clickable_network_map(
+        net_path,
+        map_key=f"clickable-net-{os.path.abspath(net_path)}",
+    )
+    if selected:
+        st.session_state.selected_edge = selected
+
+    st.markdown(_format_edge_selection(st.session_state.get("selected_edge")))
+    _render_selected_edge_caption()
+
+
+def _render_plotly_preview(net_path: str, clickable_error: Exception) -> None:
+    fig = render_interactive_network_map(net_path)
+    st.plotly_chart(fig, use_container_width=True)
+    st.caption(
+        "Clickable edge selection is not available in the current environment, so the UI has fallen back to Plotly view mode. "
+        f"Reason: {clickable_error}"
+    )
+
+
+def render_network_preview_panel() -> None:
+    state = st.session_state.get("agent_state")
+    if not state:
+        return
+
+    try:
+        net_path = _resolve_preview_net_path(state)
+        if not net_path:
+            return
+
+        st.markdown("### Network Preview")
+        try:
+            _render_clickable_preview(net_path)
+        except Exception as clickable_error:
+            try:
+                _render_plotly_preview(net_path, clickable_error)
+            except Exception as map_error:
+                st.warning(f"Failed to render interactive map: {map_error}")
+    except Exception as e:
+        st.warning(f"Failed to render network preview: {e}")
+
+def render_state_panel(state):
+    import streamlit as st
+
+    st.markdown("### 🧠 System State")
+
+    last_action = None
+    if state.history:
+        last_action = state.history[-1].action
+
+    kpi_dict = None
+    if state.last_kpi:
+        kpi_dict = state.last_kpi.to_dict()
+
+    st.markdown(f"""
+        **🎯 Goal:** {state.goal}
+
+        **🔄 Step:** {len(state.history)}
+
+        **⚙️ Last Action:** {last_action}
+
+        **📂 Artifacts**
+        - net: {state.artifacts.net}
+        - routes: {state.artifacts.routes}
+        - cfg: {state.artifacts.cfg}
+        """)
+
+    if kpi_dict:
+        st.markdown("**📊 KPI**")
+        st.json(kpi_dict)
+
+
+def save_current_simulation_snapshot() -> None:
+    try:
+        if not WORKSPACE.exists() or not any(WORKSPACE.iterdir()):
+            st.warning("There are no simulation artifacts to save yet.")
+            return
+
+        SAVED_SIMULATIONS_DIR.mkdir(parents=True, exist_ok=True)
+        snapshot_name = time.strftime("simulation_%Y%m%d_%H%M%S")
+        snapshot_dir = SAVED_SIMULATIONS_DIR / snapshot_name
+        shutil.copytree(WORKSPACE, snapshot_dir)
+        st.toast(f"Saved current simulation to `{snapshot_dir}`")
+    except Exception as e:
+        logging.exception("Failed to save simulation snapshot: %s", e)
+        st.error(f"Failed to save the current simulation: {e}")
+
+# ------------------------------------------ Streamlit page ---------------------------------------
+st.set_page_config(page_title="ChatSUMO Agent", page_icon="🚦", layout="wide")
+
+# custom CSS for modern look
+st.markdown("""
+<style>
+/* background and font */
+body {background-color: #0E1117; color: #E5E7EB; font-family: "Inter", sans-serif;}
+/* chat bubbles */
+.stChatMessage[data-testid="chat-message-user"] {
+    background-color: #1e293b; border-radius: 16px; padding: 10px 16px;
+    border-left: 4px solid #3b82f6; margin-bottom: 8px;
+}
+.stChatMessage[data-testid="chat-message-assistant"] {
+    background-color: #111827; border-radius: 16px; padding: 10px 16px;
+    border-left: 4px solid #10b981; margin-bottom: 8px;
+}
+/* markdown tweaks */
+code, pre { font-size: 13px; background-color: #1e293b; padding: 2px 4px; border-radius: 4px; }
+h1, h2, h3 { color: #60a5fa; }
+hr {border: 0; height: 1px; background: #374151; margin: 0.5em 0;}
+/* buttons */
+button[kind="primary"] {background-color:#2563eb;}
+button:hover {opacity:0.9;}
+</style>
+""", unsafe_allow_html=True)
+
+# title bar
+st.markdown("<h1 style='text-align:center; color:#60a5fa;'>🚦 ChatSUMO Agent</h1>", unsafe_allow_html=True)
+st.caption("Conversational SUMO Simulation • Generate • Run • Analyze")
+st.markdown("---")
+
+c1,c2,c3,c4 = st.columns(4)
+mean_speed_slot = c1.empty()
+travel_time_slot = c2.empty()
+co2_slot = c3.empty()
+completed_trips_slot = c4.empty()
+render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_trips_slot)
+status_slot = st.empty()
+render_loading_status(status_slot, "Idle", "Submit a prompt to build, run, and analyze a scenario.", 0.0)
+
+# Replay chat history
+if "history" not in st.session_state:
+    st.session_state.history = []
+if "last_run_failed" not in st.session_state:
+    st.session_state.last_run_failed = False
+if "last_run_error" not in st.session_state:
+    st.session_state.last_run_error = None
+if "dashboard_metrics" not in st.session_state:
+    st.session_state.dashboard_metrics = _default_dashboard_metrics()
+if "compare_baseline" not in st.session_state:
+    st.session_state.compare_baseline = _default_scenario_snapshot()
+if "latest_scenario" not in st.session_state:
+    st.session_state.latest_scenario = _default_scenario_snapshot()
+if "selected_edge" not in st.session_state:
+    st.session_state.selected_edge = None
+if "sumo_home_input" not in st.session_state:
+    st.session_state.sumo_home_input = os.environ.get("SUMO_HOME", "")
+
+for role, content in st.session_state.history:
+    with st.chat_message(role):
+        st.markdown(content)
+
+with st.sidebar:
+    st.markdown("### SUMO Setup")
+    st.text_input(
+        "SUMO path / SUMO_HOME",
+        key="sumo_home_input",
+        placeholder="/usr/share/sumo",
+        help=(
+            "Enter your SUMO installation root, or paste a path inside it such as "
+            "`.../sumo`, `.../sumo/bin`, or `.../sumo/bin/sumo`."
+        ),
+    )
+    _, active_sumo_home, sumo_error = _build_sumo_environment()
+    if sumo_error:
+        st.error(sumo_error)
+    elif active_sumo_home:
+        st.success(f"Using SUMO from `{active_sumo_home}`")
+    else:
+        st.caption("No custom SUMO path set. ChatSUMO will use your system PATH and current environment.")
+
+    st.markdown("### 📁 Artifacts")
+
+    # Added state panel
+    if "agent_state" in st.session_state:
+        render_state_panel(st.session_state.agent_state)
+
+    if st.button("Refresh Artifacts", use_container_width=True):
+        st.rerun()
+
+    if st.button("Save Current Simulation", use_container_width=True):
+        save_current_simulation_snapshot()
+
+    st.markdown("### ⚖️ Compare")
+    baseline_disabled = st.session_state.get("latest_scenario") is None
+    if st.button("Set Current as Baseline", use_container_width=True, disabled=baseline_disabled):
+        st.session_state["compare_baseline"] = dict(st.session_state["latest_scenario"])
+        st.toast("Saved current scenario as baseline.")
+
+    if st.button("Clear Compare", use_container_width=True):
+        st.session_state["compare_baseline"] = None
+        st.toast("Scenario comparison cleared.")
+
+prompt = st.chat_input("Talk to the agent (e.g., 'Generate a network...')")
+if prompt:
+    # Show the user message
+    st.session_state.history.append(("user", prompt))
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    if not st.session_state.get("_workspace_reset"):
+        _reset_run_workspace("./runs/session_chat")
+        st.session_state["_workspace_reset"] = True
+    
+    # Execute one full turn
+    asyncio.run(chat_turn(prompt, status_slot))
+    render_top_metrics(
+        mean_speed_slot,
+        travel_time_slot,
+        co2_slot,
+        completed_trips_slot,
+    )
+    _render_scenario_compare()
+
+    with st.chat_message("assistant"):
+        st.markdown("**What would you like to do next?**  \n"
+                    "• Rerun with different demand  \n"
+                    "• Modify speed limits  \n"
+                    "• Analyze emissions  \n"
+                    "• Show logs")
+
+if not prompt:
+    _render_scenario_compare()
+
+if st.session_state.get("agent_state") and not st.session_state.get("last_run_failed", False):
+    render_network_preview_panel()
