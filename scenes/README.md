@@ -1,39 +1,70 @@
 # 场景库（scenes/）
 
-这里是"对话能调用预设场景"的唯一数据源。**一组维护，二组只读。**
+"对话能调用预设场景"的唯一数据源。**一组维护，二组只读。**
 
 ## 目录约定
 
 ```
 scenes/
-  index.json                 ← 所有场景的清单（A 和 B 都从这里读）
+  index.json                  ← 场景清单（A 的指代解析、B 的 LOAD_SCENE 都读它）
   <scene_id>/
-    scene.json               ← 该场景的详细描述（入口边、默认参数、合法范围）
-    net.net.xml              ← 路网本体
-    routes.rou.xml           ← 可选：自带默认路线
+    scene.json                ← 场景描述：入口边、默认参数、合法范围、warnings
+    *.net.xml                 ← 路网
+    *.rou.xml                 ← 可选：自带车流（有它才能复现指定起终点）
+    *.sumocfg                 ← 可选：自带配置（只读它的 end 当时长默认值）
 ```
 
 生成方式（不要手写，避免三处不一致）：
 
 ```bat
-.venv\Scripts\python.exe tools\make_scene.py --net <你的net.xml> --id <场景id> --name "<中文名>"
+.venv\Scripts\python.exe tools\make_scene.py ^
+  --net <net.xml> --routes <rou.xml> --cfg <sumocfg> --id <id> --name "<中文名>"
 ```
-
-## 三个字段是契约，改之前必须三方确认
-
-| 字段 | 谁用 | 用途 |
-|---|---|---|
-| `id` | A | 用户说"那个预设路口"时，解析到这个 id |
-| `default_params` | A | 判断"用户没说"时该不该追问（有默认值就明示使用，不再反问） |
-| `entry_edges` | A / B | 用户说"入口流量 600"时，落到具体哪条边（`primary: true` 的 4 条是四侧主入口） |
 
 ## 当前场景
 
-| id | 名称 | 说明 |
+| id | 名称 | 结构 | 入口 → 出口 | 默认参数 |
+|---|---|---|---|---|
+| `single_test` | 2x2 网格测试场景（一组提供） | 4 路口 / 8 边 / 2 车道 | `A0B0` → `A1A0` | 600 vph / 600 s |
+| `preset_grid3x3` | 3x3 预设网格路口 | 9 路口 / 24 边 / 1 车道 | 4 个主入口（西/南/北/东） | 600 辆 / 600 s |
+
+## 三个字段是契约，改之前三方确认
+
+| 字段 | 谁用 | 用途 |
 |---|---|---|
-| `preset_grid3x3` | 3x3 预设网格路口 | 离线生成，24 条边 / 12 入口 / 12 出口，**边无街道名，只能按 edge id 引用** |
+| `id` | A | 用户说"那个预设路口"时解析到这里 |
+| `default_params` | A | 决定"用户没说"时该用默认值还是反问 |
+| `entry_edges` + `primary` | A / B | "入口流量 600"落到具体 edge id |
 
-## 为什么强调"只能按 edge id"
+## 跑场景的方式（重要设计决定）
 
-`generate_flow_route` 原本用 `edge.get("name")` 匹配边，而本路网 100% 的边没有 `name` 属性，
-照原样传入街道名会抛 `IndexError`。这是 B2 必须修的点，场景层用 id 就是绕开这个坑。
+`scene.json` 只提供 **net + routes + 默认时长**，**不复用一组自带的 sumocfg**。
+
+原因：一组的 cfg 只有 `summary-output`，没有 `tripinfo-output`（见下），
+如果我们直接用它，`tripinfo_mean_speed` 一行数据都拿不到。
+所以 `run()` 要自己写 cfg：带上 `tripinfo-output`、`edgedata-output`，并把
+`scene.json` 的 `default_params.run.duration_s` 写进 `<end>`。
+
+一组那份原始 cfg 保留在 `scenes/single_test/` 里只作对照，**不要改**。
+
+## 已知问题（导入 single_test 时实测）
+
+| # | 问题 | 影响 | 处理 |
+|---|---|---|---|
+| 1 | cfg 无 `tripinfo-output`，只有 `summary-output` | 平均速度/行程时间**算不出来** | 由我们的 runner 另写 cfg |
+| 2 | 所有边无 `name` 属性 | 用街道名匹配边会 IndexError | 统一按 edge id |
+| 3 | 2x2 是环网、无内核路口 | 几何法识别入口失效 | 入口改从 routes 的 `from`/`to` 读（已实现） |
+| 4 | 一份 `summary.xml` 混在场景包里 | 它是**输出不是输入**，容易误用 | 不导入，仅作样例 |
+
+## 基线数字（single_test，用于重写后对拍）
+
+2x2 网格 / 600 vph / 600 s / 无事件：
+
+| 口径 | 数值 | 说明 |
+|---|---|---|
+| tripinfo 车平均 `mean_of_ratios` | **12.1403 m/s**（43.7 km/h） | 85 辆完成行程的车 |
+| tripinfo 加权 `distance_weighted` | **12.1007 m/s** | 总里程 / 总时长 |
+| summary 时间平均 | **12.1925 m/s** | 600 个时间步的 meanSpeed 平均 |
+
+三者差 0.05–0.09 m/s（<1%），自由流下差异小；拥挤时会放大，所以 `metric_mode` 必须写清楚。
+另有 15 辆车在第 600 秒还在路上，未进 tripinfo——**"600 秒仿真"不等于"600 辆都跑完"**。

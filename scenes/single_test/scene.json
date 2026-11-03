@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "id": "single_test",
+  "name": "2x2 网格测试场景（一组提供）",
+  "type": "preset",
+  "net": "scenes/single_test/single.net.xml",
+  "routes": "scenes/single_test/single.rou.xml",
+  "cfg": "scenes/single_test/single.sumocfg",
+  "description": "4 个路口 / 8 条边的 SUMO 路网。",
+  "default_params": {
+    "routes": {
+      "mode": "vph",
+      "vph": 600,
+      "seed": 42
+    },
+    "run": {
+      "duration_s": 600
+    }
+  },
+  "param_ranges": {
+    "vph": {
+      "min": 1,
+      "max": 3600,
+      "unit": "veh/h"
+    },
+    "flows": {
+      "min": 1,
+      "max": 5000,
+      "unit": "veh"
+    },
+    "duration_s": {
+      "min": 60,
+      "max": 7200,
+      "unit": "s"
+    },
+    "seed": {
+      "min": 0,
+      "max": 999999
+    }
+  },
+  "junction_count": 4,
+  "edge_count": 8,
+  "cfg_outputs": [
+    "summary"
+  ],
+  "warnings": [
+    "所有边都没有 name 属性：只能用 edge id 引用，不能用街道名。",
+    "cfg 未配置 tripinfo-output：平均速度/行程时间指标无法计算，需补输出。"
+  ],
+  "entry_edges": [
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null,
+      "label": "西南侧入口",
+      "side": "西南",
+      "travel": "东行",
+      "primary": true
+    }
+  ],
+  "exit_edges": [
+    {
+      "id": "A1A0",
+      "from": "A1",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null,
+      "label": "西南侧出口",
+      "side": "西南",
+      "travel": "南行",
+      "primary": true
+    }
+  ],
+  "edges": [
+    {
+      "id": "A0A1",
+      "from": "A0",
+      "to": "A1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "A1A0",
+      "from": "A1",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "A1B1",
+      "from": "A1",
+      "to": "B1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "B0A0",
+      "from": "B0",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "B0B1",
+      "from": "B0",
+      "to": "B1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "B1A1",
+      "from": "B1",
+      "to": "A1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    },
+    {
+      "id": "B1B0",
+      "from": "B1",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null
+    }
+  ]
+}
