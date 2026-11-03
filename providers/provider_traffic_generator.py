@@ -93,7 +93,7 @@ def generate_flow_route(net_path: str, from_edge: str, to_edge: str, vph: int, r
     logging.info(f"Running duarouter with command: {' '.join(cmd)}")
     try:
         with _open_log(route_output_path, "duarouter.log") as logf:
-            subprocess.run(cmd, check=True, stdout=logf, stderr=logf)
+            subprocess.run(cmd, check=True, stdout=logf, stderr=logf, stdin=subprocess.DEVNULL)
         
         return {
                 "success": True, 
@@ -167,7 +167,7 @@ def build_routes_duarouter(
     ]
 
     with _open_log(out_dir, "duarouter.log") as logf:
-        subprocess.run(cmd, check=True, stdout=logf, stderr=logf)
+        subprocess.run(cmd, check=True, stdout=logf, stderr=logf, stdin=subprocess.DEVNULL)
 
     return {
         "routes": routes,
@@ -189,7 +189,10 @@ def build_routes_random(net: str, flows: int, out_dir: str = "./runs/tmp") -> Di
     cmd = [sys.executable, trips, "-n", net_abs, "-o", rou, "--period", str(interval), "--seed", "42"]
     logging.info("Generating routes with command: %s", " ".join(cmd))
     with _open_log(out_dir_abs, "randomTrips.log") as logf:
-        subprocess.run(cmd, check=True, stdout=logf, stderr=logf, cwd=out_dir_abs)
+        subprocess.run(
+            cmd, check=True, stdout=logf, stderr=logf, cwd=out_dir_abs,
+            stdin=subprocess.DEVNULL,  # avoid inheriting the MCP JSON-RPC pipe on Windows
+        )
     return {"routes": rou, "trips_path": os.path.abspath(trips), "log": os.path.join(out_dir_abs, "randomTrips.log")}
 
 if __name__ == "__main__":

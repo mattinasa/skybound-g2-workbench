@@ -52,3 +52,8 @@ providers/cache/
 # Images and archives generated during runs
 *.png
 *.zip
+
+# local secrets and run outputs
+local_env.bat
+.env
+runs/

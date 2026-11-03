@@ -201,16 +201,19 @@ def _make_openai_client() -> AsyncOpenAI:
 
 
 async def _openai_chat(messages: list[dict]) -> str:
-    """Call the OpenAI Responses API and return the model output text."""
-    client = _make_openai_client()
-    response = await client.responses.create(
-        model=OPENAI_MODEL,
-        instructions=messages[0]["content"],
-        input=messages[1:],
-        text={"format": {"type": "json_object"}},
-    )
+    """Call an OpenAI-compatible chat endpoint (chat.completions) and return text.
 
-    output_text = getattr(response, "output_text", "") or ""
+    NOTE: Changed from the original `client.responses.create` (OpenAI Responses API)
+    because compatible gateways such as DeepSeek and Alibaba Bailian (Qwen) only
+    implement the standard chat.completions interface.
+    """
+    client = _make_openai_client()
+    response = await client.chat.completions.create(
+        model=OPENAI_MODEL,
+        messages=messages,
+        response_format={"type": "json_object"},
+    )
+    output_text = (response.choices[0].message.content or "") if response.choices else ""
     if output_text:
         return output_text
 
@@ -224,7 +227,13 @@ def _rule_based_fallback(state) -> Dict[str, Any]:
     """Provide a safe fallback planner if the LLM call fails."""
     a = state.artifacts
     if not a.net:
-        return {"action": "BUILD_NET", "params": {}, "reason": "fallback: no net"}
+        # Use the synthetic roundabout preset: buildable without OSM download
+        # and without extra required params (city/volume).
+        return {
+            "action": "BUILD_NET",
+            "params": {"type": "roundabout", "radius": 35, "lanes": 1},
+            "reason": "fallback: no net (offline roundabout preset)",
+        }
     if not a.routes or not a.cfg:
         return {
             "action": "BUILD_ROUTES",

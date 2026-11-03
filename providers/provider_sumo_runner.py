@@ -102,6 +102,7 @@ def run(
             cwd=cfg_dir,
             stdout=logf,
             stderr=logf,
+            stdin=subprocess.DEVNULL,  # avoid inheriting the MCP JSON-RPC pipe on Windows
             env=os.environ.copy(),
         )
 

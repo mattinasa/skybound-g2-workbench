@@ -177,11 +177,25 @@ def build_from_realworld(
 
 @mcp.tool()
 def build_net_from_roundabout(radius: int = 35, lanes: int = 1, out_dir: str = "./runs/tmp") -> Dict[str, Any]:
+    """Build a small synthetic preset network (offline, no OSM download).
+
+    NOTE: SUMO 1.28 removed netgenerate's `--roundabout` option, so this now
+    generates an equivalent small priority grid ("preset intersection block").
+    `radius` is reused as the block length in meters between junctions.
+    """
     os.makedirs(out_dir, exist_ok=True)
     net = os.path.join(out_dir, "net.net.xml")
-    cmd = ["netgenerate", "--roundabout", "--radius", str(radius), "--lanes", str(lanes),
-           "--default-junction-type", "priority", "-o", net]
-    subprocess.run(cmd, check=True)
+    block_len = max(50, int(radius))
+    cmd = [
+        "netgenerate",
+        "--grid",
+        "--grid.number", "3",
+        "--grid.length", str(block_len),
+        "--default-junction-type", "priority",
+        "--default.lanenumber", str(max(1, int(lanes))),
+        "-o", net,
+    ]
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
     return {"net": net}
 
 @mcp.tool()

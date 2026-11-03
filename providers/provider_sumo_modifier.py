@@ -393,7 +393,7 @@ def remove_edge(net_path: str, edge_id: str, volume: int, out_dir: str = "./runs
         routes_path,
     ]
     with _open_log(out_dir, "remove_edge.log") as logf:
-        rc = subprocess.call(trips_cmd, stdout=logf, stderr=logf)
+        rc = subprocess.call(trips_cmd, stdout=logf, stderr=logf, stdin=subprocess.DEVNULL)
 
     logging.info(f"randomTrips returned code {rc}")
     
