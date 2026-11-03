@@ -2,25 +2,6 @@
   "schema_version": 1,
   "scenes": [
     {
-      "id": "preset_grid3x3",
-      "name": "3x3 预设网格路口",
-      "type": "preset",
-      "scene": "scenes/preset_grid3x3/scene.json",
-      "net": "scenes/preset_grid3x3/net.net.xml",
-      "routes": null,
-      "default_params": {
-        "routes": {
-          "mode": "flows",
-          "flows": 600,
-          "seed": 42
-        },
-        "run": {
-          "duration_s": 600
-        }
-      },
-      "description": "9 个路口 / 24 条边的 SUMO 路网。"
-    },
-    {
       "id": "single_test",
       "name": "2x2 网格测试场景（一组提供）",
       "type": "preset",
@@ -37,7 +18,54 @@
           "duration_s": 600
         }
       },
-      "description": "4 个路口 / 8 条边的 SUMO 路网。"
+      "description": "4 个路口 / 8 条边的 SUMO 路网。",
+      "has_tls": false,
+      "strategies": []
+    },
+    {
+      "id": "preset_grid3x3",
+      "name": "3x3 预设网格路口",
+      "type": "preset",
+      "scene": "scenes/preset_grid3x3/scene.json",
+      "net": "scenes/preset_grid3x3/net.net.xml",
+      "routes": null,
+      "default_params": {
+        "routes": {
+          "mode": "flows",
+          "flows": 600,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "9 个路口 / 24 条边的 SUMO 路网。",
+      "has_tls": false,
+      "strategies": []
+    },
+    {
+      "id": "single_tls",
+      "name": "单路口信号控制场景（4进口）",
+      "type": "preset",
+      "scene": "scenes/single_tls/scene.json",
+      "net": "scenes/single_tls/net.net.xml",
+      "routes": "scenes/single_tls/routes.rou.xml",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 2424,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "5 个路口 / 8 条边的 SUMO 路网。",
+      "has_tls": true,
+      "strategies": [
+        "actuated",
+        "static"
+      ]
     }
   ],
   "updated_at": "2026-11-03"

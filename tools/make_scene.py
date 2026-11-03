@@ -161,8 +161,16 @@ def _read_routes(path):
     root = ET.parse(path).getroot()
     from_edges, to_edges, vph = [], [], []
     total = 0
+    departs = []
+    from_departs = {}
     for node in root.findall("flow") + root.findall("vehicle") + root.findall("trip"):
         f, t = node.get("from"), node.get("to")
+        # duarouter 输出的是 <vehicle><route edges="a b c"/></vehicle>，起终点藏在 route 里
+        if not (f and t):
+            route = node.find("route")
+            if route is not None and route.get("edges"):
+                eds = route.get("edges").split()
+                f, t = (f or eds[0]), (t or eds[-1])
         if f and f not in from_edges:
             from_edges.append(f)
         if t and t not in to_edges:
@@ -171,11 +179,78 @@ def _read_routes(path):
             vph.append(float(node.get("vehsPerHour")))
         if node.get("number"):
             total += int(node.get("number"))
+        if node.get("depart"):
+            departs.append(float(node.get("depart")))
+            if f:
+                from_departs.setdefault(f, []).append(float(node.get("depart")))
+        if node.tag == "vehicle":
+            total += 1
+    # 没有 vehsPerHour 时，用"车辆数 / 发车时间跨度"反推流量
+    if not vph and departs and total:
+        span = max(departs) - min(departs)
+        if span > 0:
+            vph = [round(total / span * 3600, 1)]
+    # 按入口边拆分流量，V1 说的"某个入口 600 辆/小时"要能落到具体边
+    per_edge = {}
+    for eid, times in from_departs.items():
+        if len(times) > 1:
+            span = max(times) - min(times)
+            per_edge[eid] = round(len(times) / span * 3600, 1) if span > 0 else None
     return {"from_edges": from_edges, "to_edges": to_edges,
-            "vph": vph, "flows": total or None}
+            "vph": vph, "flows": total or None, "per_edge_vph": per_edge}
 
 
 # ---------------------------------------------------------------- 组装
+
+def _read_tls(net_path):
+    """路网自带的信号灯程序（写在 net.xml 里的 tlLogic）。"""
+    root = ET.parse(net_path).getroot()
+    out = []
+    for tl in root.findall("tlLogic"):
+        phases = tl.findall("phase")
+        cycle = sum(float(p.get("duration", 0) or 0) for p in phases)
+        out.append({
+            "junction": tl.get("id"),
+            "program_id": tl.get("programID"),
+            "type": tl.get("type"),
+            "phase_count": len(phases),
+            "cycle_s": round(cycle, 1),
+            "source": "net",
+        })
+    return out
+
+
+def _read_strategies(net_path):
+    """同目录下 tls_*.add.xml 视为可切换的信号策略文件。"""
+    folder = os.path.dirname(os.path.abspath(net_path))
+    out = []
+    for fn in sorted(os.listdir(folder)):
+        if not (fn.startswith("tls_") and fn.endswith(".add.xml")):
+            continue
+        try:
+            root = ET.parse(os.path.join(folder, fn)).getroot()
+        except ET.ParseError:
+            continue
+        for tl in root.findall("tlLogic"):
+            phases = tl.findall("phase")
+            cycle = sum(float(p.get("duration", 0) or 0) for p in phases)
+            out.append({
+                "id": tl.get("programID") or fn.replace("tls_", "").replace(".add.xml", ""),
+                "file": fn,
+                "junction": tl.get("id"),
+                "type": tl.get("type"),
+                "phase_count": len(phases),
+                "cycle_s": round(cycle, 1),
+                "phases": [
+                    {"duration_s": float(p.get("duration", 0) or 0),
+                     "min_dur_s": float(p.get("minDur")) if p.get("minDur") else None,
+                     "max_dur_s": float(p.get("maxDur")) if p.get("maxDur") else None,
+                     "state": p.get("state")}
+                    for p in phases
+                ],
+            })
+    return out
+
 
 def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
           default_flows=600, default_seconds=600):
@@ -204,6 +279,8 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
         r["travel"] = _travel(junctions[t][0] - junctions[f][0],
                               junctions[t][1] - junctions[f][1])
         r["primary"] = primary
+        if kind == "entry":
+            r["vph"] = dem.get("per_edge_vph", {}).get(eid)
         return r
 
     entries = [rec(i, i in dem["from_edges"], "entry") for i in entry_ids]
@@ -225,8 +302,13 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
     if not routes_path:
         warnings.append("未提供 routes 文件：只能随机生成车流，无法复现指定起终点。")
 
+    tls_programs = _read_tls(net_path)
+    strategies = _read_strategies(net_path)
+    if not tls_programs:
+        warnings.append("路网没有信号灯（tlLogic=0）：无法展示信号状态，也无法做策略对比。")
+
     scene = {
-        "schema_version": 1,
+        "schema_version": 2,
         "id": scene_id,
         "name": name,
         "type": "preset",
@@ -243,6 +325,11 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
             "flows": {"min": 1, "max": 5000, "unit": "veh"},
             "duration_s": {"min": 60, "max": 7200, "unit": "s"},
             "seed": {"min": 0, "max": 999999},
+        },
+        "tls": {
+            "has_tls": bool(tls_programs),
+            "programs": tls_programs,
+            "strategies": strategies,
         },
         "junction_count": len(junctions),
         "edge_count": len(edges),
@@ -261,6 +348,13 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
         dst = os.path.join(scene_dir, os.path.basename(src))
         if os.path.abspath(src) != os.path.abspath(dst):
             shutil.copyfile(src, dst)
+
+    src_dir = os.path.dirname(os.path.abspath(net_path))
+    for st in strategies:
+        s = os.path.join(src_dir, st["file"])
+        d = os.path.join(scene_dir, st["file"])
+        if os.path.isfile(s) and os.path.abspath(s) != os.path.abspath(d):
+            shutil.copyfile(s, d)
 
     with open(os.path.join(scene_dir, "scene.json"), "w", encoding="utf-8") as f:
         json.dump(scene, f, ensure_ascii=False, indent=2)
@@ -281,6 +375,8 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
         "routes": scene["routes"],
         "default_params": scene["default_params"],
         "description": scene["description"],
+        "has_tls": scene["tls"]["has_tls"],
+        "strategies": [s["id"] for s in scene["tls"]["strategies"]],
     }
     index["scenes"] = [s for s in index["scenes"] if s["id"] != scene_id] + [summary]
     index["updated_at"] = date.today().isoformat()

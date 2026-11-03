@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "preset_grid3x3",
   "name": "3x3 预设网格路口",
   "type": "preset",
@@ -38,12 +38,18 @@
       "max": 999999
     }
   },
+  "tls": {
+    "has_tls": false,
+    "programs": [],
+    "strategies": []
+  },
   "junction_count": 9,
   "edge_count": 24,
   "cfg_outputs": [],
   "warnings": [
     "所有边都没有 name 属性：只能用 edge id 引用，不能用街道名。",
-    "未提供 routes 文件：只能随机生成车流，无法复现指定起终点。"
+    "未提供 routes 文件：只能随机生成车流，无法复现指定起终点。",
+    "路网没有信号灯（tlLogic=0）：无法展示信号状态，也无法做策略对比。"
   ],
   "entry_edges": [
     {

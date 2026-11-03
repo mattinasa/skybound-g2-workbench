@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "id": "single_test",
   "name": "2x2 网格测试场景（一组提供）",
   "type": "preset",
@@ -38,6 +38,11 @@
       "max": 999999
     }
   },
+  "tls": {
+    "has_tls": false,
+    "programs": [],
+    "strategies": []
+  },
   "junction_count": 4,
   "edge_count": 8,
   "cfg_outputs": [
@@ -45,7 +50,8 @@
   ],
   "warnings": [
     "所有边都没有 name 属性：只能用 edge id 引用，不能用街道名。",
-    "cfg 未配置 tripinfo-output：平均速度/行程时间指标无法计算，需补输出。"
+    "cfg 未配置 tripinfo-output：平均速度/行程时间指标无法计算，需补输出。",
+    "路网没有信号灯（tlLogic=0）：无法展示信号状态，也无法做策略对比。"
   ],
   "entry_edges": [
     {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="5.0" minGap="2.5" maxSpeed="13.89" accel="2.6" decel="4.5" sigma="0.5"/>
+    <flow id="W_E" type="car" begin="0" end="600" number="100" from="left0A0" to="A0right0" departLane="best" departSpeed="max"/>
+    <flow id="E_W" type="car" begin="0" end="600" number="100" from="right0A0" to="A0left0" departLane="best" departSpeed="max"/>
+    <flow id="S_N" type="car" begin="0" end="600" number="100" from="bottom0A0" to="A0top0" departLane="best" departSpeed="max"/>
+    <flow id="N_S" type="car" begin="0" end="600" number="100" from="top0A0" to="A0bottom0" departLane="best" departSpeed="max"/>
+</routes>

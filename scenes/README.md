@@ -68,3 +68,40 @@ scenes/
 
 三者差 0.05–0.09 m/s（<1%），自由流下差异小；拥挤时会放大，所以 `metric_mode` 必须写清楚。
 另有 15 辆车在第 600 秒还在路上，未进 tripinfo——**"600 秒仿真"不等于"600 辆都跑完"**。
+
+---
+
+## 场景三：`single_tls`（单路口信号控制，2026-11-03 新增）
+
+V1 要求「2D车辆/信号」与「两种规则策略」，前两个场景 `tlLogic=0`（没有信号灯），无法支撑，故新增本场景。
+
+| 项 | 内容 |
+|---|---|
+| 路网 | 中心信号路口 `A0` + 4 个边界节点，4 进口各 200 m / 2 车道 / 限速 13.89 m/s |
+| 信号 | `tlLogic id="A0"`，4 相位，周期 90 s（42 绿 + 3 黄）× 2 |
+| 需求 | 4 进口各 600 辆/小时，共 400 辆，600 秒 |
+| 进口边 | `left0A0` 西 / `right0A0` 东 / `top0A0` 北 / `bottom0A0` 南 |
+| 策略文件 | `tls_static.add.xml`（固定配时）、`tls_actuated.add.xml`（感应控制） |
+
+### 两种策略实测（600 s，同 seed，同需求）
+
+| 运行 | 完成车辆 | 加权平均速度 | 平均等待 | 平均 timeLoss |
+|---|---|---|---|---|
+| net 自带 static（基线） | 365 | 8.45 m/s | 11.44 s | 16.81 s |
+| 加载 `tls_static.add.xml` | 365 | 8.45 m/s | 11.44 s | 16.81 s |
+| 加载 `tls_actuated.add.xml` | 375 | 10.37 m/s | 3.00 s | 8.13 s |
+
+第二行是对照组：用同样的加载方式加载一份与 net 完全相同的静态配时，结果与基线逐位相同，证明差异来自策略本身而非附加文件机制。
+
+### 复现
+
+```bat
+cd scenes\single_tls
+sumo -c sim.sumocfg --tripinfo-output tip_static.xml
+sumo -c sim.sumocfg --additional-files tls_actuated.add.xml --tripinfo-output tip_actuated.xml
+```
+
+### 注意
+
+- `trips.trips.xml` 是需求源文件，`routes.rou.xml` 由 duarouter 生成（400 辆，发车时间已固化）。改流量需改 trips 后重跑 duarouter，否则不会生效。
+- 只有一个进口有需求时，感应控制优势更明显；四个进口均衡时两者差距会缩小。做演示建议保留四进口。
