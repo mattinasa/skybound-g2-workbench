@@ -1,0 +1,314 @@
+{
+  "schema_version": 1,
+  "id": "preset_grid3x3",
+  "name": "3x3 预设网格路口",
+  "type": "preset",
+  "net": "scenes/preset_grid3x3/net.net.xml",
+  "routes": null,
+  "description": "离线生成的 3x3 网格路口；边没有街道名（name 属性为空），只能按 edge id 引用。",
+  "default_params": {
+    "routes": {
+      "mode": "flows",
+      "flows": 600,
+      "seed": 42
+    },
+    "run": {
+      "duration_s": 600
+    }
+  },
+  "param_ranges": {
+    "flows": {
+      "min": 1,
+      "max": 5000,
+      "unit": "veh",
+      "desc": "仿真期间发出的总车辆数"
+    },
+    "vph": {
+      "min": 1,
+      "max": 3600,
+      "unit": "veh/h",
+      "desc": "入口小时流量（需指定入口边）"
+    },
+    "duration_s": {
+      "min": 60,
+      "max": 7200,
+      "unit": "s",
+      "desc": "仿真时长"
+    },
+    "seed": {
+      "min": 0,
+      "max": 999999,
+      "desc": "随机种子，固定后结果可复现"
+    }
+  },
+  "junction_count": 9,
+  "edge_count": 24,
+  "entry_edges": [
+    {
+      "id": "A1B1",
+      "from": "A1",
+      "to": "B1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": true,
+      "label": "西侧入口",
+      "side": "西"
+    },
+    {
+      "id": "B0B1",
+      "from": "B0",
+      "to": "B1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": true,
+      "label": "南侧入口",
+      "side": "南"
+    },
+    {
+      "id": "B2B1",
+      "from": "B2",
+      "to": "B1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": true,
+      "label": "北侧入口",
+      "side": "北"
+    },
+    {
+      "id": "C1B1",
+      "from": "C1",
+      "to": "B1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": true,
+      "label": "东侧入口",
+      "side": "东"
+    },
+    {
+      "id": "A0A1",
+      "from": "A0",
+      "to": "A1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": false,
+      "label": "西南侧入口",
+      "side": "西南"
+    },
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": false,
+      "label": "西南侧入口",
+      "side": "西南"
+    },
+    {
+      "id": "A2A1",
+      "from": "A2",
+      "to": "A1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": false,
+      "label": "西北侧入口",
+      "side": "西北"
+    },
+    {
+      "id": "A2B2",
+      "from": "A2",
+      "to": "B2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": false,
+      "label": "西北侧入口",
+      "side": "西北"
+    },
+    {
+      "id": "C0B0",
+      "from": "C0",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": false,
+      "label": "东南侧入口",
+      "side": "东南"
+    },
+    {
+      "id": "C0C1",
+      "from": "C0",
+      "to": "C1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": false,
+      "label": "东南侧入口",
+      "side": "东南"
+    },
+    {
+      "id": "C2B2",
+      "from": "C2",
+      "to": "B2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": false,
+      "label": "东北侧入口",
+      "side": "东北"
+    },
+    {
+      "id": "C2C1",
+      "from": "C2",
+      "to": "C1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": false,
+      "label": "东北侧入口",
+      "side": "东北"
+    }
+  ],
+  "exit_edges": [
+    {
+      "id": "B1A1",
+      "from": "B1",
+      "to": "A1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": true,
+      "label": "西侧出口",
+      "side": "西"
+    },
+    {
+      "id": "B1B0",
+      "from": "B1",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": true,
+      "label": "南侧出口",
+      "side": "南"
+    },
+    {
+      "id": "B1B2",
+      "from": "B1",
+      "to": "B2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": true,
+      "label": "北侧出口",
+      "side": "北"
+    },
+    {
+      "id": "B1C1",
+      "from": "B1",
+      "to": "C1",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": true,
+      "label": "东侧出口",
+      "side": "东"
+    },
+    {
+      "id": "A1A0",
+      "from": "A1",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": false,
+      "label": "西南侧出口",
+      "side": "西南"
+    },
+    {
+      "id": "A1A2",
+      "from": "A1",
+      "to": "A2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": false,
+      "label": "西北侧出口",
+      "side": "西北"
+    },
+    {
+      "id": "B0A0",
+      "from": "B0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": false,
+      "label": "西南侧出口",
+      "side": "西南"
+    },
+    {
+      "id": "B0C0",
+      "from": "B0",
+      "to": "C0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": false,
+      "label": "东南侧出口",
+      "side": "东南"
+    },
+    {
+      "id": "B2A2",
+      "from": "B2",
+      "to": "A2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "西行",
+      "primary": false,
+      "label": "西北侧出口",
+      "side": "西北"
+    },
+    {
+      "id": "B2C2",
+      "from": "B2",
+      "to": "C2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "东行",
+      "primary": false,
+      "label": "东北侧出口",
+      "side": "东北"
+    },
+    {
+      "id": "C1C0",
+      "from": "C1",
+      "to": "C0",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "南行",
+      "primary": false,
+      "label": "东南侧出口",
+      "side": "东南"
+    },
+    {
+      "id": "C1C2",
+      "from": "C1",
+      "to": "C2",
+      "lanes": 1,
+      "speed_ms": 0.0,
+      "travel": "北行",
+      "primary": false,
+      "label": "东北侧出口",
+      "side": "东北"
+    }
+  ]
+}

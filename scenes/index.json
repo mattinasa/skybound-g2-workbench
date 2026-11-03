@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "scenes": [
+    {
+      "id": "preset_grid3x3",
+      "name": "3x3 预设网格路口",
+      "type": "preset",
+      "scene": "scenes/preset_grid3x3/scene.json",
+      "net": "scenes/preset_grid3x3/net.net.xml",
+      "default_params": {
+        "routes": {
+          "mode": "flows",
+          "flows": 600,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "离线生成的 3x3 网格路口；边没有街道名（name 属性为空），只能按 edge id 引用。"
+    }
+  ],
+  "updated_at": "2026-11-03"
+}
