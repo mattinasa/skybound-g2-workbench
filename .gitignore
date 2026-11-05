@@ -12,12 +12,16 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+node_modules/
+.vite/
 
 # Virtual environments
 .venv/
 venv/
 env/
 ENV/
+.verify_deps/
+.tmp_setup/
 
 # Editor and OS files
 .DS_Store
@@ -39,21 +43,10 @@ providers/cache/
 *.log
 *.out
 
-# SUMO-generated artifacts
-*.net.xml
-*.rou.xml
-*.sumocfg
-*.trip.xml
-*.tripinfo.xml
-*.add.xml
-*.edgedata.xml
-*.osm.xml
-
-# Images and archives generated during runs
-*.png
-*.zip
-
 # local secrets and run outputs
 local_env.bat
 .env
 runs/
+lab/set_env.bat
+scenes/**/summary.xml
+scenes/**/tripinfo.xml

@@ -240,14 +240,26 @@ def _rule_based_fallback(state) -> Dict[str, Any]:
             "params": {},
             "reason": "fallback: build routes & cfg",
         }
-    # If we have not analyzed yet, run once and then analyze.
-    if not state.history or state.history[-1].action != "ANALYZE":
+    last_action = state.history[-1].action if state.history else None
+    if last_action == "ANALYZE":
+        return {"action": "STOP", "params": {}, "reason": "fallback: done"}
+    if last_action == "RUN":
+        return {
+            "action": "ANALYZE",
+            "params": {"metric": "mean_speed"},
+            "reason": "fallback: analyze completed run",
+        }
+    if last_action == "BUILD_ROUTES":
         return {
             "action": "RUN",
             "params": {"gui": False},
             "reason": "fallback: first run",
         }
-    return {"action": "STOP", "params": {}, "reason": "fallback: done"}
+    return {
+        "action": "RUN",
+        "params": {"gui": False},
+        "reason": "fallback: continue workflow",
+    }
 
 
 def _summarize_state_for_prompt(state) -> str:

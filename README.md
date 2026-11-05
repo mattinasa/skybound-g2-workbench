@@ -1,5 +1,17 @@
 # ChatSUMO-Agent
 
+## Team SkyBound shared baseline
+
+This repository is the shared team baseline, not the unmodified upstream project.
+Windows users should start with `setup_team_env.bat`, optional `local_env.bat`,
+then `start_chatsumo.bat`.
+
+For the T3 live vehicle and signal map, run `start_t3_map.bat` after setup. It
+opens the live SUMO data API and the React canvas at `http://127.0.0.1:5180`.
+
+Read [docs/三人统一基线操作说明.md](docs/三人统一基线操作说明.md) before
+changing shared compatibility code.
+
 <p align="center">
   <strong>LLM-driven SUMO traffic simulation from natural-language instructions</strong>
 </p>
@@ -67,7 +79,7 @@ Before running the project, make sure you have:
 
 - Python 3.10+
 - SUMO installed and available on your `PATH`
-- an OpenAI API key
+- an OpenAI-compatible API key (optional for the V1 offline fallback)
 
 The planner reads these environment variables:
 

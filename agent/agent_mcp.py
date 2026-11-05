@@ -246,7 +246,6 @@ class ChatSUMOAgentMCP:
         # --- OPTION B: Random Background Traffic (Default) ---
         else:
             flows = int(params.get("flows", 800))
-            period = int(params.get("period", 3600))
             
             # Call the existing Random Builder Provider
             res_rou = await self.mcp.call(
@@ -254,7 +253,6 @@ class ChatSUMOAgentMCP:
                 {
                     "net": state.artifacts.net,
                     "flows": flows,
-                    "period": period,
                     "out_dir": out_dir,
                 },
             )

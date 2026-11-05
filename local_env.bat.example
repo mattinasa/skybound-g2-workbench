@@ -1,0 +1,12 @@
+@echo off
+rem 复制为 local_env.bat 后按自己的机器修改。local_env.bat 已被 Git 忽略。
+rem 没有 API Key 也可以运行 V1 仿真；有 Key 时才启用自然语言规划。
+
+if not defined SUMO_HOME set "SUMO_HOME=D:\sumo\sumo-win64-1.28.0"
+if not defined OPENAI_BASE_URL set "OPENAI_BASE_URL=https://api.deepseek.com"
+if not defined OPENAI_MODEL set "OPENAI_MODEL=deepseek-chat"
+rem 如果默认 pip 镜像超时，取消下一行注释。
+rem set "CHATSUMO_PIP_INDEX=https://pypi.org/simple"
+if not defined OPENAI_API_KEY (
+    rem set "OPENAI_API_KEY=在这里填写你自己的 Key"
+)

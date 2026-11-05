@@ -127,7 +127,7 @@ def _flatten_exceptiongroup(e: BaseException) -> list[BaseException]:
 
 if __name__ == "__main__":
     try:
-        mcp.run()
+        mcp.run(show_banner=False)
     except ExceptionGroup as eg:
         leaves = _flatten_exceptiongroup(eg)
         # If every sub-exception is BrokenPipeError, the client closed the pipe.
