@@ -5,7 +5,7 @@ logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 from typing import Dict, Any
 import xml.etree.ElementTree as ET
 import sumolib
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 # Initialize FastMCP server
 mcp = FastMCP("sumo-traffic-generator")
@@ -196,4 +196,4 @@ def build_routes_random(net: str, flows: int, out_dir: str = "./runs/tmp") -> Di
     return {"routes": rou, "trips_path": os.path.abspath(trips), "log": os.path.join(out_dir_abs, "randomTrips.log")}
 
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run(show_banner=False)

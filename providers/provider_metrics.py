@@ -227,6 +227,6 @@ def edgedata_density_summary(
 # ---------------------------
 if __name__ == "__main__":
     try:
-        mcp.run()       # FastMCP 2.x: default STDIO
+        mcp.run(show_banner=False)  # FastMCP 2.x: default STDIO
     except AttributeError:
         mcp.run_stdio() # Compatibility with older versions

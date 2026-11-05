@@ -1,0 +1,263 @@
+import { useEffect, useMemo, useState } from "react";
+import TrafficCanvas from "./TrafficCanvas";
+import type { SceneGeometry, SimulationState, Vehicle } from "./types";
+
+const API_BASE = import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
+
+const EMPTY_STATE: SimulationState = {
+  status: "starting",
+  time_s: 0,
+  vehicle_count: 0,
+  vehicles: [],
+  traffic_lights: [],
+  current_mean_speed_ms: 0,
+  error: null,
+};
+
+function statusLabel(status: SimulationState["status"]): string {
+  const labels: Record<SimulationState["status"], string> = {
+    starting: "正在连接 SUMO",
+    ready: "等待开始",
+    running: "仿真运行中",
+    paused: "已暂停",
+    finished: "本轮已结束",
+    error: "连接失败",
+  };
+  return labels[status];
+}
+
+function signalColor(value: string): string {
+  if (value === "G") return "#40e884";
+  if (value === "g") return "#26a965";
+  if (value === "Y" || value === "y") return "#f5c84b";
+  return "#ff5f6d";
+}
+
+function signalGroups(state: string): Array<{ value: string; count: number }> {
+  const groups: Array<{ value: string; count: number }> = [];
+  for (const value of state) {
+    const previous = groups.at(-1);
+    if (previous?.value === value) previous.count += 1;
+    else groups.push({ value, count: 1 });
+  }
+  return groups;
+}
+
+function closestSceneCenter(scene: SceneGeometry): string {
+  const centerX = (scene.bounds.min_x + scene.bounds.max_x) / 2;
+  const centerY = (scene.bounds.min_y + scene.bounds.max_y) / 2;
+  return `中心坐标 ${centerX.toFixed(0)}, ${centerY.toFixed(0)} m`;
+}
+
+export default function App() {
+  const [scene, setScene] = useState<SceneGeometry | null>(null);
+  const [state, setState] = useState<SimulationState>(EMPTY_STATE);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [backendOnline, setBackendOnline] = useState(false);
+  const [message, setMessage] = useState("正在连接实时数据服务…");
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+
+    async function load() {
+      try {
+        const [sceneResponse, stateResponse] = await Promise.all([
+          fetch(`${API_BASE}/api/scene`, { cache: "no-store" }),
+          fetch(`${API_BASE}/api/state`, { cache: "no-store" }),
+        ]);
+        if (!sceneResponse.ok || !stateResponse.ok) {
+          throw new Error("实时数据服务尚未就绪");
+        }
+        const scenePayload = (await sceneResponse.json()) as {
+          scene: SceneGeometry;
+        };
+        const statePayload = (await stateResponse.json()) as {
+          state: SimulationState;
+        };
+        if (cancelled) return;
+        setScene(scenePayload.scene);
+        setState(statePayload.state);
+        setBackendOnline(true);
+        setMessage("");
+        if (statePayload.state.status === "ready") {
+          await fetch(`${API_BASE}/api/control?action=start`);
+        }
+      } catch (error) {
+        if (cancelled) return;
+        setBackendOnline(false);
+        setMessage(
+          error instanceof Error ? error.message : "无法连接实时数据服务",
+        );
+      } finally {
+        if (!cancelled) timer = window.setTimeout(load, 220);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  const selectedVehicle = useMemo(
+    () =>
+      state.vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ?? null,
+    [selectedVehicleId, state.vehicles],
+  );
+
+  async function control(action: "pause" | "resume") {
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/control?action=${action}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("控制请求失败");
+      const payload = (await response.json()) as { state: SimulationState };
+      setState(payload.state);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "控制请求失败");
+    }
+  }
+
+  const signal = state.traffic_lights[0];
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">SKYBOUND TRAFFIC LAB</p>
+          <h1>SUMO 实时监管</h1>
+        </div>
+        <div className={`connection ${backendOnline ? "online" : "offline"}`}>
+          <span />
+          {backendOnline ? "实时通道已连接" : "实时通道未连接"}
+        </div>
+      </header>
+
+      <section className="metric-row">
+        <article>
+          <span>仿真时间</span>
+          <strong>{state.time_s.toFixed(0)}<small> s</small></strong>
+        </article>
+        <article>
+          <span>在途车辆</span>
+          <strong>{state.vehicle_count}<small> 辆</small></strong>
+        </article>
+        <article>
+          <span>瞬时均速</span>
+          <strong>
+            {(state.current_mean_speed_ms * 3.6).toFixed(1)}
+            <small> km/h</small>
+          </strong>
+        </article>
+        <article>
+          <span>信号周期</span>
+          <strong>{signal ? `#${signal.phase}` : "—"}</strong>
+        </article>
+      </section>
+
+      <section className="workspace">
+        <div className="map-card">
+          <div className="map-header">
+            <div>
+              <p className="section-label">LIVE NETWORK</p>
+              <h2>单路口信号场景</h2>
+            </div>
+            <div className="map-meta">
+              <span className={`status-pill ${state.status}`}>
+                {statusLabel(state.status)}
+              </span>
+              <span>{scene ? `${scene.lane_count} 条车道` : "等待场景"}</span>
+            </div>
+          </div>
+          <div className="canvas-wrap">
+            <TrafficCanvas
+              scene={scene}
+              state={state}
+              selectedVehicleId={selectedVehicleId}
+              onSelectVehicle={setSelectedVehicleId}
+            />
+            {!backendOnline && (
+              <div className="offline-overlay">
+                <strong>实时数据服务未连接</strong>
+                <p>{message}</p>
+                <code>.venv\Scripts\python.exe t3_live_server.py</code>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <aside className="side-panel">
+          <section className="control-card">
+            <p className="section-label">SIMULATION CONTROL</p>
+            <div className="button-row">
+              {state.status === "paused" ? (
+                <button onClick={() => control("resume")}>继续运行</button>
+              ) : (
+                <button
+                  className="secondary"
+                  onClick={() => control("pause")}
+                  disabled={!backendOnline || state.status === "error"}
+                >
+                  暂停
+                </button>
+              )}
+            </div>
+            <p className="hint">
+              {scene ? closestSceneCenter(scene) : "等待 SUMO 场景数据"}
+            </p>
+          </section>
+
+          <section className="signal-card">
+            <p className="section-label">SIGNAL STATE</p>
+            <div className="signal-title">
+              <strong>{signal?.id ?? "—"}</strong>
+              <span>{signal ? `相位 ${signal.phase}` : "等待信号"}</span>
+            </div>
+            <div className="signal-groups">
+              {signal
+                ? signalGroups(signal.state).map((group, index) => (
+                    <div className="signal-group" key={`${group.value}-${index}`}>
+                      <i style={{ background: signalColor(group.value) }} />
+                      <span>组 {index + 1}</span>
+                      <code>{group.value.repeat(Math.min(group.count, 5))}</code>
+                    </div>
+                  ))
+                : null}
+            </div>
+          </section>
+
+          <section className="vehicle-card">
+            <p className="section-label">SELECTED VEHICLE</p>
+            {selectedVehicle ? (
+              <>
+                <h3>{selectedVehicle.id}</h3>
+                <dl>
+                  <div>
+                    <dt>速度</dt>
+                    <dd>{(selectedVehicle.speed_ms * 3.6).toFixed(1)} km/h</dd>
+                  </div>
+                  <div>
+                    <dt>坐标</dt>
+                    <dd>
+                      {selectedVehicle.x.toFixed(1)},{" "}
+                      {selectedVehicle.y.toFixed(1)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>朝向</dt>
+                    <dd>{selectedVehicle.angle_deg.toFixed(0)}°</dd>
+                  </div>
+                </dl>
+              </>
+            ) : (
+              <p className="empty-selection">点击地图中的车辆查看实时状态</p>
+            )}
+          </section>
+        </aside>
+      </section>
+    </main>
+  );
+}

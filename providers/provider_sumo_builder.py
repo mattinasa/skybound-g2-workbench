@@ -4,6 +4,7 @@ import time
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
 import os, json, subprocess, re
+import xml.etree.ElementTree as ET
 import numpy as np
 from geopy.distance import geodesic
 import requests
@@ -195,8 +196,16 @@ def build_net_from_roundabout(radius: int = 35, lanes: int = 1, out_dir: str = "
         "--default.lanenumber", str(max(1, int(lanes))),
         "-o", net,
     ]
-    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL)
-    return {"net": net}
+    log_path = os.path.join(out_dir, "netgenerate.log")
+    with open(log_path, "w", encoding="utf-8") as logf:
+        subprocess.run(
+            cmd,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            stdout=logf,
+            stderr=logf,
+        )
+    return {"net": net, "log": log_path}
 
 @mcp.tool()
 def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) -> Dict[str, Any]:
@@ -222,30 +231,41 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
 
     cfg = os.path.join(cfg_dir, "sim.sumocfg")
 
-    with open(edge_additional_abs, "w", encoding="utf-8") as f:
-        f.write(
-            f"""<additional>
-    <edgeData id="dump_edge_speed" period="{edge_data_period}" file="{edge_data_abs}" excludeEmpty="true"/>
-</additional>"""
-        )
-        
-    with open(cfg, "w") as f:
-        f.write(f'''<configuration>
-                        <input>
-                            <net-file value="{net_abs}"/>
-                            <route-files value="{rou_abs}"/>
-                            <additional-files value="{edge_additional_abs}"/>
-                        </input>
-                        <report>
-                            <tripinfo-output value="{tripinfo_abs}"/>
-                            <device.emissions.probability value="1.0"/>
-                        </report>
+    additional_root = ET.Element("additional")
+    ET.SubElement(
+        additional_root,
+        "edgeData",
+        {
+            "id": "dump_edge_speed",
+            "period": str(edge_data_period),
+            "file": edge_data_abs,
+            "excludeEmpty": "true",
+        },
+    )
+    ET.indent(additional_root)
+    ET.ElementTree(additional_root).write(
+        edge_additional_abs,
+        encoding="utf-8",
+        xml_declaration=True,
+    )
 
-                    </configuration>''')
+    cfg_root = ET.Element("configuration")
+    input_node = ET.SubElement(cfg_root, "input")
+    ET.SubElement(input_node, "net-file", {"value": net_abs})
+    ET.SubElement(input_node, "route-files", {"value": rou_abs})
+    ET.SubElement(input_node, "additional-files", {"value": edge_additional_abs})
+    time_node = ET.SubElement(cfg_root, "time")
+    ET.SubElement(time_node, "begin", {"value": str(int(options.get("begin", 0)))})
+    ET.SubElement(time_node, "end", {"value": str(int(options.get("end", 600)))})
+    report_node = ET.SubElement(cfg_root, "report")
+    ET.SubElement(report_node, "tripinfo-output", {"value": tripinfo_abs})
+    ET.SubElement(report_node, "device.emissions.probability", {"value": "1.0"})
+    ET.indent(cfg_root)
+    ET.ElementTree(cfg_root).write(cfg, encoding="utf-8", xml_declaration=True)
 
     return {"cfg": cfg, "edge_data": edge_data_abs, "additional": edge_additional_abs}
 
 if __name__ == "__main__":
     # Run over stdio (simplest for local development); you can also switch to
     # srv.run_http(host, port).
-    mcp.run()
+    mcp.run(show_banner=False)

@@ -1,0 +1,17 @@
+@echo off
+rem 仅在当前命令行窗口临时设置环境；不要提交真实密钥。
+rem 推荐在项目根目录使用 local_env.bat，而不是复制本文件后填写。
+if not defined SUMO_HOME set "SUMO_HOME=D:\sumo\sumo-win64-1.28.0"
+if defined SUMO_HOME set "PATH=%SUMO_HOME%\bin;%PATH%"
+
+if "%OPENAI_API_KEY%"=="" (
+    echo [INFO] 未设置 OPENAI_API_KEY，实验脚本将使用规则回退。
+)
+if not defined OPENAI_BASE_URL set "OPENAI_BASE_URL=https://api.deepseek.com"
+if not defined OPENAI_MODEL set "OPENAI_MODEL=deepseek-chat"
+set "OPENAI_TIMEOUT=60"
+
+echo [env] SUMO_HOME      = %SUMO_HOME%
+echo [env] OPENAI_BASE_URL = %OPENAI_BASE_URL%
+echo [env] OPENAI_MODEL    = %OPENAI_MODEL%
+if defined OPENAI_API_KEY (echo [env] OPENAI_API_KEY   = 已设置) else (echo [env] OPENAI_API_KEY   = 未设置)

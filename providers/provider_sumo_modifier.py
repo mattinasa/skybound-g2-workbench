@@ -412,4 +412,4 @@ def remove_edge(net_path: str, edge_id: str, volume: int, out_dir: str = "./runs
 if __name__ == "__main__":
     # Run over stdio (simplest for local development); you can also switch to
     # mcp.run_http(host, port).
-    mcp.run()
+    mcp.run(show_banner=False)

@@ -53,6 +53,17 @@ providers/cache/
 *.png
 *.zip
 
+# Frontend (T3 map)
+node_modules/
+.vite/
+
+# Team setup working dirs
+.verify_deps/
+.tmp_setup/
+lab/set_env.bat
+scenes/**/summary.xml
+scenes/**/tripinfo.xml
+
 # local secrets and run outputs
 local_env.bat
 .env

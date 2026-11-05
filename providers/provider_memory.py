@@ -1,4 +1,4 @@
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 from agent.database import SumoMemoryDB
 import json
 
@@ -72,4 +72,4 @@ def get_run_details(run_id: int):
     return data_items
 
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run(show_banner=False)
