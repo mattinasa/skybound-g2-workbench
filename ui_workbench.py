@@ -641,8 +641,11 @@ def render_live_map_panel() -> None:
                        "点「▶ 启动」会自动切到你所选场景。")
 
         b1, b2, b3, b4, b5 = st.columns(5)
+        # 实测（2026-11-05）：stop 后服务端 start 会返回
+        # "仿真已停止，请重新启动 t3_live_server.py"——不可热重启。
+        server_dead = status == "stopped"
         if b1.button("▶ 启动", key="live_start", use_container_width=True,
-                     type="primary", disabled=unsupported):
+                     type="primary", disabled=unsupported or server_dead):
             if sel_scene:
                 ok, msg = _live_switch_scene(sel_scene)
                 (st.toast if ok else st.warning)(msg)
@@ -663,10 +666,10 @@ def render_live_map_panel() -> None:
                      disabled=status not in {"running", "paused", "starting"}):
             ok, msg = _live_control("stop")
             (st.toast if ok else st.error)(msg)
-            if ok:
-                st.caption("已停止：SUMO 进程已退出。再次仿真请点「▶ 启动」重新拉起；"
-                           "若服务端不支持热重启，需重启 `t3_live_server.py`。")
             st.rerun()
+        if server_dead:
+            st.warning("⏹ 仿真已停止：SUMO 进程已退出，且服务端**不支持热重启**。"
+                       "要再次观看实时画面，请重新运行 `t3_live_server.py --loop` 后刷新本页。")
         if b5.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
             st.rerun()
 

@@ -52,9 +52,14 @@ class SimulationWorker:
         self._lock = threading.Lock()
         self._run_gate = threading.Event()
         self._stop_requested = threading.Event()
+        self._scene_change = threading.Event()
         self._thread: threading.Thread | None = None
+        self._scene_id = args.scene
+        self._cfg = self._resolve_scene_cfg(args.scene)
+        self._pending_scene: tuple[str, Path] | None = None
         self._state: dict = {
             "status": "starting",
+            "scene_id": self._scene_id,
             "time_s": 0,
             "vehicle_count": 0,
             "vehicles": [],
@@ -68,14 +73,21 @@ class SimulationWorker:
         self._thread = threading.Thread(target=self._run, name="t3-sumo", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, wait: bool = True) -> dict:
+        with self._lock:
+            if self._state["status"] not in {"stopped", "error"}:
+                self._state["status"] = "stopping"
         self._stop_requested.set()
         self._run_gate.set()
-        if self._thread:
+        self._scene_change.set()
+        if wait and self._thread:
             self._thread.join(timeout=5)
+        return self.snapshot()
 
     def control(self, action: str) -> dict:
         if action == "start":
+            if self._stop_requested.is_set():
+                raise ValueError("仿真已停止，请重新启动 t3_live_server.py")
             self._run_gate.set()
             with self._lock:
                 if self._state["status"] in {"ready", "paused"}:
@@ -93,6 +105,8 @@ class SimulationWorker:
                 if self._state["status"] == "paused":
                     self._state["status"] = "running"
             return self.snapshot()
+        if action == "stop":
+            return self.stop(wait=True)
         raise ValueError(f"Unknown control action: {action}")
 
     def snapshot(self) -> dict:
@@ -101,6 +115,51 @@ class SimulationWorker:
 
     def scene(self) -> dict:
         return dict(self._scene or {})
+
+    def current_scene_id(self) -> str:
+        with self._lock:
+            return self._scene_id
+
+    def switch_scene(self, scene_id: str, timeout_s: float = 15.0) -> dict:
+        if self._stop_requested.is_set():
+            raise ValueError("仿真已停止，请重新启动 t3_live_server.py")
+        cfg = self._resolve_scene_cfg(scene_id)
+        if scene_id == self.current_scene_id():
+            return self.scene()
+        with self._lock:
+            self._pending_scene = (scene_id, cfg)
+            self._state["status"] = "switching"
+        self._run_gate.clear()
+        self._scene_change.set()
+
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            state = self.snapshot()
+            if state.get("scene_id") == scene_id and state["status"] in {
+                "ready",
+                "running",
+                "paused",
+                "error",
+            }:
+                if state["status"] == "error":
+                    raise RuntimeError(state.get("error") or "场景切换失败")
+                return self.scene()
+            time.sleep(0.1)
+        raise TimeoutError(f"切换场景 {scene_id} 超时")
+
+    @staticmethod
+    def _resolve_scene_cfg(scene_id: str) -> Path:
+        scene_file = ROOT / "scenes" / scene_id / "scene.json"
+        if not scene_file.is_file():
+            raise ValueError(f"未知场景: {scene_id}")
+        data = json.loads(scene_file.read_text(encoding="utf-8"))
+        cfg_value = data.get("cfg")
+        if not cfg_value:
+            raise ValueError(f"场景 {scene_id} 没有可供实时运行使用的 cfg")
+        cfg = (ROOT / cfg_value).resolve()
+        if not cfg.is_file():
+            raise ValueError(f"场景配置文件不存在: {cfg}")
+        return cfg
 
     def _publish(self, frame: dict, status: str) -> None:
         vehicles = frame.get("vehicles", [])
@@ -113,6 +172,7 @@ class SimulationWorker:
         with self._lock:
             self._state = {
                 **frame,
+                "scene_id": self._scene_id,
                 "current_mean_speed_ms": current_mean_speed,
                 "status": status,
                 "error": None,
@@ -126,7 +186,7 @@ class SimulationWorker:
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
-    def _sumo_command(self) -> tuple[list[str], Path]:
+    def _sumo_command(self, scene_id: str, cfg: Path) -> tuple[list[str], Path]:
         sumo_home = Path(os.environ.get("SUMO_HOME") or find_sumo_home() or "")
         if not sumo_home.is_dir():
             raise FileNotFoundError("未找到 SUMO，请设置 SUMO_HOME")
@@ -134,9 +194,8 @@ class SimulationWorker:
         os.environ["PATH"] = str(sumo_home / "bin") + os.pathsep + os.environ.get("PATH", "")
 
         binary = "sumo-gui.exe" if self.args.gui and os.name == "nt" else "sumo.exe" if os.name == "nt" else "sumo"
-        output_dir = ROOT / "runs" / "t3_live"
+        output_dir = ROOT / "runs" / "t3_live" / scene_id
         output_dir.mkdir(parents=True, exist_ok=True)
-        cfg = Path(self.args.cfg).resolve()
         command = [
             str(sumo_home / "bin" / binary),
             "-c",
@@ -152,20 +211,42 @@ class SimulationWorker:
         ]
         return command, output_dir
 
+    def _open_simulation(self, traci, command: list[str], label: str) -> None:
+        traci.start(command, label=label)
+        scene = read_scene_geometry(traci)
+        scene["bounds"] = _scene_bounds(scene)
+        scene["source"] = "live"
+        self._scene = scene
+        frame = snapshot(traci, traci.simulation.getTime())
+        self._publish(frame, "ready")
+
     def _run(self) -> None:
         import traci
 
+        label = "t3_live"
         try:
-            command, _ = self._sumo_command()
-            label = "t3_live"
-            traci.start(command, label=label)
-            scene = read_scene_geometry(traci)
-            scene["bounds"] = _scene_bounds(scene)
-            scene["source"] = "live"
-            self._scene = scene
-            self._publish(snapshot(traci, traci.simulation.getTime()), "ready")
+            with self._lock:
+                scene_id = self._scene_id
+                cfg = self._cfg
+            command, _ = self._sumo_command(scene_id, cfg)
+            self._open_simulation(traci, command, label)
 
             while not self._stop_requested.is_set():
+                if self._scene_change.is_set():
+                    self._scene_change.clear()
+                    with self._lock:
+                        pending = self._pending_scene
+                    if pending:
+                        scene_id, cfg = pending
+                        traci.close()
+                        command, _ = self._sumo_command(scene_id, cfg)
+                        with self._lock:
+                            self._scene_id = scene_id
+                            self._cfg = cfg
+                            self._pending_scene = None
+                        self._open_simulation(traci, command, label)
+                    continue
+
                 if not self._run_gate.wait(timeout=0.2):
                     with self._lock:
                         if self._state["status"] == "running":
@@ -177,12 +258,12 @@ class SimulationWorker:
                         self._publish(snapshot(traci, traci.simulation.getTime()), "finished")
                         break
                     traci.close()
-                    traci.start(command, label=label)
-                    scene = read_scene_geometry(traci)
-                    scene["bounds"] = _scene_bounds(scene)
-                    scene["source"] = "live"
-                    self._scene = scene
-                    self._publish(snapshot(traci, 0), "running")
+                    with self._lock:
+                        scene_id = self._scene_id
+                        cfg = self._cfg
+                    command, _ = self._sumo_command(scene_id, cfg)
+                    self._open_simulation(traci, command, label)
+                    self._run_gate.set()
                     continue
 
                 traci.simulationStep()
@@ -199,6 +280,9 @@ class SimulationWorker:
                 traci.close()
             except Exception:
                 pass
+            if self._stop_requested.is_set():
+                with self._lock:
+                    self._state["status"] = "stopped"
 
     def wait_until_ready(self, timeout_s: float = 15.0) -> bool:
         deadline = time.time() + timeout_s
@@ -236,7 +320,19 @@ def build_handler(worker: SimulationWorker):
                 self._json({"ok": True, "state": worker.snapshot()})
                 return
             if parsed.path == "/api/scene":
-                self._json({"ok": True, "scene": worker.scene()})
+                requested_scene = parse_qs(parsed.query).get("scene", [""])[0]
+                try:
+                    if requested_scene:
+                        worker.switch_scene(requested_scene)
+                    self._json(
+                        {
+                            "ok": True,
+                            "scene_id": worker.current_scene_id(),
+                            "scene": worker.scene(),
+                        }
+                    )
+                except (ValueError, RuntimeError, TimeoutError) as exc:
+                    self._json({"ok": False, "error": str(exc)}, status=400)
                 return
             if parsed.path == "/api/state":
                 self._json({"ok": True, "state": worker.snapshot()})
@@ -258,11 +354,7 @@ def build_handler(worker: SimulationWorker):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--cfg",
-        default=str(ROOT / "scenes" / "single_tls" / "sim.sumocfg"),
-        help="SUMO configuration file",
-    )
+    parser.add_argument("--scene", default="single_tls", help="preset scene id")
     parser.add_argument("--steps", type=int, default=600, help="simulation end time")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
@@ -283,7 +375,11 @@ def main() -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), build_handler(worker))
     print(f"T3 live API: http://{args.host}:{args.port}", flush=True)
-    print("Endpoints: /api/health, /api/scene, /api/state, /api/control?action=start|pause|resume", flush=True)
+    print(
+        "Endpoints: /api/health, /api/scene?scene=<id>, /api/state, "
+        "/api/control?action=start|pause|resume|stop",
+        flush=True,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

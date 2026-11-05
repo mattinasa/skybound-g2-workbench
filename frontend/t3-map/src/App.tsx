@@ -6,6 +6,7 @@ const API_BASE = import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
 
 const EMPTY_STATE: SimulationState = {
   status: "starting",
+  scene_id: "single_tls",
   time_s: 0,
   vehicle_count: 0,
   vehicles: [],
@@ -17,9 +18,12 @@ const EMPTY_STATE: SimulationState = {
 function statusLabel(status: SimulationState["status"]): string {
   const labels: Record<SimulationState["status"], string> = {
     starting: "正在连接 SUMO",
+    switching: "正在切换场景",
     ready: "等待开始",
     running: "仿真运行中",
     paused: "已暂停",
+    stopping: "正在停止",
+    stopped: "仿真已停止",
     finished: "本轮已结束",
     error: "连接失败",
   };
@@ -107,7 +111,7 @@ export default function App() {
     [selectedVehicleId, state.vehicles],
   );
 
-  async function control(action: "pause" | "resume") {
+  async function control(action: "pause" | "resume" | "stop") {
     try {
       const response = await fetch(
         `${API_BASE}/api/control?action=${action}`,
@@ -121,7 +125,39 @@ export default function App() {
     }
   }
 
+  async function changeScene(sceneId: string) {
+    setMessage(`正在切换场景 ${sceneId}…`);
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/scene?scene=${encodeURIComponent(sceneId)}`,
+        { cache: "no-store" },
+      );
+      const payload = (await response.json()) as {
+        ok: boolean;
+        error?: string;
+        scene: SceneGeometry;
+      };
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error ?? "场景切换失败");
+      }
+      setScene(payload.scene);
+      setSelectedVehicleId(null);
+      await fetch(`${API_BASE}/api/control?action=start`, {
+        cache: "no-store",
+      });
+      setMessage("");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "场景切换失败");
+    }
+  }
+
   const signal = state.traffic_lights[0];
+  const sceneTitle =
+    state.scene_id === "single_tls"
+      ? "单路口信号场景"
+      : state.scene_id === "single_test"
+        ? "2×2 网格测试场景"
+        : state.scene_id;
 
   return (
     <main className="app-shell">
@@ -163,7 +199,7 @@ export default function App() {
           <div className="map-header">
             <div>
               <p className="section-label">LIVE NETWORK</p>
-              <h2>单路口信号场景</h2>
+              <h2>{sceneTitle}</h2>
             </div>
             <div className="map-meta">
               <span className={`status-pill ${state.status}`}>
@@ -193,6 +229,15 @@ export default function App() {
           <section className="control-card">
             <p className="section-label">SIMULATION CONTROL</p>
             <div className="button-row">
+              <select
+                value={state.scene_id}
+                onChange={(event) => changeScene(event.target.value)}
+                disabled={!backendOnline || state.status === "stopped"}
+                aria-label="选择仿真场景"
+              >
+                <option value="single_tls">单路口信号</option>
+                <option value="single_test">2×2 网格</option>
+              </select>
               {state.status === "paused" ? (
                 <button onClick={() => control("resume")}>继续运行</button>
               ) : (
@@ -204,6 +249,17 @@ export default function App() {
                   暂停
                 </button>
               )}
+              <button
+                className="danger"
+                onClick={() => control("stop")}
+                disabled={
+                  !backendOnline ||
+                  state.status === "stopped" ||
+                  state.status === "error"
+                }
+              >
+                停止
+              </button>
             </div>
             <p className="hint">
               {scene ? closestSceneCenter(scene) : "等待 SUMO 场景数据"}
