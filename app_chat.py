@@ -1039,6 +1039,9 @@ render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_trips_
 status_slot = st.empty()
 render_loading_status(status_slot, "Idle", "Submit a prompt to build, run, and analyze a scenario.", 0.0)
 
+# T3 的实时图层（iframe）+ 启动/暂停/继续
+ui_workbench.render_live_map_panel()
+
 # Replay chat history
 if "history" not in st.session_state:
     st.session_state.history = []

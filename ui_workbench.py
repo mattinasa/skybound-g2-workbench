@@ -27,12 +27,18 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+import requests
 import streamlit as st
+from streamlit.components.v1 import iframe
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 SCENES_DIR = PROJECT_ROOT / "scenes"
 INDEX_PATH = SCENES_DIR / "index.json"
 RUN_DIR = PROJECT_ROOT / "runs" / "session_chat"
+
+# T3 的两个服务（可用环境变量覆盖，便于换端口/换机器）
+LIVE_BASE = os.environ.get("T3_LIVE_BASE", "http://127.0.0.1:8765")
+MAP_URL = os.environ.get("T3_MAP_URL", "http://127.0.0.1:5180")
 
 # check_scene.py 由一组随场景包下发，位置不固定，按顺序找
 CHECK_SCENE_CANDIDATES = [
@@ -504,3 +510,91 @@ def render_workbench_sidebar() -> None:
             else:
                 st.success("🎉 边 id 全部有效")
             st.caption(f"已保存到 {tmp_path}")
+
+
+# --------------------------------------------------------------------------
+# T3 实时图层：iframe 嵌入 + 运行控制（start / pause / resume）
+# --------------------------------------------------------------------------
+def _live_state(timeout: float = 3.0) -> dict[str, Any] | None:
+    """读 /api/state；服务没起来就返回 None（不抛异常）。"""
+    try:
+        resp = requests.get(f"{LIVE_BASE}/api/state", timeout=timeout)
+    except requests.RequestException:
+        return None
+    if not resp.ok:
+        return None
+    try:
+        return (resp.json() or {}).get("state")
+    except ValueError:
+        return None
+
+
+def _live_control(action: str, timeout: float = 15.0) -> tuple[bool, str]:
+    """调 /api/control；返回 (是否成功, 说明文字)。"""
+    try:
+        resp = requests.get(f"{LIVE_BASE}/api/control", params={"action": action}, timeout=timeout)
+    except requests.RequestException as exc:
+        return False, f"连不上实时服务：{exc}"
+    if resp.ok:
+        return True, f"{action} 已下发"
+    return False, f"{action} 失败：{resp.text[:160]}"
+
+
+def _map_reachable(timeout: float = 2.0) -> bool:
+    try:
+        return requests.get(MAP_URL, timeout=timeout).ok
+    except requests.RequestException:
+        return False
+
+
+def render_live_map_panel() -> None:
+    """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续。"""
+    state = _live_state()
+
+    with st.expander("🛰️ 实时车辆与信号（T3 图层）", expanded=True):
+        if state is None:
+            st.warning("T3 实时服务未启动。先在项目根目录跑：\n\n"
+                       "`.venv\\Scripts\\python.exe t3_live_server.py --loop`\n\n"
+                       "再双击 `start_t3_map.bat`（或 `cd frontend/t3-map && npm run dev`），然后刷新本页。")
+            return
+
+        status = state.get("status", "unknown")
+        status_cn = {"ready": "待启动", "starting": "启动中", "running": "运行中",
+                     "paused": "已暂停", "error": "出错"}.get(status, status)
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("状态", status_cn)
+        c2.metric("仿真时刻", f"{float(state.get('time_s') or 0):.0f} s")
+        c3.metric("在路车辆", state.get("vehicle_count", 0))
+        c4.metric("瞬时均速", f"{float(state.get('current_mean_speed_ms') or 0):.2f} m/s")
+
+        if state.get("error"):
+            st.error(f"实时服务报错：{state['error']}")
+
+        b1, b2, b3, b4 = st.columns(4)
+        if b1.button("▶ 启动", key="live_start", use_container_width=True, type="primary"):
+            ok, msg = _live_control("start")
+            (st.toast if ok else st.error)(msg)
+            st.rerun()
+        if b2.button("⏸ 暂停", key="live_pause", use_container_width=True,
+                     disabled=status != "running"):
+            ok, msg = _live_control("pause")
+            (st.toast if ok else st.error)(msg)
+            st.rerun()
+        if b3.button("▶ 继续", key="live_resume", use_container_width=True,
+                     disabled=status != "paused"):
+            ok, msg = _live_control("resume")
+            (st.toast if ok else st.error)(msg)
+            st.rerun()
+        if b4.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
+            st.rerun()
+
+        if _map_reachable():
+            iframe(MAP_URL, height=520)
+            st.caption(f"画面由 T3 前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
+                       f"地图地址 {MAP_URL}")
+        else:
+            st.info(f"实时服务已在跑，但地图前端没启动（{MAP_URL} 无响应）。"
+                    "双击 `start_t3_map.bat` 或执行 `cd frontend/t3-map && npm run dev`。")
+
+        st.caption("⚠️ T3 的 `/api/control` 目前只支持 start / pause / resume；"
+                   "真正的「停止」需要她在服务端增加 action=stop。")
