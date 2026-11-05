@@ -431,6 +431,30 @@ class ChatSUMOAgentMCP:
                 "message": f"network rebuilt via MODIFY build_net (attempt {attempts}/3)",
             }
 
+        if op == "tls_optimize_and_apply":
+            # 信号配时优化并应用：provider 已实现（比例分配绿信比）。
+            # 注意提示词里参数名是 tls_id，provider 签名是 tl_id，这里做映射。
+            tl_id = params.get("tl_id") or params.get("tls_id")
+            if not tl_id:
+                raise ValueError("tls_optimize_and_apply requires tls_id (or tl_id)")
+            if not state.artifacts.cfg:
+                raise RuntimeError("tls_optimize_and_apply requires an existing cfg first")
+            payload: Dict[str, Any] = {
+                "cfg_path": state.artifacts.cfg,
+                "tl_id": str(tl_id),
+            }
+            for key in ("cycle", "min_split", "offset", "route_path", "phase_edge_groups", "demands"):
+                if params.get(key) is not None:
+                    payload[key] = params[key]
+            return await self.mcp.call("tls_optimize_and_apply", payload)
+
+        if op == "veh_reroute":
+            # provider 目前没有改道工具（上游遗留），不要让它中断整条链路。
+            return (
+                "modify: veh_reroute 尚未实现（provider 缺少该工具）。"
+                "可改用 remove_edge 改变路网，或先跑完再分析。"
+            )
+
         # Unknown modification operation.
         return f"modify: unknown op '{op}'"
 

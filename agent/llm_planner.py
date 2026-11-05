@@ -64,7 +64,7 @@ ALLOWED_ACTIONS = {
         "type": "object",
         "required": ["op"],
         "properties": {
-            "op": {"enum": ["edge_set_speed", "tls_set_program", "veh_reroute", "remove_edge", "tls_optimize_and_apply"]},
+            "op": {"enum": ["edge_set_speed", "tls_set_program", "remove_edge", "tls_optimize_and_apply"]},
             "edge_id": {"type": "string"},
             "volume": {"type": "number"},
             "vmax": {"type": "number"},
