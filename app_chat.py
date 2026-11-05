@@ -254,7 +254,92 @@ def _build_scenario_snapshot(prompt: str | None = None) -> dict | None:
         "label": prompt or "Scenario",
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "metrics": metrics,
+        # T4: 记录本次运行的工作台条件（场景/需求/时长/种子/策略），
+        # 供对比区校验"同条件"——验收要求两种策略在相同条件下运行。
+        "settings": _current_workbench_settings(),
     }
+
+
+def _current_workbench_settings() -> dict | None:
+    """取本次运行的工作台条件；未通过工作台运行时返回 None。"""
+    settings = st.session_state.get("active_run_settings")
+    if not settings:
+        return None
+    return {
+        "scene": settings.get("scene"),
+        "strategy": settings.get("strategy"),
+        "params": dict(settings.get("params") or {}),
+    }
+
+
+def _demand_label(params: dict) -> str:
+    """把需求参数渲染成可读文本（vph 与 flows 二选一）。"""
+    if "vph" in params:
+        return f"流量 vph={params['vph']} veh/h"
+    if "flows" in params:
+        return f"车辆数 flows={params['flows']}"
+    return "未指定"
+
+
+def _condition_rows(base_s: dict, curr_s: dict) -> list[dict]:
+    """逐项比较两次运行的条件，返回供渲染的行。
+
+    信号策略是对比变量（对比的目的就是比较两种策略），只展示、不参与判定。
+    所有值统一转成字符串，避免 st.table 的列混合类型导致 Arrow 序列化失败。
+    """
+    bp = base_s.get("params") or {}
+    cp = curr_s.get("params") or {}
+    pairs = [
+        # (条件项, baseline 值, current 值, 是否参与一致性判定)
+        ("场景", base_s.get("scene"), curr_s.get("scene"), True),
+        ("交通需求", _demand_label(bp), _demand_label(cp), True),
+        ("仿真时长 (s)", bp.get("duration"), cp.get("duration"), True),
+        ("随机种子", bp.get("seed"), cp.get("seed"), True),
+        (
+            "信号策略（对比变量）",
+            base_s.get("strategy") or "无信号灯",
+            curr_s.get("strategy") or "无信号灯",
+            False,
+        ),
+    ]
+    return [
+        {
+            "条件项": name,
+            "Baseline": str(b),
+            "Current": str(c),
+            "一致": "✓" if b == c else ("—" if check is False else "✗"),
+            "_checked": check,
+            "_mismatch": check and b != c,
+        }
+        for name, b, c, check in pairs
+    ]
+
+
+def _render_condition_check(baseline: dict, current: dict) -> bool:
+    """显示条件一致性校验块；返回两次运行是否满足同条件。"""
+    base_s = baseline.get("settings")
+    curr_s = current.get("settings")
+    if not base_s or not curr_s:
+        st.warning(
+            "⚠️ 至少有一次运行未通过工作台发起，无法记录运行条件，"
+            "本对比不满足『同条件』验收要求。建议两次都从侧边栏工作台点「用这些设置运行」。"
+        )
+        return False
+
+    rows = _condition_rows(base_s, curr_s)
+    st.markdown("**条件一致性校验**")
+    st.table([{k: v for k, v in row.items() if not k.startswith("_")} for row in rows])
+
+    mismatched = [r["条件项"] for r in rows if r["_mismatch"]]
+    if mismatched:
+        st.error(
+            f"🚨 本次对比条件不一致（{'、'.join(mismatched)}），"
+            "指标差异不能归因于策略，**结论无效**。请锁定相同的场景 / 需求 / 时长 / 种子后重新运行。"
+        )
+        return False
+
+    st.success("✅ 两次运行满足同条件（场景 / 交通需求 / 时长 / 种子一致），指标差异可归因于信号策略。")
+    return True
 
 
 def _render_scenario_compare() -> None:
@@ -268,6 +353,8 @@ def _render_scenario_compare() -> None:
         f"Baseline: {baseline['label']} ({baseline['timestamp']})  |  "
         f"Current: {current['label']} ({current['timestamp']})"
     )
+
+    _render_condition_check(baseline, current)
 
     compare_rows = []
     metric_labels = {
@@ -1127,6 +1214,10 @@ prompt = st.chat_input("Talk to the agent (e.g., 'Generate a network...')")
 if not prompt:
     # 工作台点了「用这些设置运行」，这里消费掉拼好的指令
     prompt = st.session_state.pop("pending_prompt", None)
+    if prompt:
+        # T4: 固定"本次运行"的条件快照——之后用户即使改动侧边栏，
+        # 也不会影响本次运行在对比区里的条件记录。
+        st.session_state["active_run_settings"] = st.session_state.get("workbench_settings")
 if prompt:
     # Show the user message
     st.session_state.history.append(("user", prompt))
