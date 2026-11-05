@@ -12,6 +12,9 @@ from agent.agent_mcp import ChatSUMOAgentMCP
 # from agent.policy import PolicyEngine
 from mcp import StdioServerParameters
 
+# T4 工作台控件（场景/需求/策略/校验/导出），独立成模块以减少 app_chat 的改动面
+import ui_workbench
+
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
 WORKSPACE = Path("./runs/session_chat")
@@ -1059,6 +1062,8 @@ for role, content in st.session_state.history:
         st.markdown(content)
 
 with st.sidebar:
+    ui_workbench.render_workbench_sidebar()
+
     st.markdown("### SUMO Setup")
     st.text_input(
         "SUMO path / SUMO_HOME",
@@ -1100,6 +1105,9 @@ with st.sidebar:
         st.toast("Scenario comparison cleared.")
 
 prompt = st.chat_input("Talk to the agent (e.g., 'Generate a network...')")
+if not prompt:
+    # 工作台点了「用这些设置运行」，这里消费掉拼好的指令
+    prompt = st.session_state.pop("pending_prompt", None)
 if prompt:
     # Show the user message
     st.session_state.history.append(("user", prompt))
