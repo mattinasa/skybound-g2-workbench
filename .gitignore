@@ -40,14 +40,22 @@ providers/cache/
 *.out
 
 # SUMO-generated artifacts
-*.net.xml
-*.rou.xml
-*.sumocfg
-*.trip.xml
-*.tripinfo.xml
-*.add.xml
-*.edgedata.xml
-*.osm.xml
+# 注意：只忽略仓库根目录下的临时产物。scenes/ 与 integration/ 下的
+# net/rou/cfg/add 是场景库和对接资产，必须入库，否则组员 clone 后无法运行。
+/*.net.xml
+/*.rou.xml
+/*.sumocfg
+/*.trip.xml
+/*.tripinfo.xml
+/*.add.xml
+/*.edgedata.xml
+/*.osm.xml
+runs/**/*.net.xml
+runs/**/*.rou.xml
+runs/**/*.sumocfg
+runs/**/*.tripinfo.xml
+runs/**/*.edgedata.xml
+runs/**/*.add.xml
 
 # Images and archives generated during runs
 *.png
