@@ -513,8 +513,20 @@ def render_workbench_sidebar() -> None:
 
 
 # --------------------------------------------------------------------------
-# T3 实时图层：iframe 嵌入 + 运行控制（start / pause / resume）
+# T3 实时图层：iframe 嵌入 + 运行控制（start / pause / resume / stop / 切场景）
+# 接口约定见 T3 交接文档（2026-11-05）：
+#   GET /api/state                          -> {ok, state:{...}}
+#   GET /api/scene?scene=<id>               -> 切场景，状态变 ready，需再 start
+#   GET /api/control?action=start|pause|resume|stop
 # --------------------------------------------------------------------------
+LIVE_SUPPORTED_SCENES = {"single_tls", "single_test"}
+_LIVE_STATUS_CN = {
+    "starting": "启动中", "switching": "切换场景中", "ready": "待启动",
+    "running": "运行中", "paused": "已暂停", "stopping": "停止中",
+    "stopped": "已停止", "finished": "已完成", "error": "出错",
+}
+
+
 def _live_state(timeout: float = 3.0) -> dict[str, Any] | None:
     """读 /api/state；服务没起来就返回 None（不抛异常）。"""
     try:
@@ -529,15 +541,49 @@ def _live_state(timeout: float = 3.0) -> dict[str, Any] | None:
         return None
 
 
-def _live_control(action: str, timeout: float = 15.0) -> tuple[bool, str]:
+def _live_control(action: str, timeout: float = 30.0) -> tuple[bool, str]:
     """调 /api/control；返回 (是否成功, 说明文字)。"""
     try:
         resp = requests.get(f"{LIVE_BASE}/api/control", params={"action": action}, timeout=timeout)
     except requests.RequestException as exc:
         return False, f"连不上实时服务：{exc}"
     if resp.ok:
-        return True, f"{action} 已下发"
-    return False, f"{action} 失败：{resp.text[:160]}"
+        return True, {"start": "▶ 仿真已启动", "pause": "⏸ 已暂停",
+                      "resume": "▶ 已继续", "stop": "⏹ 已停止"}.get(action, f"{action} 已下发")
+    # 旧版 server 没有 stop 等动作时的兜底提示
+    hint = ""
+    if action == "stop":
+        hint = "（若提示 Unknown control action，说明本地 t3_live_server.py 是旧版，找 T3 要最新文件）"
+    return False, f"{action} 失败：{resp.text[:160]}{hint}"
+
+
+def _live_switch_scene(scene_id: str, timeout: float = 30.0) -> tuple[bool, str]:
+    """切 T3 端场景：GET /api/scene?scene=<id>；切换后状态变 ready。"""
+    try:
+        resp = requests.get(f"{LIVE_BASE}/api/scene", params={"scene": scene_id}, timeout=timeout)
+    except requests.RequestException as exc:
+        return False, f"连不上实时服务：{exc}"
+    if resp.ok:
+        try:
+            data = resp.json() or {}
+        except ValueError:
+            return False, "切场景返回的不是 JSON"
+        if data.get("ok"):
+            return True, f"地图场景已切换为 {scene_id}（状态 ready）"
+        return False, f"切场景失败：{data.get('error') or data}"
+    return False, (f"切场景失败（HTTP {resp.status_code}）。"
+                   "本地 t3_live_server.py 可能是旧版，找 T3 要支持 /api/scene?scene=<id> 的新版。")
+
+
+def _selected_scene_id() -> str | None:
+    """读工作台当前选中的场景 id（侧边栏未渲染时返回 None）。"""
+    picked = st.session_state.get("wb_scene_label")
+    if not picked:
+        return None
+    for s in load_scene_index():
+        if f"{s.get('name') or s['id']}  ({s['id']})" == picked:
+            return s["id"]
+    return None
 
 
 def _map_reachable(timeout: float = 2.0) -> bool:
@@ -548,7 +594,7 @@ def _map_reachable(timeout: float = 2.0) -> bool:
 
 
 def render_live_map_panel() -> None:
-    """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续。"""
+    """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续/停止。"""
     state = _live_state()
 
     with st.expander("🛰️ 实时车辆与信号（T3 图层）", expanded=True):
@@ -559,19 +605,37 @@ def render_live_map_panel() -> None:
             return
 
         status = state.get("status", "unknown")
-        status_cn = {"ready": "待启动", "starting": "启动中", "running": "运行中",
-                     "paused": "已暂停", "error": "出错"}.get(status, status)
+        status_cn = _LIVE_STATUS_CN.get(status, status)
+        sel_scene = _selected_scene_id()
+        live_scene = state.get("scene_id")
+
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("状态", status_cn)
         c2.metric("仿真时刻", f"{float(state.get('time_s') or 0):.0f} s")
         c3.metric("在路车辆", state.get("vehicle_count", 0))
         c4.metric("瞬时均速", f"{float(state.get('current_mean_speed_ms') or 0):.2f} m/s")
+        if live_scene:
+            st.caption(f"地图端当前场景：`{live_scene}`"
+                       + (f"　|　工作台选择：`{sel_scene}`" if sel_scene else ""))
 
         if state.get("error"):
             st.error(f"实时服务报错：{state['error']}")
 
-        b1, b2, b3, b4 = st.columns(4)
-        if b1.button("▶ 启动", key="live_start", use_container_width=True, type="primary"):
+        # 场景支持与一致性提示
+        unsupported = bool(sel_scene and sel_scene not in LIVE_SUPPORTED_SCENES)
+        if unsupported:
+            st.info(f"T3 的实时图层目前只支持 `single_tls` / `single_test`，"
+                    f"你选的 `{sel_scene}` 无法显示动态画面（指标运行不受影响）。")
+        elif sel_scene and live_scene and live_scene != sel_scene:
+            st.warning(f"地图当前运行 `{live_scene}`，与你选的 `{sel_scene}` 不一致——"
+                       "点「▶ 启动」会自动切到你所选场景。")
+
+        b1, b2, b3, b4, b5 = st.columns(5)
+        if b1.button("▶ 启动", key="live_start", use_container_width=True,
+                     type="primary", disabled=unsupported):
+            if sel_scene:
+                ok, msg = _live_switch_scene(sel_scene)
+                (st.toast if ok else st.warning)(msg)
             ok, msg = _live_control("start")
             (st.toast if ok else st.error)(msg)
             st.rerun()
@@ -585,7 +649,15 @@ def render_live_map_panel() -> None:
             ok, msg = _live_control("resume")
             (st.toast if ok else st.error)(msg)
             st.rerun()
-        if b4.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
+        if b4.button("⏹ 停止", key="live_stop", use_container_width=True,
+                     disabled=status not in {"running", "paused", "starting"}):
+            ok, msg = _live_control("stop")
+            (st.toast if ok else st.error)(msg)
+            if ok:
+                st.caption("已停止：SUMO 进程已退出。再次仿真请点「▶ 启动」重新拉起；"
+                           "若服务端不支持热重启，需重启 `t3_live_server.py`。")
+            st.rerun()
+        if b5.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
             st.rerun()
 
         if _map_reachable():
@@ -595,6 +667,3 @@ def render_live_map_panel() -> None:
         else:
             st.info(f"实时服务已在跑，但地图前端没启动（{MAP_URL} 无响应）。"
                     "双击 `start_t3_map.bat` 或执行 `cd frontend/t3-map && npm run dev`。")
-
-        st.caption("⚠️ T3 的 `/api/control` 目前只支持 start / pause / resume；"
-                   "真正的「停止」需要她在服务端增加 action=stop。")
