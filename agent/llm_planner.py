@@ -27,6 +27,13 @@ ALLOWED_ACTIONS = {
             "volume": {"type": "integer"},
         },
     },
+    "LOAD_SCENE": {
+        "type": "object",
+        "required": ["scene_id"],
+        "properties": {
+            "scene_id": {"type": "string"},
+        },
+    },
     "BUILD_ROUTES": {
         "type": "object",
         "required": ["mode"],
@@ -101,6 +108,8 @@ Rules:
 - Choose the next best action given current artifacts:
   * If no net: BUILD_NET
   * Else if no routes or cfg: BUILD_ROUTES
+  * If the user asks to load/use an existing preset or imported scenario (or mentions
+    one of the available scene ids listed in the state), choose LOAD_SCENE first.
   * If the user explicitly asks for a modification:
     MODIFY → RUN → ANALYZE
   * Else if artifacts (net + routes + cfg) are ready but no modification was requested:
@@ -154,6 +163,10 @@ Action-specific PARAMS contract (REQUIRED keys):
   - When "op" = "tls_set_program": params MUST include { "tls_id": <string>, "program_xml": <string> }
   - When "op" = "tls_optimize_and_apply": params MUST include { "tls_id": <string> } and SHOULD include either { "demands": <number[]> } or { "route_path": <string>, "phase_edge_groups": <string[][]> }. Optional keys: { "cycle": <number>, "min_green": <number>, "yellow": <number>, "all_red": <number> }
 
+- When "action" = "LOAD_SCENE":
+  params MUST include { "scene_id": <string> } — pick the id from the
+  "Available preset scenes" list in the state. Do NOT invent scene ids.
+
 - When "action" = "STOP":
   params MUST be {}
 
@@ -164,6 +177,8 @@ Context you can assume:
 Output policy:
 - If an action requires certain keys, include them explicitly in "params".
 - Do not invent unknown file paths. Prefer city-based OSM generation via "type":"build_from_realworld".
+- Do not invent scene ids either: LOAD_SCENE only accepts ids that appear in the
+  "Available preset scenes" list. If none matches the user request, fall back to BUILD_NET.
 
 """.strip()
 
@@ -296,6 +311,33 @@ def _summarize_state_for_prompt(state) -> str:
     return "\n".join(lines)
 
 
+SCENES_INDEX = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenes", "index.json"
+)
+
+
+def _summarize_available_scenes() -> str:
+    """Read scenes/index.json so the LLM knows which preset scenes can be loaded."""
+    try:
+        with open(SCENES_INDEX, encoding="utf-8") as stream:
+            index = json.load(stream)
+    except Exception:
+        return ""
+    entries = index if isinstance(index, list) else index.get("scenes", [])
+    lines = []
+    for entry in entries:
+        scene_id = entry.get("id")
+        if not scene_id:
+            continue
+        name = entry.get("name") or ""
+        desc = entry.get("description") or ""
+        has_tls = bool(entry.get("has_tls"))
+        lines.append(
+            f'- id="{scene_id}" name={name} tls={has_tls} desc={desc}'
+        )
+    return "\n".join(lines)
+
+
 async def decide_next_action(llm, state) -> Dict[str, Any]:
     """
     Keep the external contract consistent with the current agent:
@@ -312,6 +354,9 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
 
         state_text = _summarize_state_for_prompt(state)
         user_prompt = f"Current state:\n{state_text}\n\nReturn JSON only."
+        scene_list_text = _summarize_available_scenes()
+        if scene_list_text:
+            user_prompt += f"\n\nAvailable preset scenes:\n{scene_list_text}"
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},

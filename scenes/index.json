@@ -8,6 +8,7 @@
       "scene": "scenes/single_test/scene.json",
       "net": "scenes/single_test/single.net.xml",
       "routes": "scenes/single_test/single.rou.xml",
+      "cfg": "scenes/single_test/single.sumocfg",
       "default_params": {
         "routes": {
           "mode": "vph",
@@ -50,6 +51,7 @@
       "scene": "scenes/single_tls/scene.json",
       "net": "scenes/single_tls/net.net.xml",
       "routes": "scenes/single_tls/routes.rou.xml",
+      "cfg": "scenes/single_tls/sim.sumocfg",
       "default_params": {
         "routes": {
           "mode": "vph",

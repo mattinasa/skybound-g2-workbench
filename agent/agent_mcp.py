@@ -15,9 +15,11 @@ Dependencies:
 """
 
 from __future__ import annotations
+import json
 import os
 import inspect
 import asyncio
+from pathlib import Path
 from typing import Optional, Dict, Any
 
 from agent.state import AgentState, StepRecord, KPI
@@ -73,6 +75,9 @@ class ChatSUMOAgentMCP:
                 net_path, attempts = await self._action_build_net(ws, params)
                 state.artifacts.net = net_path
                 obs = {"net": net_path, "attempts": attempts, "status": "ok"}
+
+            elif action == "LOAD_SCENE":
+                obs = await self._action_load_scene(params, state)
 
             elif action == "BUILD_ROUTES":
                 if not state.artifacts.net:
@@ -160,6 +165,66 @@ class ChatSUMOAgentMCP:
     # -------------------------
     # Private action handlers (invoked through MCP)
     # -------------------------
+
+    async def _action_load_scene(self, params: Dict[str, Any], state: AgentState) -> Dict[str, Any]:
+        """加载预设/导入场景包（V1 核心能力：对话可调用已有场景）。
+
+        场景库位于 scenes/index.json，由 make_scene.py 维护。
+        本动作不经过 MCP（纯文件操作），直接把场景三件套的绝对路径
+        写入 state.artifacts，后续 BUILD_ROUTES / RUN / ANALYZE 照常工作。
+        """
+        scene_id = str(params.get("scene_id") or "").strip()
+        if not scene_id:
+            raise ValueError("LOAD_SCENE requires scene_id")
+
+        index_path = Path(__file__).resolve().parent.parent / "scenes" / "index.json"
+        if not index_path.is_file():
+            raise RuntimeError(f"场景库不存在: {index_path}")
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+        entries = index if isinstance(index, list) else index.get("scenes", [])
+
+        scene = next((e for e in entries if str(e.get("id")) == scene_id), None)
+        if scene is None:
+            available = ", ".join(str(e.get("id")) for e in entries)
+            raise ValueError(
+                f"未知场景 '{scene_id}'。可用场景: {available or '（空）'}"
+            )
+
+        root = index_path.parent
+        project_root = root.parent
+
+        def _resolve(rel: Any) -> Optional[str]:
+            if not rel:
+                return None
+            # 索引里的路径相对仓库根（scenes/xxx/...），也兼容相对 scenes/ 目录的写法
+            for base in (project_root, root):
+                path = (base / rel).resolve()
+                if path.is_file():
+                    return str(path)
+            raise RuntimeError(f"场景 '{scene_id}' 缺少文件: {rel}")
+
+        net_path = _resolve(scene.get("net"))
+        routes_path = _resolve(scene.get("routes"))
+        cfg_path = _resolve(scene.get("cfg"))
+
+        state.artifacts.net = net_path
+        state.artifacts.routes = routes_path
+        state.artifacts.cfg = cfg_path
+        state.context["loaded_scene"] = scene_id
+
+        return {
+            "status": "ok",
+            "scene_id": scene_id,
+            "name": scene.get("name"),
+            "net": net_path,
+            "routes": routes_path,
+            "cfg": cfg_path,
+            "has_tls": bool(scene.get("has_tls")),
+            "message": (
+                f"场景 {scene_id} 已加载"
+                + ("（含路由与配置，可直接 RUN）" if routes_path and cfg_path else "（需先生成路由 BUILD_ROUTES）")
+            ),
+        }
 
     async def _action_build_net(self, out_dir: str, params: Dict[str, Any]) -> tuple[str, int]:
         """

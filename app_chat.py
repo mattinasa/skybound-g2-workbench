@@ -134,6 +134,12 @@ def narrate_step(action: str, params: dict, observation, kpi: KPI | None) -> str
                 return f"✅ Network file built: `{net_path}` (attempt {attempts}/3)."
             return f"✅ Network file built: `{net_path}`."
         return f"✅ Network file built: `{observation}`."
+    if a == "LOAD_SCENE":
+        if isinstance(observation, dict) and observation.get("status") == "ok":
+            scene_id = observation.get("scene_id")
+            extra = observation.get("message") or ""
+            return f"✅ 已加载场景 `{scene_id}`。{extra}"
+        return f"✅ Loaded scenario."
     if a == "BUILD_ROUTES":
         return "✅ Generated random routes and wrote the SUMO config."
     if a == "RUN":
@@ -385,6 +391,7 @@ def render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_tr
 
 def _stage_label(action: str | None) -> tuple[str, float]:
     mapping = {
+        "LOAD_SCENE": ("Loading scenario", 0.15),
         "BUILD_NET": ("Building network", 0.25),
         "BUILD_ROUTES": ("Generating routes", 0.45),
         "RUN": ("Running simulation", 0.70),
