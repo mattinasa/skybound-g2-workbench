@@ -4,6 +4,7 @@
     .venv\\Scripts\\python.exe tools\\precheck.py
 
 检查项：
+  0. 依赖版本体检（pydantic/mcp/fastmcp 必须与团队一致，否则必挂）
   1. 全部 Python 文件语法编译
   2. MCP 契约（agent 调用 vs provider 工具签名、MODIFY op 覆盖）
   3. 场景库完整性（scenes/index.json 引用的场景是否存在且三件套齐全）
@@ -17,10 +18,56 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".venv", "runs", "__pycache__", "node_modules", ".git"}
+
+# 团队锁定的版本区间。为什么不精确锁死一个点版本：
+#   下界 2.11.0：mcp 1.16.0 自己声明 Requires-Dist: pydantic>=2.11.0，
+#                低于它的版本 pip 会判定依赖冲突（我们曾锁 2.10.6，是错的）
+#   上界 2.13  ：pydantic >=2.13 会触发 ImportError: eval_type_backport，
+#                与 mcp 1.16.0 不兼容
+# 区间内 2.12.5 是三人实测通过的版本，也是 requirements.txt 锁定的版本。
+PINNED = {
+    "pydantic": ("2.11.0", "2.13.0"),
+    "mcp": ("1.16.0", "1.17.0"),
+    "fastmcp": ("2.12.5", "2.13.0"),
+}
+
+
+def _parse(version: str) -> tuple[int, ...]:
+    """'2.12.5' -> (2, 12, 5)；忽略本地/预发布后缀。"""
+    core = version.split("+")[0].split("-")[0]
+    parts: list[int] = []
+    for piece in core.split("."):
+        digit = "".join(ch for ch in piece if ch.isdigit())
+        parts.append(int(digit) if digit else 0)
+    return tuple(parts)
+
+
+def check_env() -> list[str]:
+    """依赖版本体检。版本不一致时给出可直接复制的修复命令。"""
+    problems: list[str] = []
+    detail: list[str] = []
+    for package, (low, high) in PINNED.items():
+        try:
+            installed = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            problems.append(f"未安装 {package}，请执行：pip install -r requirements.txt")
+            detail.append(f"{package}=缺失")
+            continue
+        ok = _parse(low) <= _parse(installed) < _parse(high)
+        detail.append(f"{package}={installed}{'' if ok else ' ✗'}")
+        if not ok:
+            problems.append(
+                f"{package} 版本不符：当前 {installed}，团队要求 >={low} 且 <{high}。\n"
+                f"  修复：pip install -r requirements.txt\n"
+                f"  （若 pip 提示已满足，强制对齐：pip install --force-reinstall {package}=={low if package != 'pydantic' else '2.12.5'}）"
+            )
+    print(f"[0/4] 依赖体检：{' · '.join(detail)}")
+    return problems
 
 
 def check_compile() -> list[str]:
@@ -39,7 +86,7 @@ def check_compile() -> list[str]:
     )
     if result.returncode != 0:
         problems.append(f"Python 编译失败：\n{result.stdout}{result.stderr}")
-    print(f"[1/3] Python 编译：{len(files)} 个文件")
+    print(f"[1/4] Python 编译：{len(files)} 个文件")
     return problems
 
 
@@ -50,7 +97,7 @@ def check_contract() -> list[str]:
     result = subprocess.run(
         [sys.executable, str(script)], capture_output=True, text=True, cwd=ROOT
     )
-    print("[2/3] MCP 契约：", "通过" if result.returncode == 0 else "失败")
+    print("[2/4] MCP 契约：", "通过" if result.returncode == 0 else "失败")
     if result.returncode != 0:
         return [result.stdout.strip() or result.stderr.strip()]
     return []
@@ -63,7 +110,7 @@ def check_scenes() -> list[str]:
     problems: list[str] = []
     index = json.loads(index_path.read_text(encoding="utf-8"))
     entries = index if isinstance(index, list) else index.get("scenes", [])
-    print(f"[3/3] 场景库：{len(entries)} 个场景")
+    print(f"[3/4] 场景库：{len(entries)} 个场景")
     for entry in entries:
         scene_id = entry.get("id") or entry.get("name")
         if not scene_id:
@@ -84,6 +131,7 @@ def check_scenes() -> list[str]:
 
 def main() -> int:
     problems: list[str] = []
+    problems += check_env()
     problems += check_compile()
     problems += check_contract()
     problems += check_scenes()
