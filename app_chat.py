@@ -1,5 +1,5 @@
 # app_chat.py
-import os, json, asyncio, logging, sys, time, shutil
+import os, json, asyncio, logging, re, sys, time, shutil
 import streamlit as st
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -445,6 +445,22 @@ def _sync_selected_edge_to_state(state: AgentState) -> None:
         state.context.pop("selected_edge", None)
 
 
+_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
+
+
+def _sanitize_md(text) -> str:
+    """Strip raw HTML (incl. LLM <think> tags) that crashes Streamlit's DOM.
+
+    Known failure mode: NotFoundError: Failed to execute 'insertBefore' on 'Node'
+    when markdown containing HTML-like tags is re-rendered on rerun.
+    """
+    if not isinstance(text, str):
+        return text
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
+    text = re.sub(r"<think>.*$", "", text, flags=re.S | re.I)
+    return _HTML_TAG_RE.sub("", text)
+
+
 def _record_step_error(error_message: str, progress: float, status_slot) -> None:
     st.session_state["last_run_failed"] = True
     st.session_state["last_run_error"] = error_message
@@ -456,15 +472,15 @@ def _record_step_error(error_message: str, progress: float, status_slot) -> None
         tone="error",
     )
     with st.chat_message("assistant"):
-        st.error(f"ChatSUMO stopped because of an error: {error_message}")
+        st.error(f"ChatSUMO stopped because of an error: {_sanitize_md(error_message)}")
     st.session_state.history.append(
-        ("assistant", f"**Error:** {error_message}")
+        ("assistant", f"**Error:** {_sanitize_md(error_message)}")
     )
 
 
 def _render_step_update(rec, status_slot) -> tuple[str, float]:
     action = rec.action
-    reason = rec.thought or ""
+    reason = _sanitize_md(rec.thought or "")
     stage, progress = _stage_label(action)
     render_loading_status(status_slot, stage, reason, progress)
 
@@ -500,7 +516,7 @@ async def _run_agent_steps(agent: ChatSUMOAgentMCP, state: AgentState, status_sl
 
         message = narrate_step(action, rec.params or {}, rec.observation, rec.kpi)
         with st.chat_message("assistant"):
-            st.markdown(message)
+            st.markdown(_sanitize_md(message))
 
         _persist_tti_log(state, tti_log)
 
@@ -1056,7 +1072,7 @@ if "sumo_home_input" not in st.session_state:
 
 for role, content in st.session_state.history:
     with st.chat_message(role):
-        st.markdown(content)
+        st.markdown(_sanitize_md(content))
 
 with st.sidebar:
     st.markdown("### SUMO Setup")
