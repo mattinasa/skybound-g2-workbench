@@ -167,8 +167,21 @@ Output policy:
 
 """.strip()
 
+def _strip_think(text: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by Qwen3/DeepSeek-R1 style models.
+
+    If left in, the raw HTML-like tags crash Streamlit's DOM rendering and the
+    thinking text breaks JSON extraction (braces inside the reasoning block).
+    """
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
+    # Unclosed <think> without matching </think>: drop everything from the tag on.
+    text = re.sub(r"<think>.*$", "", text, flags=re.S | re.I)
+    return text.strip()
+
+
 def _extract_json(text: str) -> Optional[Dict[str, Any]]:
     """Extract and parse JSON from LLM output with some fault tolerance."""
+    text = _strip_think(text)
     # The output is already raw JSON.
     try:
         return json.loads(text)
@@ -213,7 +226,7 @@ async def _openai_chat(messages: list[dict]) -> str:
         messages=messages,
         response_format={"type": "json_object"},
     )
-    output_text = (response.choices[0].message.content or "") if response.choices else ""
+    output_text = _strip_think((response.choices[0].message.content or "")) if response.choices else ""
     if output_text:
         return output_text
 

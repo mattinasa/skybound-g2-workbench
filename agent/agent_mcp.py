@@ -402,6 +402,20 @@ class ChatSUMOAgentMCP:
                 ),
             }
 
+        if op == "build_net":
+            # 兜底：LLM 在 BUILD_NET 失败后常改用 MODIFY op=build_net 重试，
+            # 这里复用 BUILD_NET 的处理逻辑，避免 unknown op 导致链路中断。
+            ws = str(state.workspace)
+            os.makedirs(ws, exist_ok=True)
+            net_path, attempts = await self._action_build_net(ws, params)
+            state.artifacts.net = net_path
+            return {
+                "status": "ok",
+                "net": net_path,
+                "attempts": attempts,
+                "message": f"network rebuilt via MODIFY build_net (attempt {attempts}/3)",
+            }
+
         # Unknown modification operation.
         return f"modify: unknown op '{op}'"
 
