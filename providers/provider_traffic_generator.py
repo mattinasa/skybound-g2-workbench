@@ -178,14 +178,20 @@ def build_routes_duarouter(
     }
 
 @mcp.tool()
-def build_routes_random(net: str, flows: int, out_dir: str = "./runs/tmp") -> Dict[str, Any]:
+def build_routes_random(
+    net: str,
+    flows: int,
+    out_dir: str = "./runs/tmp",
+    period: float | None = None,
+) -> Dict[str, Any]:
+    """period: average departure interval in seconds. If omitted, derived from flows."""
     os.makedirs(out_dir, exist_ok=True)
     out_dir_abs = os.path.abspath(out_dir)
     rou = os.path.join(out_dir_abs, "routes.rou.xml")
     net_abs = os.path.abspath(net)
     trips = _sumo_tool("randomTrips.py")
     # period/flows -> average departure interval (seconds per vehicle)
-    interval = 1.0 * 3600 / flows
+    interval = float(period) if period else 1.0 * 3600 / flows
     cmd = [sys.executable, trips, "-n", net_abs, "-o", rou, "--period", str(interval), "--seed", "42"]
     logging.info("Generating routes with command: %s", " ".join(cmd))
     with _open_log(out_dir_abs, "randomTrips.log") as logf:

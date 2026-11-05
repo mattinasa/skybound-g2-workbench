@@ -336,23 +336,36 @@ class ChatSUMOAgentMCP:
             return "modify: no-op (no 'op' provided)"
 
         if op == "edge_set_speed":
-            # Required parameters: edge_id, vmax
-            edge_id = params.get("edge_id")
-            vmax = params.get("vmax")
-            if not edge_id or vmax is None:
-                raise ValueError("edge_set_speed requires edge_id and vmax")
-            await self.mcp.call(
-                "edge_set_speed", {"edge_id": edge_id, "vmax": float(vmax)}
+            # 注意：providers 里目前没有实现这个 MCP 工具（上游遗留）。
+            # 给出明确提示而不是让 mcp.call 抛 "tool not found"。
+            return (
+                "modify: edge_set_speed 尚未实现（provider 缺少该工具）。"
+                "请改用 remove_edge 或 tls_set_program，或等 T3/T5 添加 TraCI 限速工具。"
             )
-            return f"edge_set_speed({edge_id} -> {vmax})"
+            # 实现后恢复以下调用（需要 edge_set_speed(edge_id, vmax) 签名的 provider）：
+            # edge_id = params.get("edge_id")
+            # vmax = params.get("vmax")
+            # if not edge_id or vmax is None:
+            #     raise ValueError("edge_set_speed requires edge_id and vmax")
+            # await self.mcp.call(
+            #     "edge_set_speed", {"edge_id": edge_id, "vmax": float(vmax)}
+            # )
+            # return f"edge_set_speed({edge_id} -> {vmax})"
 
         if op == "tls_set_program":
             tls_id = params.get("tls_id")
             program_xml = params.get("program_xml")
             if not tls_id or not program_xml:
                 raise ValueError("tls_set_program requires tls_id and program_xml")
+            if not state.artifacts.cfg:
+                raise RuntimeError("tls_set_program requires an existing cfg first")
             await self.mcp.call(
-                "tls_set_program", {"tls_id": tls_id, "program_xml": program_xml}
+                "tls_set_program",
+                {
+                    "cfg_path": state.artifacts.cfg,
+                    "tls_id": tls_id,
+                    "program_xml": program_xml,
+                },
             )
             return f"tls_set_program({tls_id})"
 
