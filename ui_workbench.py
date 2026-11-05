@@ -202,12 +202,16 @@ def find_check_scene() -> Path | None:
     return None
 
 
-def run_check_scene(checker: Path) -> tuple[int, str]:
-    """调用一组的校验脚本，返回 (returncode, 合并后的输出)。"""
+def run_check_scene(checker: Path, cwd: Path | None = None) -> tuple[int, str]:
+    """调用一组的校验脚本，返回 (returncode, 合并后的输出)。
+
+    一组的脚本按"检查当前目录的核心文件"设计，所以 cwd 必须传场景目录
+    （scenes/<id>），否则脚本在 tools/ 里找不到 sumocfg/net/rou。
+    """
     try:
         proc = subprocess.run(
             [sys.executable, str(checker)],
-            cwd=str(checker.parent),
+            cwd=str(cwd or checker.parent),
             capture_output=True,
             text=True,
             timeout=60,
@@ -450,9 +454,15 @@ def render_workbench_sidebar() -> None:
         issues = validate_scene(scene, params)
         checker = find_check_scene()
         if checker is not None:
-            code, output = run_check_scene(checker)
+            code, output = run_check_scene(checker, SCENES_DIR / scene_id)
+            lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+            key_lines = [ln for ln in lines if any(k in ln for k in ("🚨", "❌", "🎉", "⚠️"))]
+            summary = key_lines[-1] if key_lines else (lines[-1] if lines else "无输出")
             issues.append(("ok" if code == 0 else "error",
-                           f"check_scene.py 返回 {code}：{output.strip().splitlines()[-1] if output.strip() else '无输出'}"))
+                           f"check_scene.py：{summary}"))
+            for ln in key_lines:
+                if ln.startswith("  ") or "❌" in ln:
+                    issues.append(("warn" if "⚠️" in ln else "error", ln.strip()))
 
         errors = [m for lv, m in issues if lv == "error"]
         warns = [m for lv, m in issues if lv == "warn"]
