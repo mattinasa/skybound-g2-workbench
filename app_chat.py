@@ -14,6 +14,8 @@ from mcp import StdioServerParameters
 
 # T4 工作台控件（场景/需求/策略/校验/导出），独立成模块以减少 app_chat 的改动面
 import ui_workbench
+# T4 对比区条件一致性判定（纯逻辑，可单测）
+import compare_conditions
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
@@ -273,46 +275,16 @@ def _current_workbench_settings() -> dict | None:
 
 
 def _demand_label(params: dict) -> str:
-    """把需求参数渲染成可读文本（vph 与 flows 二选一）。"""
-    if "vph" in params:
-        return f"流量 vph={params['vph']} veh/h"
-    if "flows" in params:
-        return f"车辆数 flows={params['flows']}"
-    return "未指定"
+    """把需求参数渲染成可读文本（vph 与 flows 二选一）。
+
+    实现在 compare_conditions.demand_label，这里保留旧名以免影响外部调用。
+    """
+    return compare_conditions.demand_label(params)
 
 
 def _condition_rows(base_s: dict, curr_s: dict) -> list[dict]:
-    """逐项比较两次运行的条件，返回供渲染的行。
-
-    信号策略是对比变量（对比的目的就是比较两种策略），只展示、不参与判定。
-    所有值统一转成字符串，避免 st.table 的列混合类型导致 Arrow 序列化失败。
-    """
-    bp = base_s.get("params") or {}
-    cp = curr_s.get("params") or {}
-    pairs = [
-        # (条件项, baseline 值, current 值, 是否参与一致性判定)
-        ("场景", base_s.get("scene"), curr_s.get("scene"), True),
-        ("交通需求", _demand_label(bp), _demand_label(cp), True),
-        ("仿真时长 (s)", bp.get("duration"), cp.get("duration"), True),
-        ("随机种子", bp.get("seed"), cp.get("seed"), True),
-        (
-            "信号策略（对比变量）",
-            base_s.get("strategy") or "无信号灯",
-            curr_s.get("strategy") or "无信号灯",
-            False,
-        ),
-    ]
-    return [
-        {
-            "条件项": name,
-            "Baseline": str(b),
-            "Current": str(c),
-            "一致": "✓" if b == c else ("—" if check is False else "✗"),
-            "_checked": check,
-            "_mismatch": check and b != c,
-        }
-        for name, b, c, check in pairs
-    ]
+    """逐项比较两次运行的条件，返回供渲染的行（见 compare_conditions.condition_rows）。"""
+    return compare_conditions.condition_rows(base_s, curr_s)
 
 
 def _render_condition_check(baseline: dict, current: dict) -> bool:
@@ -330,7 +302,7 @@ def _render_condition_check(baseline: dict, current: dict) -> bool:
     st.markdown("**条件一致性校验**")
     st.table([{k: v for k, v in row.items() if not k.startswith("_")} for row in rows])
 
-    mismatched = [r["条件项"] for r in rows if r["_mismatch"]]
+    mismatched = compare_conditions.mismatched_items(rows)
     if mismatched:
         st.error(
             f"🚨 本次对比条件不一致（{'、'.join(mismatched)}），"

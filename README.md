@@ -12,6 +12,72 @@ opens the live SUMO data API and the React canvas at `http://127.0.0.1:5180`.
 Read [docs/三人统一基线操作说明.md](docs/三人统一基线操作说明.md) before
 changing shared compatibility code.
 
+---
+
+## 二组 T4 交付：可视化工作台（2026-11-05）
+
+对话之外，侧边栏提供一套"点着用"的工作台：选场景 → 填需求 → 选策略 → 生成指令 → 校验 → 导出。
+它**只负责收集参数和拼指令**，仿真仍然走原来 `app_chat.py → agent` 那条链路，没有第二套执行逻辑。
+
+### 启动顺序（Windows）
+
+```bat
+setup_team_env.bat                      :: 首次：建 venv + 装依赖
+start_chatsumo.bat                      :: ① Streamlit 主界面（8501）
+.venv\Scripts\python.exe t3_live_server.py --loop   :: ② T3 实时数据服务（8765）
+start_t3_map.bat                        :: ③ T3 地图前端（5180）
+```
+
+②③ 只影响"实时车辆与信号"面板，不启动也能正常跑仿真和指标。
+
+### 工作台五步
+
+| 步骤 | 位置 | 说明 |
+|---|---|---|
+| ① 选择场景 | 侧边栏顶部下拉 | 读 `scenes/index.json`，新增场景**不需要改代码** |
+| ② 需求参数 | 参数表单 | 范围来自 `scenes/<id>/scene.json` 的 `param_ranges`；vph 与 flows 二选一，不会同时下发 |
+| ③ 信号策略 | 单选 | 仅 `tls.has_tls=true` 且有登记策略的场景显示（目前 `single_tls`：actuated / static） |
+| ④ 生成指令 | 只读文本框 | 点「▶ 用这些设置运行」把指令投进对话，等同用户手动输入 |
+| ⑤ 校验 / 导出 | 底部 | 「校验拦截」= 内置静态检查 + 一组 `check_scene.py`；导出支持单文件或 zip（含 `config.json`） |
+
+### 实时车辆与信号（T3 图层）
+
+iframe 嵌入 `http://127.0.0.1:5180`，按钮接 T3 的 REST 接口：
+
+| 动作 | 接口 |
+|---|---|
+| 切场景 | `GET /api/scene?scene=<id>` → 状态变 `ready`，需再 start |
+| 启动 | `GET /api/control?action=start`（UI 会先切场景再启动） |
+| 暂停 / 继续 / 停止 | `GET /api/control?action=pause\|resume\|stop` |
+| 读状态 | `GET /api/state` → `{ok, state:{status, time_s, vehicle_count, scene_id, ...}}` |
+
+端口可用环境变量覆盖：`T3_LIVE_BASE`、`T3_MAP_URL`。
+
+### 对比区"同条件"校验
+
+两次运行要能比较策略，必须条件相同。对比区会逐项摆出场景 / 交通需求 / 时长 / 种子，
+任一不一致就标红并声明"结论无效"；**信号策略本身是对比变量，只展示不判定**。
+条件在点「用这些设置运行」的瞬间快照到 `active_run_settings`，之后改侧边栏不会污染历史记录。
+
+### 测试
+
+```bat
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 31 个用例，约 5 秒
+.venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
+```
+
+`test_workbench.py` 覆盖：场景数据完整性、指令拼装、参数校验、同条件判定、坏样本报错、
+侧边栏交互（AppTest，含"切场景参数串台"回归）、整页冒烟。
+
+### 常见问题
+
+- **停止后点不动启动**：`stop` 会结束 SUMO 进程，服务端不支持热重启。重跑 `t3_live_server.py --loop` 再刷新页面。
+- **切回上一个场景，参数回到默认值**：Streamlit 会清理未渲染控件的 state。已保证的是"不串台"（不会把 A 场景的数字带进 B 场景）。
+- **`preset_grid3x3` 没有实时画面**：T3 图层只支持 `single_tls` / `single_test`，UI 会提示，指标运行不受影响。
+- **密钥**：`local_env.bat` 含明文 key，已在 `.gitignore` 中，**不要提交**；仓库用 `local_env.bat.example` 作模板。
+
+---
+
 <p align="center">
   <strong>LLM-driven SUMO traffic simulation from natural-language instructions</strong>
 </p>
@@ -65,6 +131,9 @@ flowchart LR
 ## Repository Layout
 
 - `app_chat.py`: Streamlit chat UI
+- `ui_workbench.py`: T4 工作台（场景下拉 / 参数表单 / 策略 / 校验 / 导出 / T3 实时图层）
+- `compare_conditions.py`: T4 对比区"同条件"判定（纯逻辑，独立可测）
+- `t3_live_server.py`: T3 实时数据服务（`/api/state`、`/api/control`、`/api/scene`）
 - `agent/agent_mcp.py`: core agent loop
 - `agent/llm_planner.py`: planner with OpenAI-based LLM calls and fallback logic
 - `agent/event_planner.py`: event-planning logic for simulation actions
@@ -72,6 +141,10 @@ flowchart LR
 - `agent/traci_process.py`: TraCI process management helpers
 - `agent/mcp_uplink.py`: MCP tool client and uplink logic
 - `providers/`: MCP tool providers for network building, routing, simulation, metrics, and modification
+- `scenes/`: 预设场景库（`index.json` + 每场景 `scene.json` / net / routes）
+- `tools/`: `make_scene.py`（生成场景登记）、`check_scene.py`（一组校验脚本）、`run_bad_cases.py`（坏样本自测）
+- `bad_cases/`: 一组下发的 4 个坏样本，用于验证报错提示
+- `test_workbench.py`: T4 回归测试（unittest + Streamlit AppTest）
 
 ## Requirements
 

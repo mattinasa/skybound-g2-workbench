@@ -202,15 +202,30 @@ def find_check_scene() -> Path | None:
     return None
 
 
-def run_check_scene(checker: Path, cwd: Path | None = None) -> tuple[int, str]:
+# 一组的脚本把文件名写死成 single.*，其它命名的场景跑它只会得到"缺失核心文件"的假报错
+CHECKER_EXPECTED_FILES = ("single.sumocfg", "single.net.xml", "single.rou.xml")
+
+
+def checker_supports_scene(scene_dir: Path) -> bool:
+    """该场景目录是否符合一组校验脚本的文件命名约定。"""
+    return all((scene_dir / name).exists() for name in CHECKER_EXPECTED_FILES)
+
+
+def run_check_scene(checker: Path, cwd: Path | None = None,
+                    target: Path | str | None = None) -> tuple[int, str]:
     """调用一组的校验脚本，返回 (returncode, 合并后的输出)。
 
     一组的脚本按"检查当前目录的核心文件"设计，所以 cwd 必须传场景目录
     （scenes/<id>），否则脚本在 tools/ 里找不到 sumocfg/net/rou。
+    target 是可选的单文件校验对象（脚本的 argv[1]），传相对路径时会基于 cwd 解析。
+    退出码 0 = 通过，非 0 = 未通过（2026-11-05 起脚本失败会返回 1）。
     """
+    argv = [sys.executable, str(checker)]
+    if target is not None:
+        argv.append(str(target))
     try:
         proc = subprocess.run(
-            [sys.executable, str(checker)],
+            argv,
             cwd=str(cwd or checker.parent),
             capture_output=True,
             text=True,
@@ -453,8 +468,9 @@ def render_workbench_sidebar() -> None:
     if st.session_state.get("wb_show_validation"):
         issues = validate_scene(scene, params)
         checker = find_check_scene()
-        if checker is not None:
-            code, output = run_check_scene(checker, SCENES_DIR / scene_id)
+        scene_dir = SCENES_DIR / scene_id
+        if checker is not None and checker_supports_scene(scene_dir):
+            code, output = run_check_scene(checker, scene_dir)
             lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
             key_lines = [ln for ln in lines if any(k in ln for k in ("🚨", "❌", "🎉", "⚠️"))]
             summary = key_lines[-1] if key_lines else (lines[-1] if lines else "无输出")
@@ -463,6 +479,9 @@ def render_workbench_sidebar() -> None:
             for ln in key_lines:
                 if ln.startswith("  ") or "❌" in ln:
                     issues.append(("warn" if "⚠️" in ln else "error", ln.strip()))
+        elif checker is not None:
+            st.caption("该场景的文件名不符合一组校验脚本的约定（single.sumocfg / single.net.xml / "
+                       "single.rou.xml），本次只跑内置静态检查（文件存在性 / 边 id / 参数范围）。")
 
         errors = [m for lv, m in issues if lv == "error"]
         warns = [m for lv, m in issues if lv == "warn"]

@@ -1,0 +1,343 @@
+"""T4 工作台回归测试（标准库 unittest，无需额外依赖）。
+
+跑法（项目根目录）：
+    .venv\\Scripts\\python.exe -m unittest test_workbench -v
+    .venv\\Scripts\\python.exe -m unittest            # 自动发现
+
+覆盖范围：
+    1. 场景数据完整性 + 第 4 个场景（twin_junction）能被数据驱动地加载
+    2. 指令拼装：vph / flows 二选一不串味
+    3. 校验拦截：参数越界、边 id 不存在、缺文件
+    4. 对比区同条件判定（含 duration 键名回归）
+    5. 一组坏样本 4/4 报错文案
+    6. 侧边栏 UI（AppTest）：场景下拉、切场景不串参数、策略单选、运行按钮
+    7. 整页冒烟：app_chat.py 能无异常渲染
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
+
+import compare_conditions as cc  # noqa: E402
+import ui_workbench as wb  # noqa: E402
+import run_bad_cases  # noqa: E402
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+SCENES = ("single_test", "preset_grid3x3", "single_tls", "twin_junction")
+TLS_SCENE = "single_tls"
+FLOWS_ONLY_SCENE = "twin_junction"
+
+# 只渲染侧边栏工作台，不启动 agent（比整页快很多，失败也更好定位）
+SIDEBAR_SCRIPT = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import ui_workbench
+ui_workbench.render_workbench_sidebar()
+"""
+
+
+def run_sidebar() -> AppTest:
+    at = AppTest.from_string(SIDEBAR_SCRIPT, default_timeout=60).run()
+    return at
+
+
+def scene_option(at: AppTest, scene_id: str) -> str:
+    """在场景下拉里找到形如 '名称  (id)' 的选项文本。"""
+    for option in at.selectbox(key="wb_scene_label").options:
+        if option.endswith(f"({scene_id})"):
+            return option
+    raise AssertionError(f"下拉里没有场景 {scene_id}，实际选项：{at.selectbox(key='wb_scene_label').options}")
+
+
+def pick_scene(at: AppTest, scene_id: str) -> AppTest:
+    at.selectbox(key="wb_scene_label").select(scene_option(at, scene_id))
+    return at.run()
+
+
+def click_button(at: AppTest, label_part: str) -> AppTest:
+    for button in at.button:
+        if label_part in button.label:
+            button.click()
+            return at.run()
+    raise AssertionError(f"没找到按钮：{label_part}，实际按钮：{[b.label for b in at.button]}")
+
+
+# ---------------------------------------------------------------------------
+# 1. 场景数据
+# ---------------------------------------------------------------------------
+class TestSceneData(unittest.TestCase):
+    def test_index_has_all_scenes(self):
+        ids = [s["id"] for s in wb.load_scene_index()]
+        for scene_id in SCENES:
+            self.assertIn(scene_id, ids)
+
+    def test_every_scene_is_loadable(self):
+        """索引里的每个场景都要能落到真实的 scene.json + net 文件。"""
+        for entry in wb.load_scene_index():
+            with self.subTest(scene=entry["id"]):
+                meta = wb.load_scene_meta(entry["id"])
+                self.assertTrue(meta, "scene.json 读不到")
+                self.assertEqual(meta.get("id"), entry["id"])
+                net = wb._scene_file(meta, "net")
+                self.assertIsNotNone(net)
+                self.assertTrue(net.exists(), f"路网文件不存在：{net}")
+                self.assertGreater(len(wb.read_net_edges(net)), 0, "路网里没有可通行边")
+
+    def test_flows_only_scene_has_no_vph_range(self):
+        """twin_junction 故意只登记 flows，用来验证表单会走另一条分支。"""
+        meta = wb.load_scene_meta(FLOWS_ONLY_SCENE)
+        ranges = meta.get("param_ranges") or {}
+        self.assertIn("flows", ranges)
+        self.assertNotIn("vph", ranges)
+        self.assertEqual(meta["default_params"]["routes"]["mode"], "flows")
+        self.assertTrue(meta["tls"]["has_tls"])
+        self.assertEqual(meta["tls"]["strategies"], [])
+
+    def test_checker_naming_convention(self):
+        """一组的脚本写死 single.* 文件名，只对 single_test 目录有效。"""
+        self.assertTrue(wb.checker_supports_scene(ROOT / "scenes" / "single_test"))
+        self.assertFalse(wb.checker_supports_scene(ROOT / "scenes" / FLOWS_ONLY_SCENE))
+
+
+# ---------------------------------------------------------------------------
+# 2. 指令拼装
+# ---------------------------------------------------------------------------
+class TestInstruction(unittest.TestCase):
+    def setUp(self):
+        self.scene = wb.load_scene_meta("single_test")
+
+    def test_vph_mode_does_not_leak_flows(self):
+        params = {"mode": "vph", "vph": 800, "duration_s": 600, "seed": 7}
+        text = wb.build_instruction("single_test", self.scene, params, None, "A0B0", None)
+        self.assertIn("vehsPerHour=800", text)
+        self.assertNotIn("flows=", text, "vph 模式不能同时下发 flows，否则指令自相矛盾")
+        self.assertIn("duration=600s", text)
+        self.assertIn("seed=7", text)
+        self.assertIn("from=A0B0", text)
+
+    def test_flows_mode_does_not_leak_vph(self):
+        params = {"mode": "flows", "flows": 300, "duration_s": 900, "seed": 42}
+        text = wb.build_instruction("single_test", self.scene, params, "static", None, None)
+        self.assertIn("flows=300", text)
+        self.assertNotIn("vehsPerHour", text)
+        self.assertIn("Signal control strategy: static", text)
+
+    def test_instruction_names_scene_and_files(self):
+        text = wb.build_instruction("single_test", self.scene, {"mode": "vph", "vph": 600},
+                                    None, None, None)
+        self.assertIn("Use the existing scenario 'single_test'", text)
+        self.assertIn("single.net.xml", text)
+
+
+# ---------------------------------------------------------------------------
+# 3. 校验拦截
+# ---------------------------------------------------------------------------
+class TestValidation(unittest.TestCase):
+    def test_good_scene_passes(self):
+        meta = wb.load_scene_meta("single_test")
+        issues = wb.validate_scene(meta, {"mode": "vph", "vph": 600, "duration_s": 600, "seed": 42})
+        self.assertEqual([m for level, m in issues if level == "error"], [])
+
+    def test_vph_out_of_range(self):
+        meta = wb.load_scene_meta("single_test")
+        issues = wb.validate_scene(meta, {"mode": "vph", "vph": 99999, "duration_s": 600})
+        errors = " ".join(m for level, m in issues if level == "error")
+        self.assertIn("超过上限", errors)
+
+    def test_duration_below_min(self):
+        meta = wb.load_scene_meta("single_test")
+        issues = wb.validate_scene(meta, {"mode": "vph", "vph": 600, "duration_s": 10})
+        errors = " ".join(m for level, m in issues if level == "error")
+        self.assertIn("小于下限", errors)
+
+    def test_unknown_edge_in_routes(self):
+        """车流里出现路网没有的边 id，必须被拦下。"""
+        meta = wb.load_scene_meta("single_test")
+        bad_routes = ROOT / "bad_cases" / "bad_wrong_edge.rou.xml"
+        patched = dict(meta, routes=str(bad_routes.relative_to(ROOT)))
+        issues = wb.validate_scene(patched, {"mode": "vph", "vph": 600})
+        errors = " ".join(m for level, m in issues if level == "error")
+        self.assertIn("不存在道路", errors)
+
+    def test_missing_net_file(self):
+        issues = wb.validate_scene({"net": "scenes/single_test/no_such.net.xml"}, {})
+        self.assertIn("路网文件不存在", " ".join(m for level, m in issues if level == "error"))
+
+
+# ---------------------------------------------------------------------------
+# 4. 对比区同条件判定
+# ---------------------------------------------------------------------------
+def _settings(scene="single_tls", strategy="static", vph=2424, duration=600, seed=42):
+    return {"scene": scene, "strategy": strategy,
+            "params": {"mode": "vph", "vph": vph, "duration_s": duration, "seed": seed}}
+
+
+class TestCompareConditions(unittest.TestCase):
+    def test_strategy_is_not_judged(self):
+        base = _settings(strategy="static")
+        curr = _settings(strategy="actuated")
+        rows = cc.condition_rows(base, curr)
+        self.assertTrue(cc.is_same_condition(base, curr),
+                        "策略是对比变量，不应被判为条件不一致")
+        strategy_row = [r for r in rows if "信号策略" in r["条件项"]][0]
+        self.assertEqual(strategy_row["一致"], "—")
+
+    def test_duration_mismatch_detected(self):
+        """回归：工作台参数键是 duration_s，早先读成 duration 导致该项永远显示一致。"""
+        base = _settings(duration=600)
+        curr = _settings(duration=900)
+        self.assertEqual(cc.mismatched_items(cc.condition_rows(base, curr)), ["仿真时长 (s)"])
+
+    def test_scene_and_seed_mismatch(self):
+        base = _settings()
+        curr = _settings(scene="single_test", seed=7)
+        self.assertEqual(cc.mismatched_items(cc.condition_rows(base, curr)), ["场景", "随机种子"])
+
+    def test_demand_mismatch_when_mode_differs(self):
+        base = _settings(vph=600)
+        curr = {"scene": "single_tls", "strategy": "actuated",
+                "params": {"mode": "flows", "flows": 400, "duration_s": 600, "seed": 42}}
+        self.assertIn("交通需求", cc.mismatched_items(cc.condition_rows(base, curr)))
+
+    def test_missing_settings_is_not_same_condition(self):
+        self.assertFalse(cc.is_same_condition(None, _settings()))
+        self.assertFalse(cc.is_same_condition(_settings(), {}))
+
+    def test_legacy_duration_key_supported(self):
+        """早期快照可能只写了 duration，不能因此误报不一致。"""
+        legacy = {"scene": "single_tls", "strategy": "static",
+                  "params": {"vph": 2424, "duration": 600, "seed": 42}}
+        self.assertTrue(cc.is_same_condition(legacy, _settings()))
+
+
+# ---------------------------------------------------------------------------
+# 5. 一组坏样本
+# ---------------------------------------------------------------------------
+class TestBadCases(unittest.TestCase):
+    def test_all_bad_samples_report_expected_errors(self):
+        results = run_bad_cases.run_all(verbose=False)
+        failed = [(r["case"], r["missing"], r["exit"]) for r in results if not r["ok"]]
+        self.assertEqual(failed, [], f"坏样本没有按预期报错：{failed}")
+
+    def test_good_scene_passes_with_exit_zero(self):
+        code, output = wb.run_check_scene(wb.find_check_scene(),
+                                          ROOT / "scenes" / "single_test")
+        self.assertEqual(code, 0, output[-400:])
+        self.assertIn("🎉", output)
+
+    def test_run_check_scene_accepts_target_file(self):
+        """target 参数把单个文件交给脚本校验（argv[1]），供 UI 上传坏样本时复用。"""
+        code, output = wb.run_check_scene(
+            wb.find_check_scene(),
+            ROOT / "scenes" / "single_test",
+            ROOT / "bad_cases" / "bad_wrong_edge.rou.xml",
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("不存在道路", output)
+
+
+# ---------------------------------------------------------------------------
+# 6. 侧边栏 UI（AppTest）
+# ---------------------------------------------------------------------------
+class TestSidebarUI(unittest.TestCase):
+    def test_renders_all_scenes(self):
+        at = run_sidebar()
+        self.assertEqual(list(at.exception), [])
+        options = at.selectbox(key="wb_scene_label").options
+        for scene_id in SCENES:
+            self.assertTrue(any(o.endswith(f"({scene_id})") for o in options),
+                            f"下拉缺少 {scene_id}：{options}")
+
+    def test_default_values_come_from_scene_json(self):
+        at = run_sidebar()
+        self.assertEqual(at.number_input(key="wb_vph_single_test").value, 600)
+        self.assertEqual(at.number_input(key="wb_duration_single_test").value, 600)
+        self.assertEqual(at.number_input(key="wb_seed_single_test").value, 42)
+
+    def test_tls_scene_shows_strategy_radio(self):
+        at = pick_scene(run_sidebar(), TLS_SCENE)
+        radio = at.radio(key=f"wb_strategy_{TLS_SCENE}")
+        self.assertEqual(radio.options, ["actuated", "static"])
+        self.assertEqual(at.number_input(key=f"wb_vph_{TLS_SCENE}").value, 2424)
+
+    def test_flows_only_scene_hides_mode_radio(self):
+        """第 4 个场景只登记 flows：应只出现车辆总数输入，没有需求模式单选。"""
+        at = pick_scene(run_sidebar(), FLOWS_ONLY_SCENE)
+        self.assertEqual([r.key for r in at.radio if r.key.startswith("wb_mode_")], [])
+        self.assertEqual(at.number_input(key=f"wb_flows_{FLOWS_ONLY_SCENE}").value, 320)
+        self.assertEqual(at.number_input(key=f"wb_duration_{FLOWS_ONLY_SCENE}").value, 900)
+
+    def test_scene_without_strategies_shows_caption(self):
+        at = pick_scene(run_sidebar(), FLOWS_ONLY_SCENE)
+        self.assertEqual([r.key for r in at.radio if r.key.startswith("wb_strategy_")], [])
+        captions = " ".join(c.value for c in at.caption)
+        self.assertIn("未登记可选策略", captions)
+
+    def test_switching_scene_does_not_leak_params(self):
+        """回归：切场景时 vph 曾串台（single_test 的 600 盖掉 single_tls 的 2424）。
+
+        注意行为边界：切走再切回，Streamlit 会清理未渲染控件的 state，
+        所以回到原场景时显示的是该场景的**默认值**（不是上次填的 1200）。
+        唯一不可接受的是"把 1200 带进别的场景"，这条必须有断言。
+        """
+        at = run_sidebar()
+        at.number_input(key="wb_vph_single_test").set_value(1200).run()
+        self.assertEqual(at.number_input(key="wb_vph_single_test").value, 1200)
+        at = pick_scene(at, TLS_SCENE)
+        self.assertEqual(at.number_input(key=f"wb_vph_{TLS_SCENE}").value, 2424,
+                         "切到 single_tls 后应使用它自己的默认值")
+        at = pick_scene(at, FLOWS_ONLY_SCENE)
+        self.assertEqual(at.number_input(key=f"wb_flows_{FLOWS_ONLY_SCENE}").value, 320)
+        at = pick_scene(at, "single_test")
+        self.assertEqual(at.number_input(key="wb_vph_single_test").value, 600,
+                         "切回原场景时回到该场景默认值，不能残留任何别的场景的数字")
+
+    def test_run_button_publishes_instruction(self):
+        at = pick_scene(run_sidebar(), TLS_SCENE)
+        at = click_button(at, "用这些设置运行")
+        try:
+            pending = at.session_state["pending_prompt"]
+            settings = at.session_state["workbench_settings"]
+        except KeyError as exc:  # pragma: no cover - 失败路径
+            self.fail(f"点运行后没有写入 session_state：{exc}")
+        self.assertIn("Use the existing scenario 'single_tls'", pending)
+        self.assertEqual(settings["scene"], TLS_SCENE)
+        self.assertEqual(settings["params"]["vph"], 2424)
+        self.assertEqual(settings["strategy"], "actuated")
+
+    def test_validation_button_on_managed_scene_passes(self):
+        at = run_sidebar()
+        at = click_button(at, "校验拦截")
+        self.assertEqual([e.value for e in at.error], [])
+        self.assertTrue(any("校验完美通过" in s.value for s in at.success))
+
+    def test_validation_button_skips_foreign_naming(self):
+        """非 single.* 命名的场景不能误报"缺失核心文件"。"""
+        at = pick_scene(run_sidebar(), FLOWS_ONLY_SCENE)
+        at = click_button(at, "校验拦截")
+        self.assertEqual([e.value for e in at.error], [])
+        self.assertIn("不符合一组校验脚本的约定", " ".join(c.value for c in at.caption))
+
+
+# ---------------------------------------------------------------------------
+# 7. 整页冒烟
+# ---------------------------------------------------------------------------
+class TestFullApp(unittest.TestCase):
+    def test_app_renders_without_exception(self):
+        at = AppTest.from_file(str(ROOT / "app_chat.py"), default_timeout=90).run()
+        self.assertEqual(list(at.exception), [])
+        self.assertEqual(at.selectbox(key="wb_scene_label").options[0],
+                         "2x2 网格测试场景（一组提供）  (single_test)")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,984 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- generated on 2026-11-05T22:47:34.996414+08:00 by Eclipse SUMO duarouter 1.28.0
+<duarouterConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/duarouterConfiguration.xsd">
+
+    <input>
+        <net-file value="net.net.xml"/>
+        <route-files value="trips.trips.xml"/>
+    </input>
+
+    <output>
+        <output-file value="routes.rou.xml"/>
+    </output>
+
+    <report>
+        <no-warnings value="true"/>
+    </report>
+
+</duarouterConfiguration>
+-->
+
+<routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/routes_file.xsd">
+    <vType id="car" length="5.00" maxSpeed="13.89" accel="2.6" decel="4.5"/>
+    <vehicle id="east_west.0" type="car" depart="0.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.0" type="car" depart="0.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.0" type="car" depart="0.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.0" type="car" depart="0.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.1" type="car" depart="9.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.1" type="car" depart="9.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.1" type="car" depart="15.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.1" type="car" depart="15.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.2" type="car" depart="18.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.2" type="car" depart="18.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.3" type="car" depart="27.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.3" type="car" depart="27.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.2" type="car" depart="30.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.2" type="car" depart="30.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.4" type="car" depart="36.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.4" type="car" depart="36.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.5" type="car" depart="45.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.3" type="car" depart="45.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.3" type="car" depart="45.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.5" type="car" depart="45.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.6" type="car" depart="54.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.6" type="car" depart="54.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.4" type="car" depart="60.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.4" type="car" depart="60.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.7" type="car" depart="63.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.7" type="car" depart="63.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.8" type="car" depart="72.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.8" type="car" depart="72.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.5" type="car" depart="75.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.5" type="car" depart="75.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.9" type="car" depart="81.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.9" type="car" depart="81.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.10" type="car" depart="90.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.6" type="car" depart="90.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.6" type="car" depart="90.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.10" type="car" depart="90.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.11" type="car" depart="99.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.11" type="car" depart="99.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.7" type="car" depart="105.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.7" type="car" depart="105.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.12" type="car" depart="108.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.12" type="car" depart="108.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.13" type="car" depart="117.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.13" type="car" depart="117.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.8" type="car" depart="120.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.8" type="car" depart="120.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.14" type="car" depart="126.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.14" type="car" depart="126.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.15" type="car" depart="135.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.9" type="car" depart="135.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.9" type="car" depart="135.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.15" type="car" depart="135.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.16" type="car" depart="144.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.16" type="car" depart="144.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.10" type="car" depart="150.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.10" type="car" depart="150.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.17" type="car" depart="153.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.17" type="car" depart="153.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.18" type="car" depart="162.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.18" type="car" depart="162.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.11" type="car" depart="165.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.11" type="car" depart="165.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.19" type="car" depart="171.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.19" type="car" depart="171.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.20" type="car" depart="180.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.12" type="car" depart="180.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.12" type="car" depart="180.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.20" type="car" depart="180.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.21" type="car" depart="189.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.21" type="car" depart="189.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.13" type="car" depart="195.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.13" type="car" depart="195.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.22" type="car" depart="198.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.22" type="car" depart="198.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.23" type="car" depart="207.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.23" type="car" depart="207.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.14" type="car" depart="210.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.14" type="car" depart="210.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.24" type="car" depart="216.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.24" type="car" depart="216.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.25" type="car" depart="225.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.15" type="car" depart="225.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.15" type="car" depart="225.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.25" type="car" depart="225.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.26" type="car" depart="234.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.26" type="car" depart="234.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.16" type="car" depart="240.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.16" type="car" depart="240.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.27" type="car" depart="243.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.27" type="car" depart="243.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.28" type="car" depart="252.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.28" type="car" depart="252.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.17" type="car" depart="255.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.17" type="car" depart="255.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.29" type="car" depart="261.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.29" type="car" depart="261.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.30" type="car" depart="270.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.18" type="car" depart="270.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.18" type="car" depart="270.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.30" type="car" depart="270.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.31" type="car" depart="279.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.31" type="car" depart="279.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.19" type="car" depart="285.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.19" type="car" depart="285.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.32" type="car" depart="288.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.32" type="car" depart="288.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.33" type="car" depart="297.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.33" type="car" depart="297.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.20" type="car" depart="300.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.20" type="car" depart="300.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.34" type="car" depart="306.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.34" type="car" depart="306.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.35" type="car" depart="315.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.21" type="car" depart="315.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.21" type="car" depart="315.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.35" type="car" depart="315.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.36" type="car" depart="324.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.36" type="car" depart="324.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.22" type="car" depart="330.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.22" type="car" depart="330.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.37" type="car" depart="333.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.37" type="car" depart="333.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.38" type="car" depart="342.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.38" type="car" depart="342.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.23" type="car" depart="345.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.23" type="car" depart="345.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.39" type="car" depart="351.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.39" type="car" depart="351.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.40" type="car" depart="360.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.24" type="car" depart="360.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.24" type="car" depart="360.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.40" type="car" depart="360.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.41" type="car" depart="369.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.41" type="car" depart="369.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.25" type="car" depart="375.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.25" type="car" depart="375.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.42" type="car" depart="378.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.42" type="car" depart="378.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.43" type="car" depart="387.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.43" type="car" depart="387.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.26" type="car" depart="390.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.26" type="car" depart="390.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.44" type="car" depart="396.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.44" type="car" depart="396.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.45" type="car" depart="405.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.27" type="car" depart="405.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.27" type="car" depart="405.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.45" type="car" depart="405.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.46" type="car" depart="414.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.46" type="car" depart="414.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.28" type="car" depart="420.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.28" type="car" depart="420.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.47" type="car" depart="423.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.47" type="car" depart="423.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.48" type="car" depart="432.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.48" type="car" depart="432.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.29" type="car" depart="435.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.29" type="car" depart="435.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.49" type="car" depart="441.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.49" type="car" depart="441.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.50" type="car" depart="450.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.30" type="car" depart="450.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.30" type="car" depart="450.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.50" type="car" depart="450.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.51" type="car" depart="459.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.51" type="car" depart="459.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.31" type="car" depart="465.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.31" type="car" depart="465.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.52" type="car" depart="468.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.52" type="car" depart="468.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.53" type="car" depart="477.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.53" type="car" depart="477.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.32" type="car" depart="480.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.32" type="car" depart="480.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.54" type="car" depart="486.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.54" type="car" depart="486.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.55" type="car" depart="495.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.33" type="car" depart="495.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.33" type="car" depart="495.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.55" type="car" depart="495.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.56" type="car" depart="504.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.56" type="car" depart="504.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.34" type="car" depart="510.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.34" type="car" depart="510.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.57" type="car" depart="513.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.57" type="car" depart="513.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.58" type="car" depart="522.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.58" type="car" depart="522.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.35" type="car" depart="525.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.35" type="car" depart="525.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.59" type="car" depart="531.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.59" type="car" depart="531.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.60" type="car" depart="540.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.36" type="car" depart="540.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.36" type="car" depart="540.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.60" type="car" depart="540.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.61" type="car" depart="549.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.61" type="car" depart="549.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.37" type="car" depart="555.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.37" type="car" depart="555.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.62" type="car" depart="558.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.62" type="car" depart="558.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.63" type="car" depart="567.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.63" type="car" depart="567.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.38" type="car" depart="570.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.38" type="car" depart="570.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.64" type="car" depart="576.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.64" type="car" depart="576.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.65" type="car" depart="585.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.39" type="car" depart="585.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.39" type="car" depart="585.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.65" type="car" depart="585.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.66" type="car" depart="594.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.66" type="car" depart="594.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.40" type="car" depart="600.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.40" type="car" depart="600.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.67" type="car" depart="603.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.67" type="car" depart="603.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.68" type="car" depart="612.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.68" type="car" depart="612.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.41" type="car" depart="615.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.41" type="car" depart="615.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.69" type="car" depart="621.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.69" type="car" depart="621.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.70" type="car" depart="630.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.42" type="car" depart="630.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.42" type="car" depart="630.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.70" type="car" depart="630.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.71" type="car" depart="639.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.71" type="car" depart="639.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.43" type="car" depart="645.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.43" type="car" depart="645.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.72" type="car" depart="648.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.72" type="car" depart="648.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.73" type="car" depart="657.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.73" type="car" depart="657.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.44" type="car" depart="660.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.44" type="car" depart="660.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.74" type="car" depart="666.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.74" type="car" depart="666.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.75" type="car" depart="675.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.45" type="car" depart="675.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.45" type="car" depart="675.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.75" type="car" depart="675.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.76" type="car" depart="684.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.76" type="car" depart="684.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.46" type="car" depart="690.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.46" type="car" depart="690.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.77" type="car" depart="693.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.77" type="car" depart="693.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.78" type="car" depart="702.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.78" type="car" depart="702.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.47" type="car" depart="705.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.47" type="car" depart="705.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.79" type="car" depart="711.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.79" type="car" depart="711.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.80" type="car" depart="720.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.48" type="car" depart="720.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.48" type="car" depart="720.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.80" type="car" depart="720.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.81" type="car" depart="729.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.81" type="car" depart="729.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.49" type="car" depart="735.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.49" type="car" depart="735.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.82" type="car" depart="738.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.82" type="car" depart="738.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.83" type="car" depart="747.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.83" type="car" depart="747.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.50" type="car" depart="750.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.50" type="car" depart="750.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.84" type="car" depart="756.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.84" type="car" depart="756.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.85" type="car" depart="765.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.51" type="car" depart="765.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.51" type="car" depart="765.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.85" type="car" depart="765.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.86" type="car" depart="774.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.86" type="car" depart="774.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.52" type="car" depart="780.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.52" type="car" depart="780.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.87" type="car" depart="783.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.87" type="car" depart="783.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.88" type="car" depart="792.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.88" type="car" depart="792.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.53" type="car" depart="795.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.53" type="car" depart="795.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.89" type="car" depart="801.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.89" type="car" depart="801.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.90" type="car" depart="810.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.54" type="car" depart="810.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.54" type="car" depart="810.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.90" type="car" depart="810.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.91" type="car" depart="819.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.91" type="car" depart="819.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.55" type="car" depart="825.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.55" type="car" depart="825.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.92" type="car" depart="828.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.92" type="car" depart="828.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.93" type="car" depart="837.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.93" type="car" depart="837.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.56" type="car" depart="840.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.56" type="car" depart="840.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.94" type="car" depart="846.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.94" type="car" depart="846.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.95" type="car" depart="855.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="north_south.57" type="car" depart="855.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.57" type="car" depart="855.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="west_east.95" type="car" depart="855.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.96" type="car" depart="864.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.96" type="car" depart="864.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.58" type="car" depart="870.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.58" type="car" depart="870.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.97" type="car" depart="873.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.97" type="car" depart="873.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="east_west.98" type="car" depart="882.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.98" type="car" depart="882.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+    <vehicle id="north_south.59" type="car" depart="885.00">
+        <route edges="top0A0 A0B0 B0bottom1"/>
+    </vehicle>
+    <vehicle id="south_north.59" type="car" depart="885.00">
+        <route edges="bottom1B0 B0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="east_west.99" type="car" depart="891.00">
+        <route edges="right0B0 B0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="west_east.99" type="car" depart="891.00">
+        <route edges="left0A0 A0B0 B0right0"/>
+    </vehicle>
+</routes>

@@ -1,0 +1,360 @@
+{
+  "schema_version": 2,
+  "id": "twin_junction",
+  "name": "双路口信号走廊（T4 泛化自测）",
+  "type": "preset",
+  "net": "scenes/twin_junction/net.net.xml",
+  "routes": "scenes/twin_junction/routes.rou.xml",
+  "cfg": null,
+  "description": "双路口信号走廊：A0→B0 主线 350 m，四向进出口各 150 m，600 辆 / 900 s。T4 用于验证工作台能否数据驱动地适配新场景（非一组正式场景，可随时删）。",
+  "default_params": {
+    "routes": {
+      "mode": "flows",
+      "flows": 320,
+      "seed": 42
+    },
+    "run": {
+      "duration_s": 900
+    }
+  },
+  "param_ranges": {
+    "flows": {
+      "min": 1,
+      "max": 5000,
+      "unit": "veh"
+    },
+    "duration_s": {
+      "min": 60,
+      "max": 7200,
+      "unit": "s"
+    },
+    "seed": {
+      "min": 0,
+      "max": 999999
+    }
+  },
+  "tls": {
+    "has_tls": true,
+    "programs": [
+      {
+        "junction": "A0",
+        "program_id": "0",
+        "type": "static",
+        "phase_count": 4,
+        "cycle_s": 90.0,
+        "source": "net"
+      },
+      {
+        "junction": "B0",
+        "program_id": "0",
+        "type": "static",
+        "phase_count": 4,
+        "cycle_s": 90.0,
+        "source": "net"
+      }
+    ],
+    "strategies": []
+  },
+  "junction_count": 8,
+  "edge_count": 14,
+  "cfg_outputs": [],
+  "warnings": [
+    "所有边都没有 name 属性：只能用 edge id 引用，不能用街道名。",
+    "本场景只登记 flows 口径（无 vph）：工作台应只显示「车辆总数」，不显示需求模式单选。",
+    "有信号灯但未登记可选策略：工作台策略区应显示「该场景未登记可选策略」。"
+  ],
+  "entry_edges": [
+    {
+      "id": "right0B0",
+      "from": "right0",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东侧入口",
+      "side": "东",
+      "travel": "西行",
+      "primary": true,
+      "vph": 804.0
+    },
+    {
+      "id": "top0A0",
+      "from": "top0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西北侧入口",
+      "side": "西北",
+      "travel": "南行",
+      "primary": true,
+      "vph": 404.0
+    },
+    {
+      "id": "bottom1B0",
+      "from": "bottom1",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东南侧入口",
+      "side": "东南",
+      "travel": "北行",
+      "primary": true,
+      "vph": 404.0
+    },
+    {
+      "id": "left0A0",
+      "from": "left0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西侧入口",
+      "side": "西",
+      "travel": "东行",
+      "primary": true,
+      "vph": 804.0
+    },
+    {
+      "id": "bottom0A0",
+      "from": "bottom0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西南侧入口",
+      "side": "西南",
+      "travel": "北行",
+      "primary": false,
+      "vph": null
+    },
+    {
+      "id": "top1B0",
+      "from": "top1",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东北侧入口",
+      "side": "东北",
+      "travel": "南行",
+      "primary": false,
+      "vph": null
+    }
+  ],
+  "exit_edges": [
+    {
+      "id": "A0left0",
+      "from": "A0",
+      "to": "left0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西侧出口",
+      "side": "西",
+      "travel": "西行",
+      "primary": true
+    },
+    {
+      "id": "B0bottom1",
+      "from": "B0",
+      "to": "bottom1",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东南侧出口",
+      "side": "东南",
+      "travel": "南行",
+      "primary": true
+    },
+    {
+      "id": "A0top0",
+      "from": "A0",
+      "to": "top0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西北侧出口",
+      "side": "西北",
+      "travel": "北行",
+      "primary": true
+    },
+    {
+      "id": "B0right0",
+      "from": "B0",
+      "to": "right0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东侧出口",
+      "side": "东",
+      "travel": "东行",
+      "primary": true
+    },
+    {
+      "id": "A0bottom0",
+      "from": "A0",
+      "to": "bottom0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "西南侧出口",
+      "side": "西南",
+      "travel": "南行",
+      "primary": false
+    },
+    {
+      "id": "B0top1",
+      "from": "B0",
+      "to": "top1",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null,
+      "label": "东北侧出口",
+      "side": "东北",
+      "travel": "北行",
+      "primary": false
+    }
+  ],
+  "edges": [
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 335.6,
+      "name": null
+    },
+    {
+      "id": "A0bottom0",
+      "from": "A0",
+      "to": "bottom0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "A0left0",
+      "from": "A0",
+      "to": "left0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "A0top0",
+      "from": "A0",
+      "to": "top0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "B0A0",
+      "from": "B0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 335.6,
+      "name": null
+    },
+    {
+      "id": "B0bottom1",
+      "from": "B0",
+      "to": "bottom1",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "B0right0",
+      "from": "B0",
+      "to": "right0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "B0top1",
+      "from": "B0",
+      "to": "top1",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "bottom0A0",
+      "from": "bottom0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "bottom1B0",
+      "from": "bottom1",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "left0A0",
+      "from": "left0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "right0B0",
+      "from": "right0",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "top0A0",
+      "from": "top0",
+      "to": "A0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    },
+    {
+      "id": "top1B0",
+      "from": "top1",
+      "to": "B0",
+      "lanes": 1,
+      "speed_ms": 13.89,
+      "length_m": 142.8,
+      "name": null
+    }
+  ]
+}
