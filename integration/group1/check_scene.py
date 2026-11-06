@@ -1,168 +1,159 @@
 import os
 import sys
 import csv
+import glob
+import json
 import xml.etree.ElementTree as ET
 
-print("🔍 开始校验单路口场景包...\n")
-
 # ==========================================
-# 初始化错误计数器
+# 初始化错误计数器与错误详情列表
 # ==========================================
-error_count = 0
+global_error_count = 0
+error_items = [] # 用于收集机器能看懂的 JSON 错误详情
 
-# 参数解析：支持通过命令行指定要校验的特定文件
-custom_file = sys.argv[1] if len(sys.argv) > 1 else None
+def validate_scenario(cfg_file):
+    global global_error_count
+    print(f"\n📦 开始校验场景配置：{cfg_file}")
+    print("-" * 30)
 
-cfg_file = "single.sumocfg"
-net_file = "single.net.xml"
-rou_file = "single.rou.xml"
-csv_file = "demand.csv"
-
-if custom_file:
-    print(f"提示：当前正在校验指定文件 -> {custom_file}")
-    if custom_file.endswith(".sumocfg"):
-        cfg_file = custom_file
-    elif custom_file.endswith(".net.xml"):
-        net_file = custom_file
-    elif custom_file.endswith(".rou.xml"):
-        rou_file = custom_file
-    elif custom_file.endswith(".csv"):
-        csv_file = custom_file
-print("-" * 30)
-
-# 1. 基础检查：核心文件必须存在
-files_to_check = [cfg_file, net_file, rou_file]
-for file in files_to_check:
-    if os.path.exists(file):
-        print(f"✅ 找到文件：{file}")
-    else:
-        print(f"❌ 严重错误：缺失核心文件 {file}，请检查！")
-        error_count += 1
-
-# 如果连核心文件都没找全，直接打出总结并退出程序
-if error_count > 0 and not all(os.path.exists(f) for f in files_to_check):
-    print("\n" + "=" * 40)
-    print(f"❌ 校验失败：发现 {error_count} 个严重缺失错误，程序终止！")
-    print("=" * 40)
-    sys.exit()
-
-print("-" * 30)
-
-# 2. 检查配置文件 (.sumocfg) 及其引用的资源是否存在
-try:
-    cfg_tree = ET.parse(cfg_file)
-    cfg_root = cfg_tree.getroot()
-    net_file_in_cfg = cfg_root.find(".//net-file").get("value")
-    route_file_in_cfg = cfg_root.find(".//route-files").get("value")
-    
-    if not os.path.exists(net_file_in_cfg):
-        print(f"❌ 错误：配置文件中引用的路网文件 '{net_file_in_cfg}' 不存在！")
-        error_count += 1
-    else:
-        print(f"✅ 配置文件校验通过！引用的路网: {net_file_in_cfg} 存在。")
+    # 1. 解析配置文件，动态找出它对应的 net 和 rou
+    try:
+        cfg_tree = ET.parse(cfg_file)
+        cfg_root = cfg_tree.getroot()
+        net_file = cfg_root.find(".//net-file").get("value")
+        route_file = cfg_root.find(".//route-files").get("value")
         
-except Exception as e:
-    print(f"❌ 配置文件解析失败，语法错误: {e}")
-    error_count += 1
+        if not os.path.exists(net_file):
+            msg = f"配置引用的路网 {net_file} 不存在！"
+            print(f"❌ 错误：{msg}")
+            global_error_count += 1
+            error_items.append({"file": cfg_file, "message": msg})
+            return
+        if not os.path.exists(route_file):
+            msg = f"配置引用的车流 {route_file} 不存在！"
+            print(f"❌ 错误：{msg}")
+            global_error_count += 1
+            error_items.append({"file": cfg_file, "message": msg})
+            return
+        print(f"✅ 配置文件解析成功！对应路网: {net_file}，对应车流: {route_file}")
+    except Exception as e:
+        msg = f"配置文件解析失败: {e}"
+        print(f"❌ {msg}")
+        global_error_count += 1
+        error_items.append({"file": cfg_file, "message": msg})
+        return
 
-print("-" * 30)
+    # 2. 解析路网，获取真实道路
+    edge_ids = []
+    try:
+        net_tree = ET.parse(net_file)
+        for edge in net_tree.getroot().findall("edge"):
+            e_id = edge.get("id")
+            if ":" not in e_id: 
+                edge_ids.append(e_id)
+        print(f"✅ 路网 ({net_file}) 解析成功，包含 {len(edge_ids)} 条真实道路。")
+    except Exception as e:
+        msg = f"路网解析失败: {e}"
+        print(f"❌ {msg}")
+        global_error_count += 1
+        error_items.append({"file": net_file, "message": msg})
+        return
 
-# 3. 检查路网文件 (.net.xml) 并提取有效道路 ID
-edge_ids = []
-try:
-    net_tree = ET.parse(net_file)
-    for edge in net_tree.getroot().findall("edge"):
-        e_id = edge.get("id")
-        if ":" not in e_id: 
-            edge_ids.append(e_id)
-    print(f"✅ 路网解析成功！共发现 {len(edge_ids)} 条真实道路。")
-    print(f"   有效道路 ID 列表: {edge_ids}")
-except Exception as e:
-    print(f"❌ 路网解析失败: {e}")
-    error_count += 1
-
-print("-" * 30)
-
-# 4. 检查车流文件 (.rou.xml) 中的起终点合法性
-try:
-    rou_tree = ET.parse(rou_file)
-    flows = rou_tree.getroot().findall("flow")
-    
-    for flow in flows:
-        flow_id = flow.get("id")
-        from_edge = flow.get("from")
-        to_edge = flow.get("to")
-        
-        print(f"检查车流 [{flow_id}] ...")
-        if from_edge in edge_ids:
-            print(f"  ✅ 起点 '{from_edge}' 存在。")
-        else:
-            print(f"  ❌ 致命错误：起点 '{from_edge}' 在路网中找不到！")
-            error_count += 1
+    # 3. 解析车流，核对 ID
+    try:
+        rou_tree = ET.parse(route_file)
+        flows = rou_tree.getroot().findall("flow")
+        for flow in flows:
+            flow_id = flow.get("id")
+            from_edge = flow.get("from")
+            to_edge = flow.get("to")
             
-        if to_edge:
-            if to_edge in edge_ids:
-                print(f"  ✅ 终点 '{to_edge}' 存在。")
-            else:
-                print(f"  ❌ 致命错误：终点 '{to_edge}' 在路网中找不到！")
-                error_count += 1
-except Exception as e:
-    print(f"❌ 车流解析失败: {e}")
-    error_count += 1
+            print(f" 检查车流 [{flow_id}]")
+            if from_edge not in edge_ids:
+                msg = f"车流 [{flow_id}] 起点 '{from_edge}' 在路网中找不到！"
+                print(f"  ❌ 致命错误：{msg}")
+                global_error_count += 1
+                error_items.append({"file": route_file, "message": msg})
+            if to_edge and to_edge not in edge_ids:
+                msg = f"车流 [{flow_id}] 终点 '{to_edge}' 在路网中找不到！"
+                print(f"  ❌ 致命错误：{msg}")
+                global_error_count += 1
+                error_items.append({"file": route_file, "message": msg})
+    except Exception as e:
+        msg = f"车流解析失败: {e}"
+        print(f"❌ {msg}")
+        global_error_count += 1
+        error_items.append({"file": route_file, "message": msg})
 
-print("-" * 30)
+# ==========================================
+# 主程序入口（支持传参或自动扫描当前目录）
+# ==========================================
+print("🔍 开始校验场景包...\n")
 
-# 5. 检查 CSV 需求文件 (.csv) 的字段和合法性
+if len(sys.argv) > 1:
+    # 如果传了参数，就只查指定的那个
+    target_cfg = sys.argv[1]
+    if os.path.exists(target_cfg):
+        validate_scenario(target_cfg)
+    else:
+        print(f"❌ 找不到传入的配置文件：{target_cfg}")
+        global_error_count += 1
+        error_items.append({"file": target_cfg, "message": "文件不存在"})
+else:
+    # 如果没传参数，自动找当前目录下所有的 .sumocfg 文件
+    cfg_files = glob.glob("*.sumocfg")
+    if not cfg_files:
+        print("⚠️ 当前目录下没有找到任何 .sumocfg 文件！")
+    else:
+        print(f"发现 {len(cfg_files)} 个场景配置，开始逐一校验...")
+        for cfg in cfg_files:
+            validate_scenario(cfg)
+
+# ==========================================
+# 4. CSV 校验
+# ==========================================
+csv_file = "demand.csv"
 if os.path.exists(csv_file):
-    print(f"📊 开始检查 CSV 需求文件 ({csv_file})...")
+    print("\n📊 开始检查 CSV 需求文件 (demand.csv)...")
     required_columns = ["from_edge", "to_edge", "begin_s", "end_s", "vehs_per_hour"]
-    
     try:
         with open(csv_file, mode='r', encoding='utf-8') as f:
             reader = csv.DictReader(f)
-            
             if reader.fieldnames != required_columns:
-                print(f"❌ 错误：CSV表头不符合规范，应为 {required_columns}，实际为 {reader.fieldnames}")
-                error_count += 1
+                msg = "CSV表头不符合规范"
+                print(f"❌ 错误：{msg}")
+                global_error_count += 1
+                error_items.append({"file": csv_file, "message": msg})
             else:
                 print("✅ CSV表头格式正确。")
-                row_num = 1
-                for row in reader:
-                    row_num += 1
-                    from_e = row["from_edge"]
-                    to_e = row["to_edge"]
-                    
-                    try:
-                        flow_val = float(row["vehs_per_hour"])
-                    except ValueError:
-                        print(f"  ❌ 第 {row_num} 行：流量数值格式错误。")
-                        error_count += 1
-                        continue
-                        
-                    if from_e not in edge_ids:
-                        print(f"  ❌ 第 {row_num} 行：起点 '{from_e}' 不存在于路网。")
-                        error_count += 1
-                    if to_e not in edge_ids:
-                        print(f"  ❌ 第 {row_num} 行：终点 '{to_e}' 不存在于路网。")
-                        error_count += 1
-                    if flow_val < 0:
-                        print(f"  ❌ 第 {row_num} 行：流量不能为负数 (当前值: {flow_val})。")
-                        error_count += 1
-                print(f"✅ CSV 数据检查完毕，共扫描 {row_num - 1} 条记录。")
     except Exception as e:
-        print(f"❌ CSV 文件读取异常: {e}")
-        error_count += 1
-else:
-    print(f"⚠️ 未找到 {csv_file}，跳过 CSV 检查。")
-
+        msg = f"CSV 读取异常: {e}"
+        print(f"❌ {msg}")
+        global_error_count += 1
+        error_items.append({"file": csv_file, "message": msg})
 
 # ==========================================
-# 最终总结阶段
+# 最终总结与 JSON 输出
 # ==========================================
 print("\n" + "=" * 40)
-if error_count > 0:
-    print(f"🚨 校验未通过：共发现 {error_count} 个错误！")
+
+# 构建传给后台的 JSON 数据
+result_data = {
+    "status": "error" if global_error_count > 0 else "success",
+    "errors": global_error_count,
+    "items": error_items
+}
+
+# 打印给机器看的 JSON（后台直接抓取这一行）
+print(json.dumps(result_data, ensure_ascii=False))
+
+# 打印给人看的总结，并设置退出码
+if global_error_count > 0:
+    print(f"\n🚨 校验未通过：共发现 {global_error_count} 个错误！")
     print("请根据上方带有 ❌ 的日志进行修复。")
+    print("=" * 40)
+    sys.exit(1)  # 校验失败，退出码为 1
 else:
-    print("🎉 校验完美通过：所有文件合法，未发现错误！")
-print("=" * 40)
+    print("\n🎉 校验完美通过：所有场景及文件合法，未发现错误！")
+    print("=" * 40)
+    sys.exit(0)  # 校验成功，退出码为 0

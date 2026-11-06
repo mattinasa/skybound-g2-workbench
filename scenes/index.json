@@ -68,7 +68,49 @@
         "actuated",
         "static"
       ]
+    },
+    {
+      "id": "twin_junction",
+      "name": "双路口信号走廊（T4 泛化自测）",
+      "type": "preset",
+      "scene": "scenes/twin_junction/scene.json",
+      "net": "scenes/twin_junction/net.net.xml",
+      "routes": "scenes/twin_junction/routes.rou.xml",
+      "default_params": {
+        "routes": {
+          "mode": "flows",
+          "flows": 320,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 900
+        }
+      },
+      "description": "双路口信号走廊：A0->B0 主线 350 m，四向进出口各 150 m，600 辆 / 900 s。T4 泛化自测场景。",
+      "has_tls": true,
+      "strategies": []
+    },
+    {
+      "id": "cross_test",
+      "name": "十字路口场景（四方向直行，一组提供）",
+      "type": "preset",
+      "scene": "scenes/cross_test/scene.json",
+      "net": "scenes/cross_test/cross.net.xml",
+      "routes": "scenes/cross_test/cross.rou.xml",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 300,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "5 个路口 / 16 条边的 SUMO 路网。",
+      "has_tls": false,
+      "strategies": []
     }
   ],
-  "updated_at": "2026-11-03"
+  "updated_at": "2026-11-06"
 }

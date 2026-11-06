@@ -11,9 +11,12 @@
 数据接口：
 
 - `GET /api/health`
-- `GET /api/scene`
+- `GET /api/scene?scene=single_tls`：切换并读取指定场景；
 - `GET /api/state`
-- `GET /api/control?action=start|pause|resume`
+- `GET /api/control?action=start|pause|resume|stop`
+
+完整返回样例和协作说明见项目根目录
+`docs/T3_API接口交接.md`。
 
 ## 启动前端
 

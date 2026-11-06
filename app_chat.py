@@ -12,6 +12,11 @@ from agent.agent_mcp import ChatSUMOAgentMCP
 # from agent.policy import PolicyEngine
 from mcp import StdioServerParameters
 
+# T4 工作台控件（场景/需求/策略/校验/导出），独立成模块以减少 app_chat 的改动面
+import ui_workbench
+# T4 对比区条件一致性判定（纯逻辑，可单测）
+import compare_conditions
+
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
 WORKSPACE = Path("./runs/session_chat")
@@ -257,7 +262,62 @@ def _build_scenario_snapshot(prompt: str | None = None) -> dict | None:
         "label": prompt or "Scenario",
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "metrics": metrics,
+        # T4: 记录本次运行的工作台条件（场景/需求/时长/种子/策略），
+        # 供对比区校验"同条件"——验收要求两种策略在相同条件下运行。
+        "settings": _current_workbench_settings(),
     }
+
+
+def _current_workbench_settings() -> dict | None:
+    """取本次运行的工作台条件；未通过工作台运行时返回 None。"""
+    settings = st.session_state.get("active_run_settings")
+    if not settings:
+        return None
+    return {
+        "scene": settings.get("scene"),
+        "strategy": settings.get("strategy"),
+        "params": dict(settings.get("params") or {}),
+    }
+
+
+def _demand_label(params: dict) -> str:
+    """把需求参数渲染成可读文本（vph 与 flows 二选一）。
+
+    实现在 compare_conditions.demand_label，这里保留旧名以免影响外部调用。
+    """
+    return compare_conditions.demand_label(params)
+
+
+def _condition_rows(base_s: dict, curr_s: dict) -> list[dict]:
+    """逐项比较两次运行的条件，返回供渲染的行（见 compare_conditions.condition_rows）。"""
+    return compare_conditions.condition_rows(base_s, curr_s)
+
+
+def _render_condition_check(baseline: dict, current: dict) -> bool:
+    """显示条件一致性校验块；返回两次运行是否满足同条件。"""
+    base_s = baseline.get("settings")
+    curr_s = current.get("settings")
+    if not base_s or not curr_s:
+        st.warning(
+            "⚠️ 至少有一次运行未通过工作台发起，无法记录运行条件，"
+            "本对比不满足『同条件』验收要求。建议两次都从侧边栏工作台点「用这些设置运行」。"
+        )
+        return False
+
+    rows = _condition_rows(base_s, curr_s)
+    st.markdown("**条件一致性校验**")
+    st.table([{k: v for k, v in row.items() if not k.startswith("_")} for row in rows])
+
+    mismatched = compare_conditions.mismatched_items(rows)
+    if mismatched:
+        st.error(
+            f"🚨 本次对比条件不一致（{'、'.join(mismatched)}），"
+            "指标差异不能归因于策略，**结论无效**。请锁定相同的场景 / 需求 / 时长 / 种子后重新运行。"
+        )
+        return False
+
+    st.success("✅ 两次运行满足同条件（场景 / 交通需求 / 时长 / 种子一致），指标差异可归因于信号策略。")
+    return True
 
 
 def _render_scenario_compare() -> None:
@@ -271,6 +331,8 @@ def _render_scenario_compare() -> None:
         f"Baseline: {baseline['label']} ({baseline['timestamp']})  |  "
         f"Current: {current['label']} ({current['timestamp']})"
     )
+
+    _render_condition_check(baseline, current)
 
     compare_rows = []
     metric_labels = {
@@ -1059,6 +1121,9 @@ render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_trips_
 status_slot = st.empty()
 render_loading_status(status_slot, "Idle", "Submit a prompt to build, run, and analyze a scenario.", 0.0)
 
+# T3 的实时图层（iframe）+ 启动/暂停/继续
+ui_workbench.render_live_map_panel()
+
 # Replay chat history
 if "history" not in st.session_state:
     st.session_state.history = []
@@ -1082,6 +1147,8 @@ for role, content in st.session_state.history:
         st.markdown(_sanitize_md(content))
 
 with st.sidebar:
+    ui_workbench.render_workbench_sidebar()
+
     st.markdown("### SUMO Setup")
     st.text_input(
         "SUMO path / SUMO_HOME",
@@ -1123,6 +1190,13 @@ with st.sidebar:
         st.toast("Scenario comparison cleared.")
 
 prompt = st.chat_input("Talk to the agent (e.g., 'Generate a network...')")
+if not prompt:
+    # 工作台点了「用这些设置运行」，这里消费掉拼好的指令
+    prompt = st.session_state.pop("pending_prompt", None)
+    if prompt:
+        # T4: 固定"本次运行"的条件快照——之后用户即使改动侧边栏，
+        # 也不会影响本次运行在对比区里的条件记录。
+        st.session_state["active_run_settings"] = st.session_state.get("workbench_settings")
 if prompt:
     # Show the user message
     st.session_state.history.append(("user", prompt))

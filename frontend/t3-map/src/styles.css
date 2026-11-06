@@ -38,6 +38,22 @@ button.secondary {
   border: 1px solid #314862;
 }
 
+button.danger {
+  color: #ff9aa5;
+  background: rgba(255, 100, 116, 0.1);
+  border: 1px solid rgba(255, 100, 116, 0.4);
+}
+
+select {
+  width: 100%;
+  border: 1px solid #314862;
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: #dfeaf7;
+  background: #0b1a2c;
+  font: inherit;
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
@@ -238,7 +254,14 @@ button:disabled {
 }
 
 .button-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
   margin-top: 14px;
+}
+
+.button-row select {
+  grid-column: 1 / -1;
 }
 
 .hint,

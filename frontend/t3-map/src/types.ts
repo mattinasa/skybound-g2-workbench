@@ -33,7 +33,17 @@ export interface TrafficLight {
 }
 
 export interface SimulationState {
-  status: "starting" | "ready" | "running" | "paused" | "finished" | "error";
+  status:
+    | "starting"
+    | "switching"
+    | "ready"
+    | "running"
+    | "paused"
+    | "stopping"
+    | "stopped"
+    | "finished"
+    | "error";
+  scene_id: string;
   time_s: number;
   vehicle_count: number;
   vehicles: Vehicle[];

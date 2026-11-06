@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" accel="2.6" decel="4.5" length="5" maxSpeed="13.89"/>
+    
+    <!-- 东西向车流：左进右出 -->
+    <flow id="west_east" type="car" begin="0" end="600" vehsPerHour="300" from="B3A1" to="A1B1"/>
+    
+    <!-- 东西向车流：右进左出 -->
+    <flow id="east_west" type="car" begin="0" end="600" vehsPerHour="300" from="B1A1" to="A1B3"/>
+    
+    <!-- 南北向车流：下进上出 -->
+    <flow id="south_north" type="car" begin="0" end="600" vehsPerHour="300" from="B4A1" to="A1B2"/>
+    
+    <!-- 南北向车流：上进下出 -->
+    <flow id="north_south" type="car" begin="0" end="600" vehsPerHour="300" from="B2A1" to="A1B4"/>
+</routes>

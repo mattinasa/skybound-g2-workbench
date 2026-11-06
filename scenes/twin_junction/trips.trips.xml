@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  双路口走廊需求源文件（T4 泛化自测场景）。
+  四个方向各一股需求，900 秒内共 600 辆，用来验证：
+    1) 场景下拉能自动出现第 4 个场景；
+    2) 只有 flows 口径（无 vph）时表单只显示"车辆总数"；
+    3) 有信号灯但未登记策略时，策略区走"未登记可选策略"分支。
+
+  routes.rou.xml 是生成物，改流量请改本文件后重跑 duarouter（见 scenes/README.md）。
+-->
+<routes>
+    <vType id="car" accel="2.6" decel="4.5" length="5" maxSpeed="13.89"/>
+    <flow id="west_east" type="car" begin="0" end="900" number="100" from="left0A0" to="B0right0"/>
+    <flow id="east_west" type="car" begin="0" end="900" number="100" from="right0B0" to="A0left0"/>
+    <flow id="north_south" type="car" begin="0" end="900" number="60" from="top0A0" to="B0bottom1"/>
+    <flow id="south_north" type="car" begin="0" end="900" number="60" from="bottom1B0" to="A0top0"/>
+</routes>

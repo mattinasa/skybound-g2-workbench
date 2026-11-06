@@ -28,8 +28,7 @@ ENV/
 # Environment and local config
 .env
 .env.*
-
-# Streamlit local state
+local_env.bat
 .streamlit/secrets.toml
 
 # Project runtime outputs
@@ -40,8 +39,8 @@ providers/cache/
 *.out
 
 # SUMO-generated artifacts
-# 注意：只忽略仓库根目录下的临时产物。scenes/ 与 integration/ 下的
-# net/rou/cfg/add 是场景库和对接资产，必须入库，否则组员 clone 后无法运行。
+# 注意：只忽略仓库根目录与 runs/ 下的临时产物。scenes/ 与 integration/ 下的
+# net/rou/cfg/add 是场景库和对接资产，必须入库，否则组员 clone 后无路网可跑。
 /*.net.xml
 /*.rou.xml
 /*.sumocfg
@@ -57,22 +56,21 @@ runs/**/*.tripinfo.xml
 runs/**/*.edgedata.xml
 runs/**/*.add.xml
 
+# 仿真输出（场景包与 integration 交付物里的示例结果不算）
+scenes/**/summary.xml
+scenes/**/tripinfo.xml
+scenes/**/tripinfo-output.xml
+
 # Images and archives generated during runs
 *.png
 *.zip
 
-# Frontend (T3 map)
+# Frontend
 node_modules/
 .vite/
+dist/
 
-# Team setup working dirs
+# Team setup working dirs and local secrets
 .verify_deps/
 .tmp_setup/
 lab/set_env.bat
-scenes/**/summary.xml
-scenes/**/tripinfo.xml
-
-# local secrets and run outputs
-local_env.bat
-.env
-runs/

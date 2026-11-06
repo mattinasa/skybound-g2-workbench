@@ -207,10 +207,25 @@ class ChatSUMOAgentMCP:
         routes_path = _resolve(scene.get("routes"))
         cfg_path = _resolve(scene.get("cfg"))
 
+        # 场景只有 net+routes 没有 cfg（如 twin_junction / cross_test）：
+        # 自动生成一份带 tripinfo 输出的配置，保证加载后一定能直接 RUN。
+        # 一组交付的 cfg 只输出 summary，也走这里重新生成更保险。
+        auto_cfg = False
+        if cfg_path is None and net_path and routes_path:
+            cfg_path = self._write_scene_cfg(scene, net_path, routes_path, state)
+            auto_cfg = True
+
         state.artifacts.net = net_path
         state.artifacts.routes = routes_path
         state.artifacts.cfg = cfg_path
         state.context["loaded_scene"] = scene_id
+
+        if routes_path and cfg_path:
+            suffix = "（配置已按场景默认参数自动生成，可直接 RUN）" if auto_cfg else "（含路由与配置，可直接 RUN）"
+        elif net_path:
+            suffix = "（缺路由，需先 BUILD_ROUTES）"
+        else:
+            suffix = "（缺路网，无法运行）"
 
         return {
             "status": "ok",
@@ -219,12 +234,46 @@ class ChatSUMOAgentMCP:
             "net": net_path,
             "routes": routes_path,
             "cfg": cfg_path,
+            "cfg_auto_generated": auto_cfg,
             "has_tls": bool(scene.get("has_tls")),
-            "message": (
-                f"场景 {scene_id} 已加载"
-                + ("（含路由与配置，可直接 RUN）" if routes_path and cfg_path else "（需先生成路由 BUILD_ROUTES）")
-            ),
+            "message": f"场景 {scene_id} 已加载{suffix}",
         }
+
+    def _write_scene_cfg(
+        self, scene: Dict[str, Any], net_path: str, routes_path: str, state: AgentState
+    ) -> str:
+        """为只有 net+routes 的场景生成运行配置（含 tripinfo，指标可算）。"""
+        defaults = (scene.get("default_params") or {}).get("run") or {}
+        duration = defaults.get("duration_s", 600)
+        workspace = getattr(state, "workspace", None) or os.path.join("runs", "scene")
+        os.makedirs(workspace, exist_ok=True)
+        cfg_path = os.path.join(workspace, f"scene_{scene.get('id')}.sumocfg")
+        cfg = f"""<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <input>
+        <net-file value="{net_path}"/>
+        <route-files value="{routes_path}"/>
+    </input>
+    <time>
+        <begin value="0"/>
+        <end value="{duration}"/>
+    </time>
+    <output>
+        <tripinfo-output value="tripinfo.xml"/>
+        <summary-output value="summary.xml"/>
+        <edgedata-output value="edgedata.xml"/>
+    </output>
+    <processing>
+        <time-to-teleport value="300"/>
+    </processing>
+    <report>
+        <no-step-log value="true"/>
+    </report>
+</configuration>
+"""
+        with open(cfg_path, "w", encoding="utf-8") as handle:
+            handle.write(cfg)
+        return cfg_path
 
     async def _action_build_net(self, out_dir: str, params: Dict[str, Any]) -> tuple[str, int]:
         """
@@ -311,7 +360,6 @@ class ChatSUMOAgentMCP:
         # --- OPTION B: Random Background Traffic (Default) ---
         else:
             flows = int(params.get("flows", 800))
-            period = int(params.get("period", 3600))
             
             # Call the existing Random Builder Provider
             res_rou = await self.mcp.call(
@@ -319,7 +367,6 @@ class ChatSUMOAgentMCP:
                 {
                     "net": state.artifacts.net,
                     "flows": flows,
-                    "period": period,
                     "out_dir": out_dir,
                 },
             )
