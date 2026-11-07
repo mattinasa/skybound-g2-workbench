@@ -71,6 +71,12 @@ def click_button(at: AppTest, label_part: str) -> AppTest:
     raise AssertionError(f"没找到按钮：{label_part}，实际按钮：{[b.label for b in at.button]}")
 
 
+def switch_engine(at: AppTest, scene_id: str, engine: str) -> AppTest:
+    """切换运行方式。默认是 t5（直跑），对话链路的用例要先切到 agent。"""
+    at.radio(key=f"wb_engine_{scene_id}").set_value(engine)
+    return at.run()
+
+
 # ---------------------------------------------------------------------------
 # 1. 场景数据
 # ---------------------------------------------------------------------------
@@ -303,6 +309,7 @@ class TestSidebarUI(unittest.TestCase):
 
     def test_run_button_publishes_instruction(self):
         at = pick_scene(run_sidebar(), TLS_SCENE)
+        at = switch_engine(at, TLS_SCENE, "agent")
         at = click_button(at, "用这些设置运行")
         try:
             pending = at.session_state["pending_prompt"]
@@ -316,6 +323,7 @@ class TestSidebarUI(unittest.TestCase):
 
     def test_validation_button_on_managed_scene_passes(self):
         at = run_sidebar()
+        at = switch_engine(at, "single_test", "agent")
         at = click_button(at, "校验拦截")
         self.assertEqual([e.value for e in at.error], [])
         self.assertTrue(any("校验完美通过" in s.value for s in at.success))
@@ -323,13 +331,194 @@ class TestSidebarUI(unittest.TestCase):
     def test_validation_button_skips_foreign_naming(self):
         """非 single.* 命名的场景不能误报"缺失核心文件"。"""
         at = pick_scene(run_sidebar(), FLOWS_ONLY_SCENE)
+        at = switch_engine(at, FLOWS_ONLY_SCENE, "agent")
         at = click_button(at, "校验拦截")
         self.assertEqual([e.value for e in at.error], [])
         self.assertIn("不符合一组校验脚本的约定", " ".join(c.value for c in at.caption))
 
 
 # ---------------------------------------------------------------------------
-# 7. 整页冒烟
+# 7. T5 直跑：工作台的单一数字出口
+# ---------------------------------------------------------------------------
+def _sumo_ready() -> bool:
+    """本机能不能真的启动 SUMO（不能就跳过实跑用例，而不是让测试报错）。"""
+    try:
+        from t5.run_case import find_sumo_tools
+
+        find_sumo_tools()
+        return True
+    except Exception:  # noqa: BLE001 - 任何探测失败都视为没装
+        return False
+
+
+PANEL_SCRIPT = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import ui_workbench
+ui_workbench.render_t5_result_panel()
+"""
+
+
+class TestT5Engine(unittest.TestCase):
+    def setUp(self):
+        self.service = wb.t5_service
+        self.assertIsNotNone(self.service, f"t5.service 导入失败：{wb._T5_IMPORT_ERROR}")
+
+    def test_default_engine_is_direct_run(self):
+        """默认落在 T5 直跑：组员打开工作台点一下就能出数，不必先配 LLM。"""
+        at = run_sidebar()
+        self.assertEqual(at.radio(key="wb_engine_single_test").value, "t5")
+        self.assertTrue(any("运行并出指标" in b.label for b in at.button))
+
+    def test_t5_mode_hides_edge_selectors(self):
+        """T5 靠场景声明的进出口配对，起终点下拉只在对话模式出现。"""
+        at = run_sidebar()
+        self.assertEqual([s.key for s in at.selectbox if s.key.startswith("wb_from_")], [])
+
+    def test_agent_mode_restores_instruction_and_edges(self):
+        at = switch_engine(run_sidebar(), "single_test", "agent")
+        self.assertTrue(any("用这些设置运行" in b.label for b in at.button))
+        self.assertTrue(any(s.key.startswith("wb_from_") for s in at.selectbox))
+
+    def test_flows_fold_to_vph(self):
+        """车辆总数口径要能折成 T5 的 veh/h，否则 flows-only 场景跑不了。"""
+        vph, note = wb.t5_demand({"flows": 600, "duration_s": 900})
+        self.assertAlmostEqual(vph, 2400.0, places=3)
+        self.assertIn("2400", note)
+        self.assertEqual(wb.t5_demand({"vph": 600}), (600.0, ""))
+
+    def test_validate_t5_ignores_missing_routes(self):
+        """T5 自己生成车流，场景里 rou 文件缺失不该拦它。"""
+        scene = wb.load_scene_meta("preset_grid3x3")
+        issues = wb.validate_scene(scene, {"flows": 600, "duration_s": 600}, engine="t5")
+        self.assertEqual([m for lv, m in issues if lv == "error"], [])
+        # 同一场景按对话链路口径校验时，缺车流文件会被指出（两条路径的差异要说清）
+        agent_errors = [m for lv, m in wb.validate_scene(scene, {"flows": 600}, engine="agent") if lv == "error"]
+        self.assertTrue(all("车流" in m for m in agent_errors), agent_errors)
+
+    def test_validate_t5_flags_missing_entry_exit(self):
+        scene = {"net": "scenes/single_test/single.net.xml", "entry_edges": [], "exit_edges": []}
+        errors = [m for lv, m in wb.validate_scene(scene, {}, engine="t5") if lv == "error"]
+        self.assertTrue(any("entry_edges" in m for m in errors), errors)
+
+    def test_check_runnable_rejects_unknown_scene(self):
+        ok, reason = self.service.check_runnable("no_such_scene")
+        self.assertFalse(ok)
+        self.assertIn("未知场景", reason)
+
+    def test_every_registered_scene_is_runnable(self):
+        """场景库里的每个场景都必须能被 T5 跑（否则工作台会有一半是死按钮）。"""
+        for scene_id in wb.load_scene_index():
+            ok, reason = self.service.check_runnable(scene_id["id"])
+            self.assertTrue(ok, f"{scene_id['id']} 不能直跑：{reason}")
+            info = self.service.scene_summary(scene_id["id"])
+            self.assertGreater(info["entry_edges"], 0)
+
+    def test_reset_outputs_keeps_protected_files(self):
+        tmp = ROOT / "runs" / "_test_reset"
+        tmp.mkdir(parents=True, exist_ok=True)
+        (tmp / "result.json").write_text("{}", encoding="utf-8")
+        (tmp / "index.json").write_text("{}", encoding="utf-8")
+        (tmp / "tripinfo.xml").write_text("<x/>", encoding="utf-8")
+        removed = self.service.reset_outputs(tmp)
+        self.assertIn("result.json", removed)
+        self.assertTrue((tmp / "index.json").exists(), "index.json 不该被清掉")
+        self.assertFalse((tmp / "tripinfo.xml").exists())
+
+    def test_dashboard_patch_maps_metrics(self):
+        result = {
+            "metrics": {
+                "mean_speed_ms": {"value": 8.876, "kmh": 31.95},
+                "avg_travel_time_s": 44.49,
+                "vehicles_completed": 92,
+            },
+            "meta": {"params": {}},
+        }
+        patch = self.service.dashboard_patch(result)
+        self.assertEqual(patch["mean_speed"]["value"], "8.876 m/s")
+        self.assertEqual(patch["travel_time"]["value"], "44.5 s")
+        self.assertEqual(patch["completed_trips"]["value"], "92")
+        self.assertNotIn("co2", patch, "T5 不产排放，不能把 CO2 覆盖成空值")
+
+    def test_result_panel_is_silent_without_run(self):
+        at = AppTest.from_string(PANEL_SCRIPT, default_timeout=30).run()
+        self.assertEqual(list(at.exception), [])
+        self.assertEqual(len(at.metric), 0)
+
+    def test_result_panel_renders_metrics_and_comparison(self):
+        """把一份 result.json 塞进 session_state，面板要能给出四张卡 + 对比表。"""
+        at = AppTest.from_string(PANEL_SCRIPT, default_timeout=30)
+        at.session_state["t5_result"] = {
+            "metrics": {
+                "mean_speed_ms": {"value": 11.095, "kmh": 39.94, "method": "distance_weighted",
+                                  "alternatives": {"mean_of_ratios": 11.269, "summary_last_row": 10.91}},
+                "avg_waiting_time_s": 1.49,
+                "max_waiting_time_s": 12.0,
+                "avg_travel_time_s": 40.1,
+                "avg_time_loss_s": 4.2,
+                "vehicles_completed": 96,
+                "vehicles_inserted": 100,
+                "completion_rate": 0.96,
+                "throughput_vph": 576.0,
+            },
+            "diagnostics": {"speed_method_spread": {"spread_pct": 1.56}},
+            "meta": {"scene_id": "single_tls", "params": {"vph": 600, "vph_per_approach": 150,
+                                                          "duration_s": 600, "seed": 42,
+                                                          "strategy": "actuated"}},
+            "_out_dir": str(ROOT / "runs" / "session_chat"),
+        }
+        at.session_state["t5_comparison"] = {
+            "baseline": "actuated",
+            "rows": [
+                {"strategy": "actuated", "mean_speed_ms": 11.095, "avg_waiting_time_s": 1.49,
+                 "avg_travel_time_s": 40.1, "avg_time_loss_s": 4.2, "vehicles_completed": 96},
+                {"strategy": "static", "mean_speed_ms": 8.876, "avg_waiting_time_s": 10.34,
+                 "avg_travel_time_s": 44.49, "avg_time_loss_s": 14.65, "vehicles_completed": 92,
+                 "delta_vs_first": {"mean_speed_ms_pct": -20.0,
+                                    "avg_waiting_time_s_pct": 593.96,
+                                    "avg_travel_time_s_pct": 10.95}},
+            ],
+        }
+        at.run()
+        self.assertEqual(list(at.exception), [])
+        values = [m.value for m in at.metric]
+        self.assertIn("11.095 m/s", values)
+        self.assertIn("96.0%", values)
+        self.assertEqual(len(at.dataframe), 1, "对比表应渲染成一张表")
+        self.assertIn("static", str(at.dataframe[0].value))
+
+    @unittest.skipUnless(_sumo_ready(), "本机没有 SUMO，跳过实跑用例")
+    def test_run_once_produces_result_json(self):
+        """真跑一次（120 s，无信号场景）：证明工作台这条路的执行层是通的。"""
+        out = ROOT / "runs" / "_test_t5_service"
+        result = self.service.run_once("single_test", vph=600, duration=120, out_dir=out)
+        self.assertTrue((out / "result.json").exists())
+        self.assertGreater(result["metrics"]["mean_speed_ms"]["value"], 0)
+        self.assertIsNotNone(result["metrics"].get("completion_rate"))
+        self.assertEqual(result["meta"]["params"]["vph"], 600)
+
+    @unittest.skipUnless(_sumo_ready(), "本机没有 SUMO，跳过端到端用例")
+    def test_run_button_end_to_end(self):
+        """端到端：工作台点「运行并出指标」→ SUMO 真跑 → session_state 里有 result。"""
+        at = pick_scene(run_sidebar(), "single_test")
+        # 180 s 才够车跑完全程（单路口行程约 45 s，60 s 时 tripinfo 是空的）
+        at.number_input(key="wb_duration_single_test").set_value(180)
+        at = at.run()
+        at = click_button(at, "运行并出指标")
+        self.assertEqual([e.value for e in at.error], [])
+        try:
+            result = at.session_state["t5_result"]
+            settings = at.session_state["workbench_settings"]
+        except KeyError:
+            self.fail("点运行后没有写入 t5_result / workbench_settings")
+        self.assertIsNotNone(result, "点运行后 session_state 里没有结果")
+        self.assertGreater(result["metrics"]["mean_speed_ms"]["value"], 0)
+        self.assertEqual(settings["engine"], "t5")
+        self.assertEqual(settings["scene"], "single_test")
+
+
+# ---------------------------------------------------------------------------
+# 8. 整页冒烟
 # ---------------------------------------------------------------------------
 class TestFullApp(unittest.TestCase):
     def test_app_renders_without_exception(self):

@@ -2,17 +2,36 @@
 
 V1 验收链路里 T5 负责的那一段：**跑仿真 → 算指标 → 出对照表 → 导出**。
 
-## 三个文件
+## 四个文件
 
 | 文件 | 作用 | 谁调用 |
 |---|---|---|
 | `metrics.py` | 纯计算函数：tripinfo/summary → 指标 dict | 被 `run_case.py` import；也可单独命令行跑 |
-| `run_case.py` | 运行入口：场景 + 参数 → 真跑 SUMO → `result.json` | 人、T4 的工作台、对话链路 |
+| `run_case.py` | 运行入口：场景 + 参数 → 真跑 SUMO → `result.json` | 人、`service.py` |
+| `service.py` | **执行层**：固定产物目录、清旧产物、对比、结果→指标卡 | 工作台（`ui_workbench.py`）、测试、命令行 |
 | `export.py` | 把多个 `result.json` 汇总成一张 CSV | 人、导出按钮 |
 
 **设计上刻意不经过 MCP / LLM**：命令行直接调 `sumo` 和 `duarouter`。
-这样 T4 的工作台「运行」按钮、T3 的地图、对话链路可以共用同一条执行路径，
+这样工作台的「运行」按钮、T3 的地图、对话链路可以共用同一条执行路径，
 不会出现「对话跑出来一个数、手动跑出来另一个数」。
+
+## 工作台怎么用到它（2026-11-07 起）
+
+`ui_workbench.py` 的「运行方式」默认选 **⚡ T5 直跑**，点「▶ 运行并出指标」时：
+
+```
+ui_workbench.execute_t5_run()            ← 收集表单参数、先做校验拦截
+      ↓
+t5/service.py  run_once()                ← 清空上次产物 → 调 run_case.run_one
+      ↓
+duarouter → SUMO → tripinfo/summary/edgedata
+      ↓
+t5/metrics.py  compute_result()          ← 三口径均速 + 等待 + 完成率 + 通行能力
+      ↓
+runs/session_chat/result.json            ← 工作台结果面板 / 导出区 / 顶部指标卡都读它
+```
+
+同一目录也是对话链路的产物目录，所以"最近一次运行"永远只有一份。
 
 ## 怎么跑
 
@@ -31,10 +50,16 @@ python t5/run_case.py --scene single_tls --compare --vph 600 --duration 600
 
 # 5. 导出成表
 python t5/export.py --scan runs --out runs/all_runs.csv
+
+# 6. 完全按工作台的方式跑（产物落 runs/session_chat，不打开网页）
+python -m t5.service --scene single_tls --vph 600 --duration 600
+python -m t5.service --scene single_tls --vph 600 --compare
 ```
 
-产物写在 `runs/t5_<场景>_<时间戳>/`：`trips.trips.xml`、`routes.rou.xml`、
-`sim.sumocfg`、`tripinfo.xml`、`summary.xml`、`edgedata.xml`、`result.json`、`sumo.log`。
+`run_case.py` 产物写在 `runs/t5_<场景>_<时间戳>/`；
+`service.py` 固定写 `runs/session_chat/`（对比模式多一个 `compare/<策略>/` 和 `compare.json`）。
+两种目录都产出 `trips.trips.xml`、`routes.rou.xml`、`sim.sumocfg`、`tripinfo.xml`、
+`summary.xml`、`edgedata.xml`、`result.json`、`sumo.log`。
 
 **前端只需要读 `result.json`**，不用自己解析 XML。
 

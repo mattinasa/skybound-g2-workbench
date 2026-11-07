@@ -1,11 +1,16 @@
-"""T4 工作台控件：场景选择 / 需求参数 / 策略 / 校验拦截 / 结果导出。
+"""T4 工作台控件：场景选择 / 需求参数 / 策略 / 校验拦截 / 运行 / 结果导出。
 
 职责边界（重要）：
-    本模块只做三件事——收集参数、拼装指令、展示与导出。
-    不启动 SUMO、不计算任何指标，所有仿真动作仍然走 app_chat.py -> agent 那条路。
+    本模块只做三件事——收集参数、拼装指令或直接调用 T5 执行层、展示与导出。
+    仿真本身走两条明确的路径之一：
+      · ⚡ T5 直跑：ui_workbench -> t5.service -> SUMO -> result.json（不消耗 LLM）
+      · 💬 对话 Agent：ui_workbench 拼指令 -> app_chat 的 chat_turn -> MCP -> SUMO
+    两条路径写同一个产物目录 runs/session_chat，读同一份 result.json，
+    所以顶部指标卡 / 主区结果面板 / 导出区永远只有一个数。
 
 挂载方式：
     app_chat.py 的 sidebar 中调用 render_workbench_sidebar()，
+    主区调用 render_t5_result_panel()，
     并在 chat_input 处消费 st.session_state["pending_prompt"]。
 
 数据来源（全部是仓库里已有的文件，不新增格式）：
@@ -16,6 +21,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import os
@@ -23,6 +29,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -35,6 +42,18 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 SCENES_DIR = PROJECT_ROOT / "scenes"
 INDEX_PATH = SCENES_DIR / "index.json"
 RUN_DIR = PROJECT_ROOT / "runs" / "session_chat"
+
+# t5 执行层：只有这一条路径可以真正启动 SUMO 并产出验收指标
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+try:
+    from t5 import service as t5_service
+except Exception as _t5_exc:  # pragma: no cover - 环境缺 t5 时降级为纯对话链路
+    t5_service = None
+    _T5_IMPORT_ERROR = str(_t5_exc)
+else:
+    _T5_IMPORT_ERROR = ""
+
 
 # T3 的两个服务（可用环境变量覆盖，便于换端口/换机器）
 LIVE_BASE = os.environ.get("T3_LIVE_BASE", "http://127.0.0.1:8765")
@@ -112,8 +131,14 @@ def read_net_edges(net_path: Path | None) -> list[str]:
 # --------------------------------------------------------------------------
 # 校验拦截（先本地静态检查，再复用一组的 check_scene.py）
 # --------------------------------------------------------------------------
-def validate_scene(scene: dict[str, Any], params: dict[str, Any]) -> list[tuple[str, str]]:
-    """返回 [(level, message)]，level 取 'error' / 'warn' / 'ok'。"""
+def validate_scene(scene: dict[str, Any], params: dict[str, Any],
+                   engine: str = "agent") -> list[tuple[str, str]]:
+    """返回 [(level, message)]，level 取 'error' / 'warn' / 'ok'。
+
+    engine="t5" 时只校验 T5 真正会用到的东西：路网文件、参数范围、进出口边。
+    T5 自己生成 trips / routes / cfg，所以场景里那三个文件是否齐全不影响它，
+    用同一套校验会把能跑的场景误判成"缺车流文件"。
+    """
     issues: list[tuple[str, str]] = []
 
     net = _scene_file(scene, "net")
@@ -127,28 +152,41 @@ def validate_scene(scene: dict[str, Any], params: dict[str, Any]) -> list[tuple[
     else:
         issues.append(("ok", f"路网存在：{net.name}"))
 
-    if cfg is not None:
-        if not cfg.exists():
-            issues.append(("error", f"配置文件不存在：{cfg.name}"))
+    if engine == "t5":
+        # T5 的需求完全由 scene.json 的进出口边决定，缺了就无法配对
+        entries = scene.get("entry_edges") or []
+        exits = scene.get("exit_edges") or []
+        if not entries or not exits:
+            issues.append(("error", "场景缺 entry_edges / exit_edges，T5 无法生成需求。"))
+        elif len(entries) != len(exits):
+            issues.append(
+                ("warn", f"进口 {len(entries)} 个、出口 {len(exits)} 个，按对向直行配对。")
+            )
         else:
-            ref = _cfg_net_reference(cfg)
-            if ref and net is not None and Path(ref).name != net.name:
-                issues.append(
-                    ("warn", f"{cfg.name} 引用的路网是 {ref}，与场景登记的 {net.name} 不一致。")
-                )
+            issues.append(("ok", f"进出口各 {len(entries)} 条，可自动配对成 OD。"))
+    else:
+        if cfg is not None:
+            if not cfg.exists():
+                issues.append(("error", f"配置文件不存在：{cfg.name}"))
+            else:
+                ref = _cfg_net_reference(cfg)
+                if ref and net is not None and Path(ref).name != net.name:
+                    issues.append(
+                        ("warn", f"{cfg.name} 引用的路网是 {ref}，与场景登记的 {net.name} 不一致。")
+                    )
 
-    if routes is not None and not routes.exists():
-        issues.append(("error", f"车流文件不存在：{routes.name}"))
+        if routes is not None and not routes.exists():
+            issues.append(("error", f"车流文件不存在：{routes.name}"))
 
-    # 车流起终点是否真实存在于路网
-    edge_ids = set(read_net_edges(net))
-    if routes is not None and routes.exists() and edge_ids:
-        missing = _unknown_flow_edges(routes, edge_ids)
-        if missing:
-            for edge in sorted(missing)[:5]:
-                issues.append(("error", f"车流里用到了路网中不存在的边 id：{edge}"))
-        else:
-            issues.append(("ok", "车流起终点在路网中均存在。"))
+        # 车流起终点是否真实存在于路网
+        edge_ids = set(read_net_edges(net))
+        if routes is not None and routes.exists() and edge_ids:
+            missing = _unknown_flow_edges(routes, edge_ids)
+            if missing:
+                for edge in sorted(missing)[:5]:
+                    issues.append(("error", f"车流里用到了路网中不存在的边 id：{edge}"))
+            else:
+                issues.append(("ok", "车流起终点在路网中均存在。"))
 
     # 参数范围（直接对 param_ranges 校验）
     ranges = scene.get("param_ranges") or {}
@@ -290,25 +328,305 @@ def current_settings(scene_id: str, params: dict[str, Any], strategy: str | None
 
 
 # --------------------------------------------------------------------------
+# T5 直跑：工作台直接产出 result.json（不经过 LLM）
+# --------------------------------------------------------------------------
+def t5_available() -> tuple[bool, str]:
+    """T5 执行层是否可用（缺依赖时不要静默失败）。"""
+    if t5_service is None:
+        return False, f"t5 执行层不可用：{_T5_IMPORT_ERROR}"
+    return True, ""
+
+
+def t5_demand(params: dict[str, Any]) -> tuple[float | None, str]:
+    """把表单里的需求换算成 T5 要的 vph。
+
+    T5 以"全网总流量 veh/h"为单位；用户如果用"车辆总数"口径，
+    这里按 总数 / 时长 * 3600 折算，并回显一句说明，避免两边单位不一致。
+    """
+    if params.get("vph") is not None:
+        return float(params["vph"]), ""
+    flows = params.get("flows")
+    duration = params.get("duration_s")
+    if flows is not None and duration:
+        vph = float(flows) / float(duration) * 3600
+        return vph, f"车辆总数 {int(flows)} 辆 / {int(duration)} s → 折算 {vph:.0f} veh/h"
+    return None, ""
+
+
+def _t5_settings(scene_id: str, params: dict[str, Any], strategy: str | None,
+                 vph: float | None, engine: str = "t5") -> dict[str, Any]:
+    """本次运行的完整条件快照（写入 latest_scenario，供对比区判"同条件"）。"""
+    merged = dict(params)
+    if vph is not None:
+        merged["vph"] = round(vph, 1)
+        merged.pop("flows", None)
+    return {
+        "scene": scene_id,
+        "params": merged,
+        "strategy": strategy,
+        "engine": engine,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
+def _snapshot_from_result(result: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any] | None:
+    """构造与 app_chat._build_scenario_snapshot 同构的快照，让对比区可用。"""
+    metrics = st.session_state.get("dashboard_metrics") or {}
+    if not any((v or {}).get("raw") is not None for v in metrics.values()):
+        return None
+    scene_id = (result.get("meta") or {}).get("scene_id")
+    return {
+        "label": f"T5 · {scene_id}",
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "metrics": metrics,
+        "settings": {
+            "scene": settings.get("scene"),
+            "strategy": settings.get("strategy"),
+            "params": dict(settings.get("params") or {}),
+        },
+    }
+
+
+def execute_t5_run(scene_id: str, scene: dict[str, Any], params: dict[str, Any],
+                   strategy: str | None, compare: bool = False) -> None:
+    """点按钮后的实际动作：校验 → 跑 SUMO → 写 session_state → rerun。
+
+    失败只写 st.session_state["t5_error"]，不抛异常——Streamlit 里抛异常会
+    变成红色堆栈页，组员看不懂，也不知道哪一步错了。
+    """
+    ok, reason = t5_available()
+    if not ok:
+        st.session_state["t5_error"] = reason
+        st.rerun()
+        return
+
+    errors = [m for level, m in validate_scene(scene, params, engine="t5") if level == "error"]
+    if errors:
+        st.session_state["t5_error"] = "校验未通过，已拦截运行：\n" + "\n".join(f"- {m}" for m in errors)
+        st.rerun()
+        return
+
+    vph, note = t5_demand(params)
+    duration = params.get("duration_s")
+    seed = params.get("seed")
+    label = "双策略对比" if compare else (f"策略 {strategy}" if strategy else "默认信号")
+
+    with st.spinner(f"正在运行 SUMO（{label}）…"):
+        try:
+            if compare:
+                data = t5_service.run_compare(scene_id, vph=vph, duration=duration, seed=seed)
+                result = data["_baseline_result"]
+            else:
+                result = t5_service.run_once(
+                    scene_id, vph=vph, duration=duration, seed=seed, strategy=strategy
+                )
+                data = None
+        except Exception as exc:  # noqa: BLE001 - 统一转成面板上的中文提示
+            st.session_state["t5_error"] = f"运行失败：{exc}"
+            st.session_state["t5_result"] = None
+            st.session_state["t5_comparison"] = None
+            st.rerun()
+            return
+
+    settings = _t5_settings(scene_id, params, strategy, vph)
+    st.session_state["t5_result"] = result
+    st.session_state["t5_comparison"] = data
+    st.session_state["t5_note"] = note
+    st.session_state["t5_error"] = None
+    st.session_state["workbench_settings"] = settings
+    st.session_state["active_run_settings"] = settings
+
+    merged = dict(st.session_state.get("dashboard_metrics") or {})
+    merged.update(t5_service.dashboard_patch(result, merged))
+    st.session_state["dashboard_metrics"] = merged
+    st.session_state["latest_scenario"] = _snapshot_from_result(result, settings)
+    st.rerun()
+
+
+def _result_csv(result: dict[str, Any]) -> bytes:
+    """单次结果拉成一行 CSV（utf-8-sig，Excel 双击不乱码）。"""
+    try:
+        from t5.export import COLUMNS, flatten
+    except Exception:  # pragma: no cover - t5 缺失时不该挡下载
+        return b""
+    source = Path(result.get("_out_dir") or RUN_DIR) / "result.json"
+    row = flatten(result, source)
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    writer.writerow(row)
+    return buffer.getvalue().encode("utf-8-sig")
+
+
+def _pct_text(value: Any) -> str:
+    """变化百分比统一成字符串。
+
+    表里"基准"是文字、其余是数字，混在一起会让 Streamlit 的 Arrow 序列化报
+    "Expected bytes, got a 'float' object" 并且表格渲染不出来——
+    所以这一列必须是同一种类型。
+    """
+    if value is None:
+        return "—"
+    if isinstance(value, str):
+        return value
+    try:
+        return f"{float(value):+.2f}%"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _comparison_rows(comparison: dict[str, Any]) -> list[dict[str, Any]]:
+    """把 compare.json 的 rows 转成表格行（中文列名，带相对基准的差值）。"""
+    rows = comparison.get("rows") or []
+    if not rows:
+        return []
+    table: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        delta = row.get("delta_vs_first") or {}
+        table.append(
+            {
+                "策略": str(row.get("strategy")),
+                "平均速度 m/s": row.get("mean_speed_ms"),
+                "速度变化": "基准" if index == 0 else _pct_text(delta.get("mean_speed_ms_pct")),
+                "平均等待 s": row.get("avg_waiting_time_s"),
+                "等待变化": "基准" if index == 0 else _pct_text(delta.get("avg_waiting_time_s_pct")),
+                "平均行程 s": row.get("avg_travel_time_s"),
+                "时间损失 s": row.get("avg_time_loss_s"),
+                "完成车辆": row.get("vehicles_completed"),
+            }
+        )
+    return table
+
+
+def render_t5_result_panel() -> None:
+    """主区结果面板：本次运行的指标、口径、对比表与下载。
+
+    这是 V1「跑完能看见一个数」的落点：读的是 runs/session_chat/result.json，
+    与导出区、顶部指标卡同源。
+    """
+    error = st.session_state.get("t5_error")
+    if error:
+        st.error(error)
+        if st.button("清除这条错误", key="t5_clear_error"):
+            st.session_state["t5_error"] = None
+            st.rerun()
+
+    result = st.session_state.get("t5_result")
+    if not result:
+        return
+
+    meta = result.get("meta") or {}
+    params = meta.get("params") or {}
+    metrics = result.get("metrics") or {}
+    speed = metrics.get("mean_speed_ms") or {}
+    diagnostics = result.get("diagnostics") or {}
+    comparison = st.session_state.get("t5_comparison")
+
+    st.markdown("### 📊 本次运行结果（T5 引擎）")
+    st.caption(
+        f"场景 `{meta.get('scene_id')}`　策略 `{params.get('strategy') or '默认'}`　"
+        f"流量 {params.get('vph')} veh/h（每进口 {params.get('vph_per_approach')}）　"
+        f"时长 {params.get('duration_s')} s　种子 {params.get('seed')}　"
+        f"输出 `{result.get('_out_dir')}`"
+    )
+    if st.session_state.get("t5_note"):
+        st.caption(st.session_state["t5_note"])
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("平均速度（验收口径）", f"{speed.get('value')} m/s", f"{speed.get('kmh')} km/h")
+    c2.metric("平均等待", f"{metrics.get('avg_waiting_time_s')} s",
+              f"最长 {metrics.get('max_waiting_time_s')} s")
+    rate = metrics.get("completion_rate")
+    c3.metric("需求完成率", f"{rate:.1%}" if isinstance(rate, (int, float)) else "N/A",
+              f"{metrics.get('vehicles_completed')} / {metrics.get('vehicles_inserted')} 辆")
+    c4.metric("折算通行能力", f"{metrics.get('throughput_vph')} veh/h")
+
+    spread = (diagnostics.get("speed_method_spread") or {}).get("spread_pct")
+    alt = speed.get("alternatives") or {}
+    with st.expander("指标口径（验收前必须和一组钉死这一条）", expanded=False):
+        st.markdown(
+            f"- **采用口径**：`{speed.get('method')}` = ΣrouteLength / Σduration"
+            f" → **{speed.get('value')} m/s**\n"
+            f"- 对照 1 `mean_of_ratios` = {alt.get('mean_of_ratios')} m/s\n"
+            f"- 对照 2 `summary 最后一行` = {alt.get('summary_last_row')} m/s"
+            "（一组 README 的算法，是结束瞬间仍在场车辆的值，**不得用于验收**）\n"
+            f"- 两口径相对偏差：**{spread}%**"
+        )
+        if isinstance(spread, (int, float)) and spread >= 2:
+            st.warning("偏差超过 2%：说明有相当比例车辆被信号显著拖慢，"
+                       "报告里必须写清用的是哪个口径，否则两个人的数对不上。")
+
+    if comparison:
+        st.markdown("**策略对比（同一需求、同一时长、同一随机种子）**")
+        st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
+        best = max(comparison.get("rows") or [], key=lambda r: r.get("mean_speed_ms") or 0)
+        st.caption(f"基准：`{comparison.get('baseline')}`　速度最高：`{best.get('strategy')}`。"
+                   "百分比为相对第一个策略的变化，等待下降 / 速度上升即为改善。")
+
+    downloads = st.columns(4)
+    downloads[0].download_button(
+        "⬇ result.json",
+        data=json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
+        file_name="result.json",
+        mime="application/json",
+        use_container_width=True,
+    )
+    downloads[1].download_button(
+        "⬇ 指标 CSV",
+        data=_result_csv(result),
+        file_name=f"t5_{meta.get('scene_id')}.csv",
+        mime="text/csv",
+        use_container_width=True,
+    )
+    if comparison:
+        downloads[2].download_button(
+            "⬇ compare.json",
+            data=json.dumps(
+                {k: v for k, v in comparison.items() if not k.startswith("_")},
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8"),
+            file_name="compare.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+    artifacts = _run_artifacts()
+    exports = _zip_all(artifacts, _settings_payload(st.session_state)) if artifacts else b""
+    downloads[3].download_button(
+        "📦 打包全部产物",
+        data=exports,
+        file_name=f"t5_{meta.get('scene_id')}.zip",
+        mime="application/zip",
+        use_container_width=True,
+        disabled=not artifacts,
+    )
+
+
+# --------------------------------------------------------------------------
 # 导出的内容
 # --------------------------------------------------------------------------
 def _run_artifacts() -> dict[str, bytes]:
-    """收集 runs/session_chat 下的产物，键为展示名。"""
+    """收集 runs/session_chat 下的产物，键为展示名。
+
+    T5 与会话链路写同一目录、文件名不同，这里统一按"已知清单 + 通配"收集，
+    不区分是谁写出来的——验收要的就是"这次运行的产物"。
+    """
     artifacts: dict[str, bytes] = {}
-    if not RUN_DIR.exists():
-        return artifacts
-    wanted = [
-        ("指标原始记录 tripinfo.xml", "tripinfo.xml"),
-        ("逐边数据 edgedata.xml", "edgedata.xml"),
-        ("仿真配置 sim.sumocfg", "sim.sumocfg"),
-        ("车流 routes.rou.xml", "routes.rou.xml"),
-        ("路网 net.net.xml", "net.net.xml"),
+    if t5_service is not None:
+        for label, path in t5_service.list_outputs(RUN_DIR).items():
+            try:
+                artifacts[label] = path.read_bytes()
+            except OSError:
+                continue
+
+    # 会话链路的历史命名（保持兼容，避免老包里的导出按钮变空）
+    legacy = [
         ("运行日志 sumo.run.log", "sumo.run.log"),
         ("交互日志 tti_log.json", "tti_log.json"),
     ]
-    for label, name in wanted:
+    for label, name in legacy:
         path = RUN_DIR / name
-        if path.exists():
+        if path.exists() and label not in artifacts:
             try:
                 artifacts[label] = path.read_bytes()
             except OSError:
@@ -353,8 +671,39 @@ def render_workbench_sidebar() -> None:
     if scene.get("description"):
         st.caption(scene["description"])
 
+    # ---- 运行方式（决定这次走 T5 直跑还是对话 Agent）----
+    st.markdown("**② 运行方式**")
+    t5_ok, t5_reason = t5_available()
+    run_hint = ""
+    if t5_ok:
+        runnable, run_hint = t5_service.check_runnable(scene_id)
+        if not runnable:
+            t5_ok = False
+            t5_reason = run_hint
+            run_hint = ""
+
+    engine = st.radio(
+        "运行方式",
+        ["t5", "agent"],
+        index=0 if t5_ok else 1,
+        horizontal=True,
+        key=f"wb_engine_{scene_id}",
+        format_func=lambda k: "⚡ T5 直跑" if k == "t5" else "💬 对话 Agent",
+        label_visibility="collapsed",
+    )
+    if engine == "t5":
+        st.caption("T5：读 scene.json 的进出口边自动生成需求 → duarouter → SUMO → result.json。"
+                   "不消耗大模型额度，指标口径与验收一致。")
+        if run_hint:
+            st.caption(run_hint)
+    else:
+        if not t5_ok and t5_reason:
+            st.caption(f"⚠️ 该场景不能直跑：{t5_reason}")
+        st.caption("对话 Agent：把下面拼好的指令交给大模型规划，可做改路网 / 改信号等操作，"
+                   "但会消耗 API 额度。")
+
     # ---- 需求参数 ----
-    st.markdown("**② 需求参数**")
+    st.markdown("**③ 需求参数**")
     ranges = scene.get("param_ranges") or {}
     defaults = (scene.get("default_params") or {}).get("routes", {})
     run_defaults = (scene.get("default_params") or {}).get("run", {})
@@ -421,17 +770,24 @@ def render_workbench_sidebar() -> None:
             key=f"wb_seed_{scene_id}",
         )
 
-    edges = read_net_edges(_scene_file(scene, "net"))
     from_edge = to_edge = None
-    if edges:
-        options = ["（不指定）"] + edges
-        from_edge = st.selectbox("起点边 from_edge", options, key=f"wb_from_{scene_id}")
-        to_edge = st.selectbox("终点边 to_edge", options, key=f"wb_to_{scene_id}")
-        from_edge = None if from_edge == "（不指定）" else from_edge
-        to_edge = None if to_edge == "（不指定）" else to_edge
+    if engine == "agent":
+        edges = read_net_edges(_scene_file(scene, "net"))
+        if edges:
+            options = ["（不指定）"] + edges
+            from_edge = st.selectbox("起点边 from_edge", options, key=f"wb_from_{scene_id}")
+            to_edge = st.selectbox("终点边 to_edge", options, key=f"wb_to_{scene_id}")
+            from_edge = None if from_edge == "（不指定）" else from_edge
+            to_edge = None if to_edge == "（不指定）" else to_edge
+    elif params.get("vph") is not None:
+        st.caption(f"T5 按场景声明的进出口自动配对，{params['vph']} veh/h 为全网总量，均分到各进口。")
+    elif params.get("flows") is not None:
+        _vph, _note = t5_demand(params)
+        if _note:
+            st.caption(_note)
 
     # ---- 策略 ----
-    st.markdown("**③ 信号策略**")
+    st.markdown("**④ 信号策略**")
     tls = scene.get("tls") or {}
     strategies = tls.get("strategies") or []
     strategy = None
@@ -446,27 +802,45 @@ def render_workbench_sidebar() -> None:
             key=f"wb_strategy_{scene_id}",
             captions=[f"{s.get('type', '')} · 周期 {s.get('cycle_s', '-')}s" for s in strategies],
         )
-        st.caption("⚠️ 基线代码目前还没有把策略接到 RUN 步骤上，选择结果会写进指令和导出配置，"
-                   "但要真正改变信号配时需等运行层支持。")
+        if engine == "t5":
+            st.caption("T5 会把选中的策略作为 additional 文件挂进本次 cfg；"
+                       "点「两条策略对比」时两条策略严格同需求、同种子。")
+        else:
+            st.caption("⚠️ 对话链路目前还没有把策略接到 RUN 步骤上，选择结果只写进指令和导出配置。")
     else:
         st.caption("该场景未登记可选策略。")
 
-    # ---- 生成指令 ----
-    st.markdown("**④ 生成指令**")
-    instruction = build_instruction(scene_id, scene, params, strategy, from_edge, to_edge)
-    st.code(instruction, language="text")
+    if engine == "t5":
+        # ---- 直接运行 ----
+        st.markdown("**⑤ 运行**")
+        can_compare = len(strategies) >= 2
+        col_run, col_cmp = st.columns(2)
+        if col_run.button("▶ 运行并出指标", use_container_width=True, type="primary",
+                          key=f"wb_t5_run_{scene_id}"):
+            execute_t5_run(scene_id, scene, params, strategy, compare=False)
+        if col_cmp.button("🔀 两条策略对比", use_container_width=True,
+                          disabled=not can_compare, key=f"wb_t5_cmp_{scene_id}",
+                          help="一次跑完场景声明的全部策略并产出 compare.json" if can_compare
+                          else "该场景声明的策略少于 2 个，无法对比"):
+            execute_t5_run(scene_id, scene, params, strategy, compare=True)
+        st.caption("结果出现在主区「本次运行结果」，与顶部指标卡、导出区共用同一份 result.json。")
+    else:
+        # ---- 生成指令（对话链路）----
+        st.markdown("**⑤ 生成指令**")
+        instruction = build_instruction(scene_id, scene, params, strategy, from_edge, to_edge)
+        st.code(instruction, language="text")
 
-    col_a, col_b = st.columns(2)
-    if col_a.button("▶ 用这些设置运行", use_container_width=True, type="primary"):
-        st.session_state["pending_prompt"] = instruction
-        st.session_state["workbench_settings"] = current_settings(scene_id, params, strategy)
-        st.rerun()
-    if col_b.button("校验拦截", use_container_width=True):
-        st.session_state["wb_show_validation"] = True
+        col_a, col_b = st.columns(2)
+        if col_a.button("▶ 用这些设置运行", use_container_width=True, type="primary"):
+            st.session_state["pending_prompt"] = instruction
+            st.session_state["workbench_settings"] = current_settings(scene_id, params, strategy)
+            st.rerun()
+        if col_b.button("校验拦截", use_container_width=True):
+            st.session_state["wb_show_validation"] = True
 
     # ---- 校验结果 ----
     if st.session_state.get("wb_show_validation"):
-        issues = validate_scene(scene, params)
+        issues = validate_scene(scene, params, engine=engine)
         checker = find_check_scene()
         scene_dir = SCENES_DIR / scene_id
         if checker is not None and checker_supports_scene(scene_dir):
@@ -495,7 +869,7 @@ def render_workbench_sidebar() -> None:
             st.caption("未找到一组的 check_scene.py，本次使用内置静态检查（文件存在性 / 边 id / 参数范围）。")
 
     # ---- 导出 ----
-    st.markdown("**⑤ 导出结果**")
+    st.markdown("**⑥ 导出结果**")
     artifacts = _run_artifacts()
     settings = _settings_payload(st.session_state)
     if not artifacts:

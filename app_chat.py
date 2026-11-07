@@ -1124,6 +1124,9 @@ render_loading_status(status_slot, "Idle", "Submit a prompt to build, run, and a
 # T3 的实时图层（iframe）+ 启动/暂停/继续
 ui_workbench.render_live_map_panel()
 
+# T5 直跑的结果面板：与顶部指标卡、导出区共用 runs/session_chat/result.json
+ui_workbench.render_t5_result_panel()
+
 # Replay chat history
 if "history" not in st.session_state:
     st.session_state.history = []
@@ -1229,3 +1232,7 @@ if not prompt:
 
 if st.session_state.get("agent_state") and not st.session_state.get("last_run_failed", False):
     render_network_preview_panel()
+
+# 侧边栏里的 T5 直跑会改写 dashboard_metrics，而顶部指标卡在侧边栏之前渲染，
+# 这里补一次刷新，保证顶部卡与「本次运行结果」面板显示同一个数。
+render_top_metrics(mean_speed_slot, travel_time_slot, co2_slot, completed_trips_slot)
