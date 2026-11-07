@@ -528,5 +528,296 @@ class TestFullApp(unittest.TestCase):
                          "2x2 网格测试场景（一组提供）  (single_test)")
 
 
+# ---------------------------------------------------------------------------
+# 9. 标准文件导入（scene_import）
+# ---------------------------------------------------------------------------
+TMP_SCENE = "t4_test_import_tmp"
+
+
+class TestSceneImportLogic(unittest.TestCase):
+    """纯逻辑部分：解析、方位归一、去重、回滚——不需要 SUMO。"""
+
+    def setUp(self):
+        import scene_import
+
+        self.si = scene_import
+
+    def test_classify_uploaded_names(self):
+        cases = {
+            "x.net.xml": "net",
+            "x.rou.xml": "routes",
+            "x.sumocfg": "cfg",
+            "demand.csv": "csv",
+            "tls_static.add.xml": "add",
+            "readme.txt": "other",
+        }
+        for name, expect in cases.items():
+            self.assertEqual(self.si.classify(name), expect, name)
+
+    def test_read_od_pairs_from_group1_routes(self):
+        pairs = self.si.read_od_pairs(ROOT / "scenes" / "single_test" / "single.rou.xml")
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual((pairs[0]["from"], pairs[0]["to"]), ("A0B0", "A1A0"))
+        self.assertEqual(pairs[0]["vph"], 600.0)
+
+    def test_read_demand_csv_accepts_group1_header(self):
+        rows, notes = self.si.read_demand_csv(ROOT / "tools" / "demand.example.csv")
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["from"], "A0B0")
+        self.assertTrue(any("一组规范" in n for n in notes))
+
+    def test_read_demand_csv_accepts_doc_header(self):
+        tmp = ROOT / "runs" / "test_doc_header.csv"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text("from_edge,to_edge,vph,begin,end\nA0B0,A1A0,600,0,600\n", encoding="utf-8")
+        try:
+            rows, notes = self.si.read_demand_csv(tmp)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["vph"], 600.0)
+        self.assertTrue(any("vph" in n for n in notes))
+
+    def test_read_demand_csv_rejects_wrong_header(self):
+        with self.assertRaises(self.si.ImportProblem):
+            self.si.read_demand_csv(ROOT / "bad_cases" / "bad_csv_data.csv")
+
+    def test_merge_pairs_sums_duplicate_od(self):
+        merged = self.si.merge_pairs([
+            {"from": "A", "to": "B", "vph": 600.0, "end": 300},
+            {"from": "A", "to": "B", "vph": 50.0, "end": 600},
+            {"from": "C", "to": "D", "vph": 100.0, "end": 600},
+        ])
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[0]["vph"], 650.0)
+        self.assertEqual(merged[0]["end"], 600)
+        self.assertEqual(merged[1]["from"], "C")
+
+    def test_side_is_normalised_to_four_directions(self):
+        self.assertEqual(self.si.travel_side(10, 1), "东")
+        self.assertEqual(self.si.travel_side(-10, 1), "西")
+        self.assertEqual(self.si.travel_side(1, 10), "北")
+        self.assertEqual(self.si.travel_side(1, -10), "南")
+
+    def test_safe_scene_id_dedupes(self):
+        self.assertEqual(self.si.safe_scene_id("My Net.net.xml"), "import_my_net")
+        self.assertEqual(self.si.safe_scene_id("My Net.net.xml", {"import_my_net"}),
+                         "import_my_net_2")
+
+    def test_preview_maps_single_test_to_one_od(self):
+        """验收第 2 条的前提：导入 single.* 三件套后 OD 与预设场景一致。"""
+        info = self.si.preview(
+            ROOT / "scenes" / "single_test" / "single.net.xml",
+            routes_path=ROOT / "scenes" / "single_test" / "single.rou.xml",
+            cfg_path=ROOT / "scenes" / "single_test" / "single.sumocfg",
+        )
+        self.assertEqual(len(info["pairs"]), 1)
+        self.assertEqual(len(info["entries"]), 1)
+        self.assertEqual(len(info["exits"]), 1)
+        self.assertEqual(info["entries"][0]["side"], "西")
+        self.assertEqual(info["exits"][0]["side"], "东")
+        self.assertEqual(info["default_vph"], 600.0)
+        self.assertEqual(info["default_duration"], 600.0)
+
+    def test_preview_rejects_unknown_edge(self):
+        with self.assertRaises(self.si.ImportProblem):
+            self.si.preview(
+                ROOT / "scenes" / "single_test" / "single.net.xml",
+                routes_path=ROOT / "bad_cases" / "bad_wrong_edge.rou.xml",
+            )
+
+    def test_register_and_unregister_roundtrip(self):
+        """登记后 index.json 里是一条 type=imported 的记录，回滚后连目录都不留。"""
+        try:
+            self.si.build_imported_scene(
+                ROOT / "scenes" / "single_test" / "single.net.xml",
+                TMP_SCENE,
+                "临时导入场景",
+                routes_path=ROOT / "scenes" / "single_test" / "single.rou.xml",
+                default_vph=600,
+                default_duration=600,
+            )
+            entry = next((s for s in wb.load_scene_index() if s["id"] == TMP_SCENE), None)
+            self.assertIsNotNone(entry, "登记后 index.json 里没有这条记录")
+            self.assertEqual(entry["type"], "imported")
+            self.assertTrue((ROOT / "scenes" / TMP_SCENE / "scene.json").is_file())
+            meta = wb.load_scene_meta(TMP_SCENE)
+            self.assertEqual(meta["entry_edges"][0]["side"], "西")
+            self.assertEqual(meta["exit_edges"][0]["side"], "东")
+        finally:
+            self.si.unregister(TMP_SCENE)
+        self.assertFalse((ROOT / "scenes" / TMP_SCENE).exists())
+        self.assertNotIn(TMP_SCENE, {s["id"] for s in wb.load_scene_index()})
+
+    def test_duplicate_scene_id_is_refused(self):
+        with self.assertRaises(self.si.ImportProblem):
+            self.si.build_imported_scene(
+                ROOT / "scenes" / "single_test" / "single.net.xml",
+                "single_test", "撞名", default_vph=600, default_duration=600,
+            )
+
+
+@unittest.skipUnless(_sumo_ready(), "本机没有 SUMO，跳过导入实跑")
+class TestSceneImportRun(unittest.TestCase):
+    """要真跑 SUMO 的部分：OD 连通性试算 + 与预设场景结果一致。"""
+
+    def setUp(self):
+        import scene_import
+
+        self.si = scene_import
+
+    def tearDown(self):
+        self.si.unregister(TMP_SCENE)
+
+    def test_verify_catches_unreachable_od(self):
+        """single_test 的 B0A0 与 B1A1 之间没有连接，试算必须报出来。"""
+        info = self.si.preview(
+            ROOT / "scenes" / "single_test" / "single.net.xml",
+            csv_path=ROOT / "tools" / "demand.example.csv",
+        )
+        scene = {"entry_edges": info["entries"], "exit_edges": info["exits"]}
+        ok, pairs, msg = self.si.verify_od_pairs(
+            ROOT / "scenes" / "single_test" / "single.net.xml", scene, 300, 300, 42,
+        )
+        self.assertFalse(ok, "连不通的 OD 竟然通过了试算")
+        self.assertIn("duarouter", msg)
+
+    def test_imported_scene_matches_preset_metrics(self):
+        built = self.si.build_imported_scene(
+            ROOT / "scenes" / "single_test" / "single.net.xml",
+            TMP_SCENE,
+            "导入自测",
+            routes_path=ROOT / "scenes" / "single_test" / "single.rou.xml",
+            default_vph=600,
+            default_duration=600,
+        )
+        ok, pairs, msg = self.si.verify_od_pairs(
+            ROOT / "scenes" / "single_test" / "single.net.xml", built["scene"], 600, 600, 42,
+        )
+        self.assertTrue(ok, msg)
+        self.assertEqual(pairs, [("A0B0", "A1A0")])
+
+        preset = wb.t5_service.run_once("single_test", vph=600, duration=600, seed=42)
+        imported = wb.t5_service.run_once(TMP_SCENE, vph=600, duration=600, seed=42)
+        self.assertEqual(
+            preset["metrics"]["mean_speed_ms"]["value"],
+            imported["metrics"]["mean_speed_ms"]["value"],
+            "导入场景与预设场景同参数下均速必须一致，否则验收第 2 条不成立",
+        )
+
+
+# ---------------------------------------------------------------------------
+# 10. 历史运行对比导出
+# ---------------------------------------------------------------------------
+class TestHistoryExport(unittest.TestCase):
+    def test_history_csv_has_all_columns(self):
+        from t5.export import COLUMNS
+
+        rows = wb._history_rows()
+        self.assertIsInstance(rows, list)
+        if not rows:
+            self.skipTest("runs/ 下还没有 result.json")
+        data = wb._history_csv(rows)
+        self.assertTrue(data.startswith(b"\xef\xbb\xbf"), "CSV 应带 BOM，Excel 双击才不乱码")
+        header = data.decode("utf-8-sig").splitlines()[0]
+        self.assertEqual(header.split(","), COLUMNS)
+
+    def test_history_rows_skip_broken_json(self):
+        tmp = ROOT / "runs" / "_history_probe"
+        tmp.mkdir(parents=True, exist_ok=True)
+        (tmp / "result.json").write_text("{not json", encoding="utf-8")
+        try:
+            self.assertEqual(wb._history_rows(tmp), [])
+        finally:
+            (tmp / "result.json").unlink(missing_ok=True)
+            tmp.rmdir()
+
+
+# ---------------------------------------------------------------------------
+# 11. 地图端场景白名单 / 导入页签
+# ---------------------------------------------------------------------------
+class TestLiveWhitelistAndImportTab(unittest.TestCase):
+    def test_whitelist_comes_from_index(self):
+        ids = {s["id"] for s in wb.load_scene_index()}
+        self.assertTrue(ids.issubset(wb.live_supported_scenes()))
+
+    def test_whitelist_env_override(self):
+        import os
+
+        old = os.environ.get("T3_LIVE_SCENES")
+        os.environ["T3_LIVE_SCENES"] = "single_tls, single_test"
+        try:
+            self.assertEqual(wb.live_supported_scenes(), {"single_tls", "single_test"})
+        finally:
+            if old is None:
+                os.environ.pop("T3_LIVE_SCENES", None)
+            else:
+                os.environ["T3_LIVE_SCENES"] = old
+
+    def test_import_tab_renders_uploader(self):
+        at = run_sidebar()
+        self.assertEqual(at.radio(key="wb_source").value, "📚 预设场景")
+        at = at.radio(key="wb_source").set_value("📁 从文件导入").run()
+        self.assertEqual(list(at.exception), [])
+        self.assertTrue(any("从文件导入" in str(m.value) for m in at.markdown))
+        self.assertTrue(any("上传后会先解析" in str(i.value) for i in at.info))
+
+
+# ---------------------------------------------------------------------------
+# 11. 场景标签格式与"当前选中场景"识别（回归）
+# ---------------------------------------------------------------------------
+SID_SCRIPT = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import streamlit as st
+import ui_workbench
+st.write("SID=" + str(ui_workbench._selected_scene_id()))
+"""
+
+
+class TestSceneLabelContract(unittest.TestCase):
+    """scene_label 的格式是跨模块契约，改一处漏一处就会出现"选中了却识别不到"。"""
+
+    def test_imported_scene_gets_prefix(self):
+        label = wb.scene_label({"id": "imp_x", "name": "我导入的", "type": "imported"})
+        self.assertTrue(label.startswith("📥 "), f"导入场景应带 📥 前缀：{label}")
+        self.assertTrue(label.endswith("(imp_x)"), f"id 必须在结尾括号里（测试靠它定位）：{label}")
+
+    def test_preset_scene_has_no_prefix(self):
+        self.assertEqual(wb.scene_label({"id": "single_test", "name": "2x2 网格"}),
+                         "2x2 网格  (single_test)")
+
+    def _sid(self, label: str | None) -> str:
+        at = AppTest.from_string(SID_SCRIPT, default_timeout=30)
+        if label is not None:
+            at.session_state["wb_scene_label"] = label
+        at.run()
+        text = " ".join(str(m.value) for m in at.markdown)
+        return text.split("SID=")[-1].strip().split()[0]
+
+    def test_selected_scene_id_accepts_imported_label(self):
+        """回归：_selected_scene_id 曾手拼 '名称  (id)'，导入场景带 📥 前缀后返回 None，
+        连带着实时面板的"切场景 / 一致性提示"整段失效。"""
+        import scene_import
+
+        try:
+            scene_import.build_imported_scene(
+                ROOT / "scenes" / "single_test" / "single.net.xml",
+                TMP_SCENE, "临时导入场景",
+                routes_path=ROOT / "scenes" / "single_test" / "single.rou.xml",
+                default_vph=600, default_duration=600,
+            )
+            entry = next(s for s in wb.load_scene_index() if s["id"] == TMP_SCENE)
+            label = wb.scene_label(entry)
+            self.assertTrue(label.startswith("📥 "), f"导入场景应带前缀：{label}")
+            self.assertEqual(self._sid(label), TMP_SCENE,
+                             "选中导入场景时应能识别出 id，否则实时面板会当成没选场景")
+        finally:
+            scene_import.unregister(TMP_SCENE)
+
+    def test_selected_scene_id_handles_empty(self):
+        self.assertEqual(self._sid(None), "None")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

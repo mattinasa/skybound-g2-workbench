@@ -28,6 +28,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -53,6 +54,15 @@ except Exception as _t5_exc:  # pragma: no cover - 环境缺 t5 时降级为纯�
     _T5_IMPORT_ERROR = str(_t5_exc)
 else:
     _T5_IMPORT_ERROR = ""
+
+# T4 标准文件导入：把外部 net/rou/csv 翻译成能被 T5 直接跑的 scene.json
+try:
+    import scene_import
+except Exception as _import_exc:  # pragma: no cover
+    scene_import = None
+    _IMPORT_MODULE_ERROR = str(_import_exc)
+else:
+    _IMPORT_MODULE_ERROR = ""
 
 
 # T3 的两个服务（可用环境变量覆盖，便于换端口/换机器）
@@ -458,6 +468,47 @@ def _result_csv(result: dict[str, Any]) -> bytes:
     return buffer.getvalue().encode("utf-8-sig")
 
 
+def _history_rows(runs_dir: Path | None = None) -> list[dict[str, Any]]:
+    """扫描 runs/ 下所有 result.json，按结束时间倒序——多次运行的历史对比。"""
+    try:
+        from t5.export import collect, flatten
+    except Exception:  # pragma: no cover - t5 缺失时不该挡导出区渲染
+        return []
+    root = Path(runs_dir or (PROJECT_ROOT / "runs"))
+    if not root.is_dir():
+        return []
+    rows: list[dict[str, Any]] = []
+    for path in collect([], root):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if not isinstance(data, dict) or "metrics" not in data:
+            continue
+        row = flatten(data, path)
+        try:
+            row["result_json"] = path.relative_to(PROJECT_ROOT).as_posix()
+        except ValueError:
+            row["result_json"] = str(path)
+        rows.append(row)
+    rows.sort(key=lambda r: str(r.get("finished_at") or ""), reverse=True)
+    return rows
+
+
+def _history_csv(rows: list[dict[str, Any]]) -> bytes:
+    """历史多行 CSV（列与 t5/export.py 完全一致，Excel 双击不乱码）。"""
+    try:
+        from t5.export import COLUMNS
+    except Exception:  # pragma: no cover
+        return b""
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({key: row.get(key) for key in COLUMNS})
+    return buffer.getvalue().encode("utf-8-sig")
+
+
 def _pct_text(value: Any) -> str:
     """变化百分比统一成字符串。
 
@@ -655,21 +706,225 @@ def _zip_all(artifacts: dict[str, bytes], settings: bytes) -> bytes:
 # --------------------------------------------------------------------------
 # 侧边栏 UI
 # --------------------------------------------------------------------------
+def scene_label(entry: dict[str, Any]) -> str:
+    """场景下拉里的一行：名字 + id（id 唯一，名字可能重复）。
+
+    导入的场景前面加 📥：验收时列表里混进自己上传的场景，不加标记分不清
+    哪个是内置的、哪个是临时导入的（删除时也只允许删导入的）。
+    """
+    name = entry.get("name") or entry["id"]
+    flag = "📥 " if entry.get("type") == "imported" else ""
+    return f"{flag}{name}  ({entry['id']})"
+
+
+def _stash_uploads(files) -> tuple[Path, dict[str, list[Path]]]:
+    """把上传的文件落到 runs/upload_<时间戳>/，返回 (目录, 按类型分组)。
+
+    时间戳存在 session_state 里：同一次会话反复切换控件不会一直生成新目录。
+    """
+    stamp = st.session_state.get("wb_import_stamp")
+    if not stamp:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        st.session_state["wb_import_stamp"] = stamp
+    target = PROJECT_ROOT / "runs" / f"upload_{stamp}"
+    target.mkdir(parents=True, exist_ok=True)
+    by_kind: dict[str, list[Path]] = {}
+    for item in files:
+        path = target / item.name
+        path.write_bytes(item.getbuffer())
+        by_kind.setdefault(scene_import.classify(item.name), []).append(path)
+    return target, by_kind
+
+
+def render_import_panel() -> None:
+    """「从文件导入」页签：解析 → 预演 OD 配对 → 登记场景 → 立刻可跑。"""
+    st.markdown("**📁 从文件导入**")
+    if scene_import is None:
+        st.error(f"导入模块不可用：{_IMPORT_MODULE_ERROR}")
+        return
+
+    st.caption(
+        "支持三种输入：① `.net.xml` + `.rou.xml`（可选 `.sumocfg`）　"
+        "② 只有 `.net.xml`（进出口按几何推断）　"
+        "③ 一份 CSV 需求表（`from_edge,to_edge,vehs_per_hour` 或 `from_edge,to_edge,vph`）"
+    )
+    files = st.file_uploader(
+        "选择文件", type=["xml", "csv", "tsv", "sumocfg"],
+        accept_multiple_files=True, key="wb_import_files",
+    )
+    if not files:
+        st.info("上传后会先解析、再用 duarouter 试算 OD 连通性；通过才允许登记为场景。")
+        return
+
+    upload_dir, by_kind = _stash_uploads(files)
+    st.caption(f"已落盘：`{upload_dir.relative_to(PROJECT_ROOT).as_posix()}`")
+
+    nets = by_kind.get("net") or []
+    if len(nets) != 1:
+        st.error("🚨 必须上传且只上传一个 `.net.xml` 路网文件"
+                 + (f"（收到 {len(nets)} 个）" if nets else "（没收到）"))
+        return
+    net = nets[0]
+    routes = (by_kind.get("routes") or [None])[0]
+    csv_file = (by_kind.get("csv") or [None])[0]
+    cfg_file = (by_kind.get("cfg") or [None])[0]
+    if routes and csv_file:
+        st.warning("同时上传了车流文件和 CSV：本条 OD 需求以 CSV 为准，车流文件仅留档。")
+
+    try:
+        info = scene_import.preview(net, routes_path=routes, csv_path=csv_file, cfg_path=cfg_file)
+    except scene_import.ImportProblem as exc:
+        st.error(f"🚨 {exc}")
+        return
+    except Exception as exc:  # XML 解析失败等
+        st.error(f"🚨 解析失败：{type(exc).__name__}: {exc}")
+        return
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("边", info["edge_count"])
+    c2.metric("路口", info["junction_count"])
+    c3.metric("信号灯组", info["tls_programs"])
+    c4.metric("OD 对", len(info["pairs"]))
+    st.caption(f"需求来源：{info['source']}")
+
+    if info["pairs"]:
+        st.dataframe(
+            [{"进口": p["from"], "出口": p["to"], "veh/h": p.get("vph")} for p in info["pairs"]],
+            hide_index=True, use_container_width=True,
+        )
+    if info["entries"]:
+        pairs_text = "、".join(
+            f"{e['id']}({e['side']}) → {x['id']}({x['side']})"
+            for e, x in zip(info["entries"], info["exits"])
+        )
+        st.caption(f"T5 将按这些方向配对生成需求：{pairs_text}")
+    for note in info["notes"]:
+        st.caption(f"· {note}")
+
+    vph = st.number_input(
+        "流量 vph（全网总量，均分到各进口）",
+        min_value=1, max_value=20000, step=50,
+        value=max(1, int(round(info["default_vph"]))), key="wb_imp_vph",
+    )
+    duration = st.number_input(
+        "仿真时长 duration（s）",
+        min_value=60, max_value=7200, step=60,
+        value=max(60, int(round(info["default_duration"]))), key="wb_imp_duration",
+    )
+    name = st.text_input("场景显示名", value=f"导入：{net.name}", key="wb_imp_name")
+
+    if st.button("🔍 校验并登记场景", type="primary", use_container_width=True,
+                 key="wb_imp_go"):
+        _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, duration)
+
+
+def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, duration) -> None:
+    """登记 + duarouter 试算；试算不通过就回滚，不把跑不动的场景留在列表里。"""
+    scene_id = scene_import.safe_scene_id(net.name, {s["id"] for s in load_scene_index()})
+    routes_for_scene = routes
+    try:
+        if csv_file is not None:
+            csv_rou = upload_dir / "demand_from_csv.rou.xml"
+            scene_import.write_routes_from_pairs(info["pairs"], csv_rou, begin=0,
+                                                duration=duration, seed=42)
+            routes_for_scene = csv_rou
+        built = scene_import.build_imported_scene(
+            net, scene_id, name,
+            routes_path=routes_for_scene, cfg_path=cfg_file,
+            od_pairs=info["pairs"] or None,
+            default_vph=vph, default_duration=duration,
+        )
+    except scene_import.ImportProblem as exc:
+        st.error(f"🚨 登记失败：{exc}")
+        return
+    except Exception as exc:
+        st.error(f"🚨 登记失败：{type(exc).__name__}: {exc}")
+        return
+
+    try:
+        with st.spinner("用 duarouter 试算 T5 实际会走的需求路径…（大路网可能要等一两分钟）"):
+            ok, pairs, msg = scene_import.verify_od_pairs(net, built["scene"], vph, duration, 42)
+    except Exception as exc:  # 兜底：任何意外都不能留下一个登记了却跑不动的场景
+        scene_import.unregister(scene_id)
+        st.error(f"🚨 试算过程出错，已撤销登记：{type(exc).__name__}: {exc}")
+        return
+    if not ok:
+        scene_import.unregister(scene_id)
+        st.error("🚨 duarouter 试算失败，已撤销登记（这个场景跑不起来，不能留在列表里）。"
+                 "\n\n" + msg[:1200])
+        return
+
+    st.success(f"✅ 已登记 `{scene_id}`：T5 会按 {len(pairs)} 条 OD 生成需求，产物与预设场景同目录。")
+    st.session_state["wb_jump_preset"] = True
+    st.session_state["wb_pending_scene"] = scene_id
+    st.rerun()
+
+
 def render_workbench_sidebar() -> None:
+    """工作台侧边栏入口：兜住未预料的异常，别让整个页面跟着崩。
+
+    背景：主区面板先于侧边栏渲染，任何一处抛异常都会中断脚本，
+    表现成"侧边栏空了一半/报错"，刷新后又正常——很难定位。
+    这里把异常挡在侧边栏内部，并把完整栈打到终端日志，便于排查。
+
+    注意：st.rerun() / st.stop() 是靠抛异常实现的，必须原样放行，
+    否则按钮会点了没反应。
+    """
+    try:
+        _render_workbench_sidebar()
+    except Exception as exc:  # noqa: BLE001
+        if type(exc).__name__ in {"RerunException", "StopException"}:
+            raise
+        traceback.print_exc()
+        st.error(f"🚨 工作台加载失败：{type(exc).__name__}: {exc}")
+        st.caption("点浏览器刷新（F5）通常可恢复。若反复出现，请把这句话连同终端日志发给开发。")
+
+
+def _render_workbench_sidebar() -> None:
     st.markdown("### 🎛️ 工作台")
+
+    # 导入成功后跳回预设页并选中新场景：这两个赋值必须发生在控件实例化之前
+    if st.session_state.pop("wb_jump_preset", False):
+        st.session_state["wb_source"] = "📚 预设场景"
+    pending_scene = st.session_state.pop("wb_pending_scene", None)
+    if pending_scene:
+        for entry in load_scene_index():
+            if entry["id"] == pending_scene:
+                st.session_state["wb_scene_label"] = scene_label(entry)
+                break
+
+    source = st.radio(
+        "输入方式",
+        ["📚 预设场景", "📁 从文件导入"],
+        horizontal=True,
+        key="wb_source",
+        label_visibility="collapsed",
+    )
+    if source.startswith("📁"):
+        render_import_panel()
+        return
 
     scenes = load_scene_index()
     if not scenes:
         st.warning("没找到 scenes/index.json，场景清单为空。")
         return
 
-    labels = {f"{s.get('name') or s['id']}  ({s['id']})": s["id"] for s in scenes}
+    labels = {scene_label(s): s["id"] for s in scenes}
     picked_label = st.selectbox("① 选择场景", list(labels), key="wb_scene_label")
     scene_id = labels[picked_label]
     scene = load_scene_meta(scene_id)
 
     if scene.get("description"):
         st.caption(scene["description"])
+
+    # 导入的场景给一个自助删除入口：验收现场试坏了也能自己收拾，不用手改 index.json
+    if scene.get("type") == "imported" and scene_import is not None:
+        if st.button("🗑 删除这个导入场景", key=f"wb_del_{scene_id}",
+                     use_container_width=True):
+            scene_import.unregister(scene_id)
+            st.session_state.pop("wb_scene_label", None)
+            st.toast(f"已删除 {scene_id}")
+            st.rerun()
 
     # ---- 运行方式（决定这次走 T5 直跑还是对话 Agent）----
     st.markdown("**② 运行方式**")
@@ -897,6 +1152,28 @@ def render_workbench_sidebar() -> None:
         use_container_width=True,
     )
 
+    # ---- 历史运行对比导出（P1-1）----
+    with st.expander("🕘 历史运行对比导出（扫描 runs/）"):
+        history = _history_rows()
+        if not history:
+            st.caption("runs/ 下还没有 result.json，先跑一次仿真。")
+        else:
+            st.caption(f"共 {len(history)} 次运行（含 compare/ 子目录），按结束时间倒序。"
+                       "换策略/换参数跑几次再来导，就能拿到一张总表。")
+            view_cols = ["scene", "strategy", "vph", "duration_s", "seed", "mean_speed_ms",
+                         "avg_waiting_time_s", "avg_travel_time_s", "completion_rate", "finished_at"]
+            st.dataframe(
+                [{key: row.get(key) for key in view_cols} for row in history],
+                hide_index=True, use_container_width=True,
+            )
+            st.download_button(
+                "⬇ 下载历史对比 CSV",
+                data=_history_csv(history),
+                file_name=f"chatsumo_history_{datetime.now():%Y%m%d_%H%M}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+
     # ---- 坏样本自测 ----
     with st.expander("🧪 用坏样本测错误提示"):
         uploaded = st.file_uploader("上传 .rou.xml 检验报错", type=["xml"], key="wb_bad_upload")
@@ -922,7 +1199,18 @@ def render_workbench_sidebar() -> None:
 #   GET /api/scene?scene=<id>               -> 切场景，状态变 ready，需再 start
 #   GET /api/control?action=start|pause|resume|stop
 # --------------------------------------------------------------------------
-LIVE_SUPPORTED_SCENES = {"single_tls", "single_test"}
+def live_supported_scenes() -> set[str]:
+    """地图端能显示哪些场景：默认取 scenes/index.json（新增场景不用再改代码）。
+
+    T3 若确认某几个场景它的图层还接不了，用环境变量 T3_LIVE_SCENES=single_tls,single_test 收窄。
+    """
+    override = os.environ.get("T3_LIVE_SCENES", "").strip()
+    if override:
+        return {item.strip() for item in override.split(",") if item.strip()}
+    ids = {entry["id"] for entry in load_scene_index()}
+    return ids or {"single_tls", "single_test"}
+
+
 _LIVE_STATUS_CN = {
     "starting": "启动中", "switching": "切换场景中", "ready": "待启动",
     "running": "运行中", "paused": "已暂停", "stopping": "停止中",
@@ -979,12 +1267,16 @@ def _live_switch_scene(scene_id: str, timeout: float = 30.0) -> tuple[bool, str]
 
 
 def _selected_scene_id() -> str | None:
-    """读工作台当前选中的场景 id（侧边栏未渲染时返回 None）。"""
+    """读工作台当前选中的场景 id（侧边栏未渲染时返回 None）。
+
+    注意必须用 scene_label() 拼，不能自己再写一遍格式：导入场景的 label 带 📥 前缀，
+    手拼会导致选中导入场景时这里返回 None，实时面板的"切场景/一致性提示"整段失效。
+    """
     picked = st.session_state.get("wb_scene_label")
     if not picked:
         return None
     for s in load_scene_index():
-        if f"{s.get('name') or s['id']}  ({s['id']})" == picked:
+        if scene_label(s) == picked:
             return s["id"]
     return None
 
@@ -997,6 +1289,17 @@ def _map_reachable(timeout: float = 2.0) -> bool:
 
 
 def render_live_map_panel() -> None:
+    """实时地图面板入口：同样兜住异常（它排在侧边栏之前渲染，崩了整页都停）。"""
+    try:
+        _render_live_map_panel()
+    except Exception as exc:  # noqa: BLE001
+        if type(exc).__name__ in {"RerunException", "StopException"}:
+            raise
+        traceback.print_exc()
+        st.warning(f"实时图层暂时不可用：{type(exc).__name__}: {exc}（指标运行不受影响）")
+
+
+def _render_live_map_panel() -> None:
     """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续/停止。"""
     state = _live_state()
 
@@ -1025,10 +1328,10 @@ def render_live_map_panel() -> None:
             st.error(f"实时服务报错：{state['error']}")
 
         # 场景支持与一致性提示
-        unsupported = bool(sel_scene and sel_scene not in LIVE_SUPPORTED_SCENES)
+        unsupported = bool(sel_scene and sel_scene not in live_supported_scenes())
         if unsupported:
-            st.info(f"T3 的实时图层目前只支持 `single_tls` / `single_test`，"
-                    f"你选的 `{sel_scene}` 无法显示动态画面（指标运行不受影响）。")
+            st.info(f"地图端没有登记 `{sel_scene}`（白名单来自 `scenes/index.json`，"
+                    f"可用环境变量 `T3_LIVE_SCENES` 覆盖）。指标运行不受影响。")
         elif sel_scene and live_scene and live_scene != sel_scene:
             st.warning(f"地图当前运行 `{live_scene}`，与你选的 `{sel_scene}` 不一致——"
                        "点「▶ 启动」会自动切到你所选场景。")
@@ -1039,9 +1342,13 @@ def render_live_map_panel() -> None:
         server_dead = status == "stopped"
         if b1.button("▶ 启动", key="live_start", use_container_width=True,
                      type="primary", disabled=unsupported or server_dead):
-            if sel_scene:
+            if sel_scene and sel_scene != live_scene:
                 ok, msg = _live_switch_scene(sel_scene)
-                (st.toast if ok else st.warning)(msg)
+                if not ok:
+                    # 切场景失败还硬启动，地图会继续播旧场景，和指标对不上
+                    st.error(msg + "\n\n已阻止启动：先让地图切到当前场景，再启动。")
+                    st.stop()
+                st.toast(msg)
             ok, msg = _live_control("start")
             (st.toast if ok else st.error)(msg)
             st.rerun()
