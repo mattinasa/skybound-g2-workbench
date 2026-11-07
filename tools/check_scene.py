@@ -1,7 +1,45 @@
+import json
 import os
 import sys
 import csv
 import xml.etree.ElementTree as ET
+
+# 工作台/后台调用时需要机器可读的结果，这里非侵入地记录所有输出，
+# 末尾再筛出 ❌ 行生成结构化 JSON（不改变原有校验逻辑与提示文案）。
+_captured: list[str] = []
+_origin_print = print
+
+
+def _tee_print(*args, **kwargs):
+    _captured.append(" ".join(str(a) for a in args))
+    _origin_print(*args, **kwargs)
+
+
+print = _tee_print  # noqa: A001
+
+
+def _finish() -> None:
+    """统一收尾：先输出机器可读 JSON，再给中文总结并设置退出码。
+
+    所有退出路径都必须走这里，否则最严重的错误（文件缺失）反而拿不到 JSON。
+    """
+    items = [line.strip() for line in _captured if line.strip().startswith("❌")]
+    print(
+        json.dumps(
+            {
+                "status": "error" if error_count > 0 else "success",
+                "errors": error_count,
+                "items": items,
+                "checked_file": custom_file,
+            },
+            ensure_ascii=False,
+        )
+    )
+    print("=" * 40)
+    if error_count > 0:
+        sys.exit(1)
+    sys.exit(0)
+
 
 print("🔍 开始校验单路口场景包...\n")
 
@@ -31,7 +69,14 @@ if custom_file:
 print("-" * 30)
 
 # 1. 基础检查：核心文件必须存在
-files_to_check = [cfg_file, net_file, rou_file]
+# 单文件模式（传了 custom_file）只校验该文件本身。
+# 否则在 bad_cases 目录下会把"缺 single.sumocfg"当成目标错误报出来，
+# 掩盖真正要测的错误（例如车流引用了不存在的道路）。
+if custom_file:
+    files_to_check = [custom_file]
+else:
+    files_to_check = [cfg_file, net_file, rou_file]
+
 for file in files_to_check:
     if os.path.exists(file):
         print(f"✅ 找到文件：{file}")
@@ -43,9 +88,7 @@ for file in files_to_check:
 if error_count > 0 and not all(os.path.exists(f) for f in files_to_check):
     print("\n" + "=" * 40)
     print(f"❌ 校验失败：发现 {error_count} 个严重缺失错误，程序终止！")
-    print("=" * 40)
-    # 退出码非 0：调用方（网页/CI）据此判断"校验未通过"，不必解析中文输出
-    sys.exit(1)
+    _finish()
 
 print("-" * 30)
 
@@ -175,7 +218,6 @@ print("\n" + "=" * 40)
 if error_count > 0:
     print(f"🚨 校验未通过：共发现 {error_count} 个错误！")
     print("请根据上方带有 ❌ 的日志进行修复。")
-    print("=" * 40)
-    sys.exit(1)
-print("🎉 校验完美通过：所有文件合法，未发现错误！")
-print("=" * 40)
+else:
+    print("🎉 校验完美通过：所有文件合法，未发现错误！")
+_finish()
