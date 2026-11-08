@@ -1,0 +1,36 @@
+{
+  "status": "success",
+  "run_id": "evidence_cross",
+  "scene": "cross",
+  "cfg": "cross.sumocfg",
+  "output_dir": "runs/evidence_cross",
+  "tripinfo": "runs/evidence_cross/tripinfo.xml",
+  "summary": "runs/evidence_cross/summary.xml",
+  "log": "runs/evidence_cross/sumo.log",
+  "seed": 42,
+  "sim_end_s": 600.0,
+  "wall_time_s": 0.22,
+  "used_gui": false,
+  "validation": {
+    "status": "success",
+    "errors": 0,
+    "items": [],
+    "checked": [
+      "cross.sumocfg"
+    ],
+    "returncode": 0
+  },
+  "metrics": {
+    "completed_trips": 186,
+    "route_length_sum_m": 103416.0,
+    "duration_sum_s": 8319.0,
+    "mean_speed_m_s": 12.431,
+    "mean_speed_km_h": 44.753,
+    "avg_travel_time_s": 44.726,
+    "avg_time_loss_s": 2.202,
+    "avg_waiting_time_s": 0.0,
+    "total_co2_kg": 15.761912,
+    "throughput_veh_h": 1116.0
+  },
+  "metrics_file": "runs/evidence_cross/metrics.json"
+}

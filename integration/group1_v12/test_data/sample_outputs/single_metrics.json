@@ -1,0 +1,36 @@
+{
+  "status": "success",
+  "run_id": "evidence_single",
+  "scene": "single",
+  "cfg": "single.sumocfg",
+  "output_dir": "runs/evidence_single",
+  "tripinfo": "runs/evidence_single/tripinfo.xml",
+  "summary": "runs/evidence_single/summary.xml",
+  "log": "runs/evidence_single/sumo.log",
+  "seed": 42,
+  "sim_end_s": 600.0,
+  "wall_time_s": 0.199,
+  "used_gui": false,
+  "validation": {
+    "status": "success",
+    "errors": 0,
+    "items": [],
+    "checked": [
+      "single.sumocfg"
+    ],
+    "returncode": 0
+  },
+  "metrics": {
+    "completed_trips": 83,
+    "route_length_sum_m": 99150.56,
+    "duration_sum_s": 8244.0,
+    "mean_speed_m_s": 12.027,
+    "mean_speed_km_h": 43.297,
+    "avg_travel_time_s": 99.325,
+    "avg_time_loss_s": 7.105,
+    "avg_waiting_time_s": 0.0,
+    "total_co2_kg": 18.02935,
+    "throughput_veh_h": 498.0
+  },
+  "metrics_file": "runs/evidence_single/metrics.json"
+}

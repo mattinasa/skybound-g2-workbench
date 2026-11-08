@@ -1,0 +1,4 @@
+from_edge,to_edge,begin_s,end_s,vehs_per_hour
+B3A1,A1B1,0,600,300
+B1A1,A1B3,0,600,-300
+B4A1,A1B2,0,abc,300

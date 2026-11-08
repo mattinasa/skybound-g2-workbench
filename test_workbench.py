@@ -32,6 +32,18 @@ import ui_workbench as wb  # noqa: E402
 import run_bad_cases  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
+
+def _sumo_ready() -> bool:
+    """本机能不能真的启动 SUMO（不能就跳过实跑用例，而不是让测试报错）。"""
+    try:
+        from t5.run_case import find_sumo_tools
+
+        find_sumo_tools()
+        return True
+    except Exception:  # noqa: BLE001 - 任何探测失败都视为没装
+        return False
+
+
 SCENES = ("single_test", "preset_grid3x3", "single_tls", "twin_junction")
 TLS_SCENE = "single_tls"
 FLOWS_ONLY_SCENE = "twin_junction"
@@ -294,6 +306,53 @@ class TestBadCases(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 5b. 一组 V1.2 接入：场景文件必须与我们库里的一致，指标口径必须算出同一个数
+# ---------------------------------------------------------------------------
+class TestGroup1V12(unittest.TestCase):
+    """一组 V1.2 自带 run_scene + 指标计算，这组用例防止"两组两个数"。"""
+
+    G1 = ROOT / "integration" / "group1_v12"
+
+    def test_package_is_vendored(self):
+        for name in ("run_scene.py", "check_scene.py", "docs/README.md",
+                     "test_data/sample_outputs/single_metrics.json"):
+            self.assertTrue((self.G1 / name).is_file(), f"一组 V1.2 缺少 {name}")
+
+    def test_scene_files_match_our_scenes(self):
+        """一组声明 single.* / cross.* 与 V1.1 一致；对不上说明有人改过场景，必须同步。"""
+        import hashlib
+
+        pairs = [
+            ("scenes/single_test/single.net.xml", "single.net.xml"),
+            ("scenes/single_test/single.rou.xml", "single.rou.xml"),
+            ("scenes/cross_test/cross.net.xml", "cross.net.xml"),
+            ("scenes/cross_test/cross.rou.xml", "cross.rou.xml"),
+        ]
+        for ours, theirs in pairs:
+            a = hashlib.md5((ROOT / ours).read_bytes()).hexdigest()
+            b = hashlib.md5((self.G1 / theirs).read_bytes()).hexdigest()
+            self.assertEqual(a, b, f"{ours} 与一组包里的 {theirs} 不一致")
+
+    @unittest.skipUnless(_sumo_ready(), "本机没有 SUMO，跳过跨组对账")
+    def test_crosscheck_single_matches(self):
+        """一份 tripinfo，两套实现，均速/完成数/等待必须一致。"""
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        import crosscheck_group1 as cc
+
+        report = cc.crosscheck(
+            ROOT / "scenes" / "single_test" / "single.sumocfg",
+            end=600, seed=42, out_dir=ROOT / "runs" / "_test_crosscheck",
+        )
+        self.assertTrue(report["ok"], [r for r in report["rows"] if not r["ok"]])
+        by_name = {r["metric"]: r for r in report["rows"]}
+        self.assertAlmostEqual(by_name["mean_speed_m_s"]["group1"],
+                               by_name["mean_speed_m_s"]["t5"], places=3)
+        self.assertEqual(by_name["completed_trips"]["group1"],
+                         by_name["completed_trips"]["t5"])
+
+
+# ---------------------------------------------------------------------------
 # 6. 侧边栏 UI（AppTest）
 # ---------------------------------------------------------------------------
 class TestSidebarUI(unittest.TestCase):
@@ -382,17 +441,6 @@ class TestSidebarUI(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 7. T5 直跑：工作台的单一数字出口
 # ---------------------------------------------------------------------------
-def _sumo_ready() -> bool:
-    """本机能不能真的启动 SUMO（不能就跳过实跑用例，而不是让测试报错）。"""
-    try:
-        from t5.run_case import find_sumo_tools
-
-        find_sumo_tools()
-        return True
-    except Exception:  # noqa: BLE001 - 任何探测失败都视为没装
-        return False
-
-
 PANEL_SCRIPT = f"""
 import sys
 sys.path.insert(0, {str(ROOT)!r})

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" accel="2.6" decel="4.5" length="5" maxSpeed="13.89"/>
+    <flow id="f1" type="car" begin="0" end="600" vehsPerHour="600" from="A0B0" to="A1A0"/>
+</routes>

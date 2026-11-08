@@ -151,9 +151,10 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 86 个用例，约 27 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 89 个用例，约 30 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
+.venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账
 ```
 
 `test_workbench.py` 覆盖：场景数据完整性、指令拼装、参数校验、同条件判定、坏样本报错、
@@ -169,8 +170,8 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 | 仅 4 向配对 | `OPPOSITE` 只认东/西/南/北，斜向 side 会退化到第一个出口 | 导入时已把 side 归一成 4 向规避；存量场景（`twin_junction` / `preset_grid3x3`）仍有此问题，待 T5 扩表 |
 | `edgedata.xml` 未进指标 | 文件已产出，但没算排队长度 / 密度 / 饱和度 | 面板只有速度 / 等待 / 完成率 / 时间损失四项 |
 | 排放一栏是 N/A | `vType` 没开 `emissionClass`，T5 口径不含 CO2 | 顶部排放卡片保持 N/A，不要现场现编数字 |
-| 地图与指标不是同一次仿真 | 地图跑 `t3_live_server.py` 自己起的 SUMO（P0-2 待 T3 定方案 A/B） | 屏幕车辆数与 `vehicles_inserted` 不是同源，演示时以指标面板为准 |
-| 停止后不能热重启 | `stop` 结束 SUMO 进程 | 重跑 `t3_live_server.py --loop` 再刷新 |
+| 地图需要前端进程 | 回放后端 8765 + 前端 5180 都要起；前端没起时工作台会提示 | 只影响画面，不影响指标 |
+| 回放数据源固定为 `runs/session_chat` | 换场景走工作台的「🔁 切到 xxx」（会先补跑一次）；或 `--run-dir` 指定其它目录 | 直接改路径不会生效，必须让服务重载 |
 | OSM 真实城市路网 | 代理环境 502，成功率不稳定 | 演示只用内置场景 / 本地文件导入 |
 | 导入试算上限 180 s | `run_duarouter` 的 timeout | 超大路网会报"试算超时"，拆分路网或只导主进口 |
 
@@ -253,7 +254,10 @@ flowchart LR
 - `agent/mcp_uplink.py`: MCP tool client and uplink logic
 - `providers/`: MCP tool providers for network building, routing, simulation, metrics, and modification
 - `scenes/`: 预设场景库（`index.json` + 每场景 `scene.json` / net / routes）
-- `tools/`: `make_scene.py`（生成场景登记）、`check_scene.py`（一组校验脚本）、`run_bad_cases.py`（坏样本自测）
+- `tools/`: `make_scene.py`（生成场景登记）、`check_scene.py`（一组校验脚本）、`run_bad_cases.py`（坏样本自测）、
+  `crosscheck_group1.py`（用一组的 run_scene 跑一遍，再用 T5 内核重算同一份 tripinfo 对账）
+- `integration/group1/`: 一组 V1.1 场景与校验包（已收编）
+- `integration/group1_v12/`: 一组 V1.2 完整包（`run_scene.py` 一条龙 + 校验器 + 指标字典 + 真实样例）
 - `bad_cases/`: 一组下发的 4 个坏样本，用于验证报错提示
 - `test_workbench.py`: T4 回归测试（unittest + Streamlit AppTest）
 
