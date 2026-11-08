@@ -439,8 +439,15 @@ def execute_t5_run(scene_id: str, scene: dict[str, Any], params: dict[str, Any],
             return
 
     settings = _t5_settings(scene_id, params, strategy, vph)
+    _publish_t5_result(result, data, settings, note)
+    st.rerun()
+
+
+def _publish_t5_result(result: dict[str, Any], comparison: dict[str, Any] | None,
+                       settings: dict[str, Any], note: str) -> None:
+    """把一次运行的结果写进 session_state（主区、顶部指标、导出区都读这里）。"""
     st.session_state["t5_result"] = result
-    st.session_state["t5_comparison"] = data
+    st.session_state["t5_comparison"] = comparison
     st.session_state["t5_note"] = note
     st.session_state["t5_error"] = None
     st.session_state["workbench_settings"] = settings
@@ -450,7 +457,86 @@ def execute_t5_run(scene_id: str, scene: dict[str, Any], params: dict[str, Any],
     merged.update(t5_service.dashboard_patch(result, merged))
     st.session_state["dashboard_metrics"] = merged
     st.session_state["latest_scenario"] = _snapshot_from_result(result, settings)
-    st.rerun()
+
+
+def _scene_run_params(scene_id: str, scene: dict[str, Any]) -> dict[str, Any]:
+    """切场景时用的需求条件：优先用侧边栏里该场景已填过的值，否则用 scene.json 默认。
+
+    用默认值直接覆盖会让验收现场很困惑——用户明明把流量调成 600，
+    点「切到该场景」却按 2424 跑了一次。
+    """
+    defaults = scene.get("default_params") or {}
+    routes = defaults.get("routes") or {}
+    run = defaults.get("run") or {}
+    mode = str(routes.get("mode") or "vph")
+    params: dict[str, Any] = {
+        "mode": mode,
+        "seed": routes.get("seed", 42),
+        "duration_s": run.get("duration_s", 600),
+    }
+    if mode == "flows":
+        params["flows"] = routes.get("flows")
+    else:
+        params["vph"] = routes.get("vph")
+    for name in ("vph", "flows", "duration_s", "seed"):
+        key = f"wb_{name}_{scene_id}"
+        if key in st.session_state and st.session_state[key] is not None:
+            params[name] = st.session_state[key]
+    # 两种需求口径只能留一个，否则 t5_demand 会优先用 vph、把用户选的 flows 丢掉
+    active_mode = str(st.session_state.get(f"wb_mode_{scene_id}") or mode)
+    params["mode"] = active_mode
+    if active_mode == "vph":
+        params.pop("flows", None)
+    else:
+        params.pop("vph", None)
+    return params
+
+
+def _result_scene_id() -> str | None:
+    """runs/session_chat 里那份 result.json 属于哪个场景（读盘，不依赖 session）。"""
+    path = RUN_DIR / "result.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    return (data.get("meta") or {}).get("scene_id")
+
+
+def apply_scene_to_replay(scene_id: str) -> tuple[bool, str]:
+    """页面上的「切场景」：必要时先跑一次该场景，再把回放切到这份产物。
+
+    只换目录不重跑是不行的：runs/session_chat 里存的是**上一次**运行，
+    切到别的场景后那里还是旧场景的 fcd，硬切回去画面就和指标对不上了。
+    """
+    ok, reason = t5_available()
+    if not ok:
+        return False, reason
+
+    scene = load_scene_meta(scene_id)
+    reran = False
+    if _result_scene_id() != scene_id:
+        params = _scene_run_params(scene_id, scene)
+        vph, note = t5_demand(params)
+        tls = scene.get("tls") or {}
+        strategy = None
+        if tls.get("has_tls") and tls.get("strategies"):
+            strategy = tls["strategies"][0].get("id")
+        try:
+            result = t5_service.run_once(
+                scene_id, vph=vph, duration=params.get("duration_s"),
+                seed=params.get("seed"), strategy=strategy,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return False, f"为 {scene_id} 跑仿真失败：{exc}"
+        _publish_t5_result(result, None, _t5_settings(scene_id, params, strategy, vph), note)
+        reran = True
+
+    ok, msg = _live_reload(RUN_DIR)
+    if not ok:
+        return False, msg
+    return True, ("已重跑并" if reran else "已") + msg
 
 
 def _result_csv(result: dict[str, Any]) -> bytes:
@@ -582,6 +668,12 @@ def render_t5_result_panel() -> None:
     )
     if st.session_state.get("t5_note"):
         st.caption(st.session_state["t5_note"])
+
+    current_scene = _selected_scene_id()
+    if current_scene and meta.get("scene_id") and meta["scene_id"] != current_scene:
+        st.warning(f"下面这组数字来自 `{meta['scene_id']}`，你当前在侧边栏选的是 `{current_scene}`——"
+                   "切场景不会自动重跑。要更新，点侧边栏「▶ 运行并出指标」，"
+                   "或点上方的「🔁 切到 xxx（重跑 + 重载回放）」一次把数字和画面都切过去。")
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("平均速度（验收口径）", f"{speed.get('value')} m/s", f"{speed.get('kmh')} km/h")
@@ -1286,6 +1378,31 @@ def _live_switch_scene(scene_id: str, timeout: float = 30.0) -> tuple[bool, str]
                    "本地 t3_live_server.py 可能是旧版，找 T3 要支持 /api/scene?scene=<id> 的新版。")
 
 
+def _live_reload(run_dir: Path, timeout: float = 120.0) -> tuple[bool, str]:
+    """让回放服务在线换数据源：GET /api/replay?run_dir=<abs>。
+
+    换目录要重新解析 fcd / net（几百帧、几万行 XML），超时给得比其它接口宽；
+    解析失败时服务端会返回 error 并保持上一个数据源，不会把画面搞挂。
+    """
+    try:
+        resp = requests.get(f"{LIVE_BASE}/api/replay", params={"run_dir": str(run_dir)},
+                            timeout=timeout)
+    except requests.RequestException as exc:
+        return False, f"连不上回放服务：{exc}"
+    if not resp.ok:
+        try:
+            detail = (resp.json() or {}).get("error")
+        except ValueError:
+            detail = resp.text[:200]
+        return False, f"重载回放失败（HTTP {resp.status_code}）：{detail}"
+    try:
+        info = (resp.json() or {}).get("replay") or {}
+    except ValueError:
+        return False, "重载回放返回的不是 JSON"
+    return True, (f"回放已切到 {info.get('scene_id')}（{info.get('frames')} 帧，"
+                  f"{info.get('duration_s')} s）")
+
+
 def _selected_scene_id() -> str | None:
     """读工作台当前选中的场景 id（侧边栏未渲染时返回 None）。
 
@@ -1375,8 +1492,15 @@ def _render_live_map_panel() -> None:
         if is_replay:
             if sel_scene and live_scene and live_scene != sel_scene:
                 st.warning(f"回放的是 `{live_scene}`，你选的是 `{sel_scene}`。"
-                           "回放的场景由数据目录决定：要换场景，先对这个场景跑一次 T5，"
-                           "再带 `--run-dir` 重启 `t3_replay_server.py`。")
+                           "点下面这个按钮一条龙切过去：先按该场景的默认条件跑一次 T5，"
+                           "再把回放数据源换成这次运行的产物——画面与指标仍然同源。")
+                if st.button(f"🔁 切到 {sel_scene}（重跑 + 重载回放）",
+                             key="live_apply_scene", type="primary",
+                             use_container_width=True):
+                    ok, msg = apply_scene_to_replay(sel_scene)
+                    st.session_state["live_msg"] = msg
+                    st.session_state["live_ok"] = ok
+                    st.rerun()
         elif unsupported:
             st.info(f"地图端没有登记 `{sel_scene}`（白名单来自 `scenes/index.json`，"
                     f"可用环境变量 `T3_LIVE_SCENES` 覆盖）。指标运行不受影响。")
@@ -1384,7 +1508,11 @@ def _render_live_map_panel() -> None:
             st.warning(f"地图当前运行 `{live_scene}`，与你选的 `{sel_scene}` 不一致——"
                        "点「▶ 启动」会自动切到你所选场景。")
 
-        b1, b2, b3, b4, b5 = st.columns(5)
+        if st.session_state.get("live_msg"):
+            ok_flag = st.session_state.pop("live_ok", False)
+            (st.success if ok_flag else st.error)(st.session_state.pop("live_msg"))
+
+        b1, b2, b3, b4, b5, b6 = st.columns(6)
         # 实测（2026-11-05）：t3_live_server 停掉后 start 会返回
         # "仿真已停止，请重新启动 t3_live_server.py"——不可热重启。
         # 回放服务没有这个限制：stopped 之后 start 会从头再播。
@@ -1421,6 +1549,13 @@ def _render_live_map_panel() -> None:
             st.warning("⏹ 仿真已停止：SUMO 进程已退出，且服务端**不支持热重启**。"
                        "要再次观看实时画面，请重新运行 `t3_live_server.py --loop` 后刷新本页。")
         if b5.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
+            st.rerun()
+        if b6.button("📥 重载回放", key="live_reload", use_container_width=True,
+                     disabled=not is_replay,
+                     help="把回放切到 runs/session_chat 的最新一次运行（刚跑完 T5 时点它）"):
+            ok, msg = _live_reload(RUN_DIR)
+            st.session_state["live_msg"] = msg
+            st.session_state["live_ok"] = ok
             st.rerun()
 
         if _map_reachable():

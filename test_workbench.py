@@ -804,6 +804,57 @@ class TestLiveWhitelistAndImportTab(unittest.TestCase):
         self.assertTrue(any("从文件导入" in str(m.value) for m in at.markdown))
         self.assertTrue(any("上传后会先解析" in str(i.value) for i in at.info))
 
+    # ---- 页面「切场景」：必要时重跑 + 回放热切换 ----
+    def test_apply_scene_skips_rerun_when_result_already_matches(self):
+        """产物已经是这个场景就别再跑一遍：切回原场景要快。"""
+        saved = (wb._result_scene_id, wb._live_reload, wb.t5_service.run_once)
+        reloaded = []
+        try:
+            wb._result_scene_id = lambda: "single_tls"
+            wb._live_reload = lambda run_dir: (reloaded.append(run_dir), (True, "回放已切到 single_tls"))[1]
+            wb.t5_service.run_once = lambda *a, **k: self.fail("产物一致时不应重跑仿真")
+            ok, msg = wb.apply_scene_to_replay("single_tls")
+        finally:
+            wb._result_scene_id, wb._live_reload, wb.t5_service.run_once = saved
+        self.assertTrue(ok, msg)
+        self.assertTrue(reloaded, "切场景必须让回放重载数据源")
+        self.assertNotIn("重跑", msg)
+
+    def test_apply_scene_reruns_when_result_is_another_scene(self):
+        """runs/session_chat 里是别的场景时必须先重跑，否则画面和指标对不上。"""
+        saved = (wb._result_scene_id, wb._live_reload, wb._scene_run_params,
+                 wb._publish_t5_result, wb.t5_service.run_once)
+        published = []
+        fake = {"meta": {"scene_id": "cross_test"}, "metrics": {}}
+        try:
+            wb._result_scene_id = lambda: "single_tls"
+            wb._scene_run_params = lambda sid, scene: {
+                "mode": "vph", "vph": 600, "duration_s": 600, "seed": 42,
+            }
+            wb._live_reload = lambda run_dir: (True, "回放已切到 cross_test")
+            wb._publish_t5_result = lambda result, comp, settings, note: published.append(settings)
+            wb.t5_service.run_once = lambda *a, **k: fake
+            ok, msg = wb.apply_scene_to_replay("cross_test")
+        finally:
+            (wb._result_scene_id, wb._live_reload, wb._scene_run_params,
+             wb._publish_t5_result, wb.t5_service.run_once) = saved
+        self.assertTrue(ok, msg)
+        self.assertIn("重跑", msg)
+        self.assertEqual(published[0]["scene"], "cross_test", "重跑结果要立刻发布给面板")
+        self.assertEqual(published[0]["params"]["vph"], 600)
+
+    def test_apply_scene_reports_reload_failure(self):
+        """回放服务没起来时要说清原因，不能假装切成功。"""
+        saved = (wb._result_scene_id, wb._live_reload)
+        try:
+            wb._result_scene_id = lambda: "single_tls"
+            wb._live_reload = lambda run_dir: (False, "连不上回放服务")
+            ok, msg = wb.apply_scene_to_replay("single_tls")
+        finally:
+            wb._result_scene_id, wb._live_reload = saved
+        self.assertFalse(ok)
+        self.assertIn("连不上", msg)
+
 
 # ---------------------------------------------------------------------------
 # 11. 场景标签格式与"当前选中场景"识别（回归）
@@ -1007,6 +1058,60 @@ class TestReplaySource(unittest.TestCase):
         self.assertEqual(worker.seek(-5)["time_s"], 0.0)
         self.assertEqual(worker.seek(999)["time_s"], 2.0)
         self.assertEqual(worker.seek(1.4)["time_s"], 1.0)
+
+    # ---- 页面切场景（热切换数据源）----
+    def test_reload_switches_source_without_restart(self):
+        """切场景不能要求重启服务：换目录后帧、场景、指标都跟着换，并回到待播。"""
+        import t3_replay_server as rp
+
+        first = self._make_run_dir()
+        worker = self._worker(first)
+        worker.load()
+        self.assertEqual(worker.summary()["scene_id"], "single_tls")
+
+        second = self.dir / "second"
+        second.mkdir()
+        self._copy_net(second)
+        (second / "fcd.xml").write_text(self.FCD, encoding="utf-8")
+        (second / "result.json").write_text(
+            json.dumps({"meta": {"scene_id": "twin_junction"},
+                        "metrics": {"mean_speed_ms": {"value": 8.0462},
+                                    "vehicles_inserted": 300}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        info = worker.reload(second)
+        self.assertEqual(info["scene_id"], "twin_junction")
+        self.assertEqual(info["frames"], 3)
+        self.assertEqual(info["metrics_mean_speed_ms"], 8.0462)
+        frame = worker.snapshot()
+        self.assertEqual(frame["scene_id"], "twin_junction")
+        self.assertEqual(frame["status"], "ready", "切完要等用户点「从头播」，不能自己跑")
+        self.assertEqual(frame["time_s"], 0.0, "换数据源必须把播放位置归零")
+
+        # 切回去也要能切（验收现场来回演示）
+        self.assertEqual(worker.reload(first)["scene_id"], "single_tls")
+        self.assertEqual(worker.summary()["metrics_vehicles_inserted"], 100)
+
+    def test_reload_failure_keeps_previous_source(self):
+        """切到坏目录时只报错，不能把正在播的数据源清空。"""
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        with self.assertRaises(FileNotFoundError):
+            worker.reload(self.dir / "not_a_run")
+        self.assertEqual(worker.snapshot()["scene_id"], "single_tls")
+        self.assertEqual(worker.summary()["frames"], 3)
+
+    def test_safe_run_dir_rejects_paths_outside_repo(self):
+        """接口能按路径读文件，必须挡掉仓库外的路径。"""
+        import t3_replay_server as rp
+
+        self.assertEqual(rp.safe_run_dir("runs/session_chat"),
+                         (ROOT / "runs" / "session_chat").resolve())
+        with self.assertRaises(ValueError):
+            rp.safe_run_dir("C:/Windows")
+        with self.assertRaises(ValueError):
+            rp.safe_run_dir("../")
 
     @unittest.skipUnless(
         (ROOT / "runs" / "session_chat" / "fcd.xml").is_file()

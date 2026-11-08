@@ -135,7 +135,11 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 哪些场景能出画面：默认取 `scenes/index.json` 的全部场景（新增场景不用再改代码）；
 `T3_LIVE_SCENES=single_tls,single_test` 可收窄。
-**回放的场景由数据目录决定**——要换场景，先对该场景跑一次 T5，再重启回放服务。
+
+**换场景不用重启任何进程**：侧边栏换场景后，地图面板会提示「回放的是 A，你选的是 B」，
+点一次「🔁 切到 B（重跑 + 重载回放）」即可——先按该场景当前参数补跑一次 T5，
+再让回放服务热切换到这次运行的产物（`GET /api/replay?run_dir=...`），画面与指标仍然同源。
+刚在页面上跑完一次 T5 时，点「📥 重载回放」让画面跟上最新一次运行。
 
 ### 对比区"同条件"校验
 
@@ -147,7 +151,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 80 个用例，约 27 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 86 个用例，约 27 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 ```

@@ -45,6 +45,20 @@ from xml.etree import ElementTree as ET
 ROOT = Path(__file__).resolve().parent
 DEFAULT_RUN_DIR = ROOT / "runs" / "session_chat"
 
+
+def safe_run_dir(text: str | Path) -> Path:
+    """把请求里的 run_dir 收成绝对路径，并限制在本仓库内。
+
+    切场景要按路径读文件，不校验路径就等于给局域网开了任意文件读取。
+    """
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = ROOT / path
+    path = path.resolve()
+    if path != ROOT and ROOT not in path.parents:
+        raise ValueError(f"run_dir 必须在本仓库内：{path}")
+    return path
+
 #: 单帧最多回传多少辆车（与 t3_traci_probe.snapshot 保持一致）
 MAX_VEHICLES = 200
 
@@ -176,19 +190,26 @@ class ReplayWorker:
         self._metrics: dict = {}
 
     # ---- 装载 ----
-    def _find_net(self) -> Path | None:
+    @staticmethod
+    def _find_net(run_dir: Path) -> Path | None:
         """路网文件名随场景而定（net.net.xml / single.net.xml / ...），不能写死。"""
-        preferred = self.run_dir / "net.net.xml"
+        preferred = run_dir / "net.net.xml"
         if preferred.is_file():
             return preferred
-        candidates = sorted(self.run_dir.glob("*.net.xml"))
+        candidates = sorted(run_dir.glob("*.net.xml"))
         return candidates[0] if candidates else None
 
-    def load(self) -> None:
-        net_file = self._find_net()
-        fcd_file = self.run_dir / "fcd.xml"
-        tls_file = self.run_dir / "tls_states.xml"
-        result_file = self.run_dir / "result.json"
+    def load(self, run_dir: str | Path | None = None) -> None:
+        """（重新）装载一个运行目录。
+
+        支持在服务运行中换目录：先在局部变量里把文件全部读通，
+        最后持锁一次性替换——否则回放线程会看到"帧数已换、索引还是旧的"。
+        """
+        target = Path(run_dir).resolve() if run_dir else self.run_dir
+        net_file = self._find_net(target)
+        fcd_file = target / "fcd.xml"
+        tls_file = target / "tls_states.xml"
+        result_file = target / "result.json"
 
         missing = [
             name
@@ -197,28 +218,53 @@ class ReplayWorker:
         ]
         if missing:
             raise FileNotFoundError(
-                f"{self.run_dir} 里缺少 {', '.join(missing)}。\n"
+                f"{target} 里缺少 {', '.join(missing)}。\n"
                 "轨线要由 T5 那次运行产出，请先跑一次：\n"
                 f"    .venv\\Scripts\\python.exe -m t5.service "
-                f"--scene single_tls --vph 600 --duration 600 --out \"{self.run_dir}\""
+                f"--scene single_tls --vph 600 --duration 600 --out \"{target}\""
             )
 
-        self._times, self._fcd = load_fcd(fcd_file)
-        if not self._times:
+        times, fcd = load_fcd(fcd_file)
+        if not times:
             raise ValueError(f"{fcd_file} 里没有 timestep，文件可能是空的")
-        self._tls = load_tls(tls_file)
-        self._scene = load_scene_geometry(net_file)
+        tls = load_tls(tls_file)
+        scene = load_scene_geometry(net_file)
 
+        scene_id = ""
+        metrics: dict = {}
         if result_file.is_file():
             try:
                 data = json.loads(result_file.read_text(encoding="utf-8"))
-                self._scene_id = str(data.get("meta", {}).get("scene_id") or "")
-                self._metrics = data.get("metrics") or {}
+                scene_id = str(data.get("meta", {}).get("scene_id") or "")
+                metrics = data.get("metrics") or {}
             except (json.JSONDecodeError, OSError):
                 pass
-        self._scene_id = self._scene_id or self.run_dir.name
+        scene_id = scene_id or target.name
+
         with self._lock:
+            self.run_dir = target
+            self._times = times
+            self._fcd = fcd
+            self._tls = tls
+            self._scene = scene
+            self._scene_id = scene_id
+            self._metrics = metrics
+            self._index = 0
+            self._error = None
             self._status = "ready"
+
+    def reload(self, run_dir: str | Path) -> dict:
+        """换数据源：读通新目录后重置到 ready，由调用方再点「从头播」。"""
+        with self._lock:
+            self._status = "switching"
+        try:
+            self.load(run_dir)
+        except Exception as exc:
+            with self._lock:
+                self._status = "error"
+                self._error = f"{type(exc).__name__}: {exc}"
+            raise
+        return self.summary()
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="t3-replay", daemon=True)
@@ -258,16 +304,22 @@ class ReplayWorker:
 
     def summary(self) -> dict:
         """给 /api/health 用：证明画面与指标出自同一次运行。"""
-        speed = self._metrics.get("mean_speed_ms") or {}
+        with self._lock:
+            run_dir, scene_id = str(self.run_dir), self._scene_id
+            frames = len(self._times)
+            duration = self._times[-1] if self._times else 0
+            has_tls = bool(self._tls)
+            metrics = self._metrics
+        speed = metrics.get("mean_speed_ms") or {}
         return {
             "source": "replay",
-            "run_dir": str(self.run_dir),
-            "scene_id": self._scene_id,
-            "frames": len(self._times),
-            "duration_s": self._times[-1] if self._times else 0,
-            "has_traffic_lights": bool(self._tls),
+            "run_dir": run_dir,
+            "scene_id": scene_id,
+            "frames": frames,
+            "duration_s": duration,
+            "has_traffic_lights": has_tls,
             "metrics_mean_speed_ms": speed.get("value") if isinstance(speed, dict) else speed,
-            "metrics_vehicles_inserted": self._metrics.get("vehicles_inserted"),
+            "metrics_vehicles_inserted": metrics.get("vehicles_inserted"),
         }
 
     # ---- 控制 ----
@@ -308,12 +360,13 @@ class ReplayWorker:
     # ---- 主循环 ----
     def _run(self) -> None:
         try:
-            last = len(self._times) - 1
             while not self._stop_requested.is_set():
                 time.sleep(self.args.frame_interval)
                 with self._lock:
                     if self._status != "running":
                         continue
+                    # 每轮重算末帧：reload 换过数据源后帧数会变，不能缓存
+                    last = len(self._times) - 1
                     if self._index >= last:
                         if self.args.loop:
                             self._index = 0
@@ -366,6 +419,23 @@ def build_handler(worker: ReplayWorker):
                         "scene": worker.scene(),
                     }
                 )
+                return
+            if parsed.path == "/api/replay":
+                # 工作台「切场景」用：把回放切到另一个运行目录，无需重启进程
+                requested = query.get("run_dir", [""])[0].strip()
+                if not requested:
+                    self._json({"ok": True, "replay": worker.summary()})
+                    return
+                try:
+                    target = safe_run_dir(requested)
+                    info = worker.reload(target)
+                except (ValueError, FileNotFoundError, ET.ParseError) as exc:
+                    self._json({"ok": False, "error": str(exc)}, status=400)
+                    return
+                except OSError as exc:
+                    self._json({"ok": False, "error": f"读文件失败：{exc}"}, status=500)
+                    return
+                self._json({"ok": True, "replay": info, "state": worker.snapshot()})
                 return
             if parsed.path == "/api/state":
                 self._json({"ok": True, "state": worker.snapshot()})
