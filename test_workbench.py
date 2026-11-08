@@ -861,5 +861,170 @@ class TestSceneLabelContract(unittest.TestCase):
         self.assertEqual(self._sid(None), "None")
 
 
+class TestReplaySource(unittest.TestCase):
+    """P0-2 同源回放：轨迹/信号读取、状态机、与 result.json 对齐。
+
+    这组用例守的是「地图和指标必须是同一次仿真」这条验收线：
+    画面数据只能来自 T5 产物目录里的 fcd.xml，指标只能来自同一目录的 result.json。
+    """
+
+    FCD = """<?xml version="1.0" encoding="UTF-8"?>
+<fcd-export>
+    <timestep time="0.00">
+        <vehicle id="v1" x="1.0" y="2.0" angle="90.0" speed="5.5" lane="a_0" pos="1"/>
+    </timestep>
+    <timestep time="1.00"/>
+    <timestep time="2.00">
+        <vehicle id="v2" x="3.0" y="4.0" angle="180.0" speed="7.0" lane="b_0" pos="2"/>
+        <vehicle id="v3" x="5.0" y="6.0" angle="0.0" speed="9.0" lane="b_0" pos="3"/>
+    </timestep>
+</fcd-export>
+"""
+
+    TLS = """<?xml version="1.0" encoding="UTF-8"?>
+<tlsStates>
+    <tlsState time="0.00" id="A0" programID="actuated" phase="0" state="GGGggrrrrr"/>
+    <tlsState time="2.00" id="A0" programID="actuated" phase="2" state="rrrrrGGGgg"/>
+</tlsStates>
+"""
+
+    RESULT = {
+        "meta": {"scene_id": "single_tls", "params": {"vph": 600, "strategy": "actuated"}},
+        "metrics": {"mean_speed_ms": {"value": 11.0946}, "vehicles_inserted": 100},
+    }
+
+    def setUp(self):
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self._copy_net(self.dir)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    @staticmethod
+    def _copy_net(target: Path) -> None:
+        import shutil
+
+        shutil.copy2(ROOT / "scenes" / TLS_SCENE / "net.net.xml", target / "net.net.xml")
+
+    def _make_run_dir(self) -> Path:
+        (self.dir / "fcd.xml").write_text(self.FCD, encoding="utf-8")
+        (self.dir / "tls_states.xml").write_text(self.TLS, encoding="utf-8")
+        (self.dir / "result.json").write_text(
+            json.dumps(self.RESULT, ensure_ascii=False), encoding="utf-8"
+        )
+        return self.dir
+
+    @staticmethod
+    def _worker(run_dir: Path):
+        import argparse
+
+        import t3_replay_server as rp
+
+        return rp.ReplayWorker(
+            argparse.Namespace(run_dir=str(run_dir), frame_interval=0.001, loop=True)
+        )
+
+    # ---- 读取 ----
+    def test_geometry_from_net_without_traci(self):
+        """不启 SUMO、不连 TraCI 也要能给出车道几何。"""
+        import t3_replay_server as rp
+
+        geo = rp.load_scene_geometry(ROOT / "scenes" / TLS_SCENE / "net.net.xml")
+        self.assertEqual(geo["lane_count"], len(geo["lanes"]))
+        self.assertGreater(geo["lane_count"], 0)
+        self.assertIn("A0", geo["traffic_light_ids"])
+        self.assertEqual(geo["source"], "replay:fcd")
+        self.assertLess(geo["bounds"]["min_x"], geo["bounds"]["max_x"])
+        lane = next(iter(geo["lanes"].values()))
+        self.assertGreaterEqual(len(lane["shape"]), 2, "车道至少要两个点才能画")
+
+    def test_frames_carry_frontend_fields(self):
+        """帧里的字段必须和 types.ts 的 Vehicle 完全对上。"""
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        frame = worker.snapshot()
+        self.assertEqual(frame["status"], "ready")
+        self.assertEqual(frame["time_s"], 0.0)
+        self.assertEqual(frame["vehicle_count"], 1)
+        veh = frame["vehicles"][0]
+        self.assertEqual(set(veh), {"id", "x", "y", "speed_ms", "angle_deg"})
+        self.assertEqual(veh["speed_ms"], 5.5)
+        self.assertEqual(frame["current_mean_speed_ms"], 5.5)
+
+    def test_traffic_light_state_follows_time(self):
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        self.assertEqual(worker.snapshot()["traffic_lights"][0]["phase"], 0)
+        worker.seek(2.0)
+        self.assertEqual(worker.snapshot()["traffic_lights"][0]["phase"], 2)
+
+    def test_summary_reads_same_directory_result(self):
+        """同源的证据：画面帧数来自 fcd，指标来自同目录 result.json。"""
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        info = worker.summary()
+        self.assertEqual(info["frames"], 3)
+        self.assertEqual(info["scene_id"], "single_tls")
+        self.assertEqual(info["metrics_mean_speed_ms"], 11.0946)
+        self.assertEqual(info["metrics_vehicles_inserted"], 100)
+        self.assertTrue(info["has_traffic_lights"])
+
+    def test_no_tls_file_is_not_an_error(self):
+        """无信号场景没有 tls_states.xml，回放照常进行。"""
+        (self.dir / "fcd.xml").write_text(self.FCD, encoding="utf-8")
+        worker = self._worker(self.dir)
+        worker.load()
+        self.assertEqual(worker.snapshot()["traffic_lights"], [])
+
+    def test_missing_fcd_tells_user_how_to_produce_it(self):
+        worker = self._worker(self.dir)
+        with self.assertRaises(FileNotFoundError) as ctx:
+            worker.load()
+        message = str(ctx.exception)
+        self.assertIn("fcd.xml", message)
+        self.assertIn("t5.service", message, "报错要直接给出生成轨迹的命令")
+
+    # ---- 控制 ----
+    def test_control_state_machine(self):
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        self.assertEqual(worker.snapshot()["status"], "ready")
+        self.assertEqual(worker.control("start")["status"], "running")
+        self.assertEqual(worker.control("pause")["status"], "paused")
+        self.assertEqual(worker.control("resume")["status"], "running")
+        self.assertEqual(worker.control("stop")["status"], "stopped")
+        # 回放可重播：t3_live_server 停掉后必须重启进程，这里不用
+        self.assertEqual(worker.control("start")["status"], "running")
+        with self.assertRaises(ValueError):
+            worker.control("rewind")
+
+    def test_seek_clamps_to_available_frames(self):
+        worker = self._worker(self._make_run_dir())
+        worker.load()
+        self.assertEqual(worker.seek(-5)["time_s"], 0.0)
+        self.assertEqual(worker.seek(999)["time_s"], 2.0)
+        self.assertEqual(worker.seek(1.4)["time_s"], 1.0)
+
+    @unittest.skipUnless(
+        (ROOT / "runs" / "session_chat" / "fcd.xml").is_file()
+        and any((ROOT / "runs" / "session_chat").glob("*.net.xml")),
+        "本地还没有 T5 产物，跳过实跑回放用例",
+    )
+    def test_real_run_dir_is_consistent(self):
+        """真实产物：帧数和 result.json 的时长一致，指标可读。"""
+        worker = self._worker(ROOT / "runs" / "session_chat")
+        worker.load()
+        info = worker.summary()
+        self.assertGreater(info["frames"], 10)
+        self.assertIsNotNone(info["metrics_mean_speed_ms"])
+        frame = worker.snapshot()
+        self.assertEqual(frame["scene_id"], info["scene_id"])
+        for veh in frame["vehicles"]:
+            self.assertEqual(set(veh), {"id", "x", "y", "speed_ms", "angle_deg"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

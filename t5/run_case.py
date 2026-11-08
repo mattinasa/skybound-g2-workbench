@@ -43,6 +43,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 SCENES_INDEX = ROOT / "scenes" / "index.json"
@@ -224,21 +225,61 @@ def run_duarouter(duarouter: Path, net: Path, trips: Path, out: Path, seed: int)
         )
 
 
+def tls_ids_in_net(net: Path) -> list[str]:
+    """路网里声明的信号灯 id。
+
+    地图回放需要每一秒的信号状态，而 fcd 只记车辆位置，不含信号，
+    所以要在 additional 里挂 SaveTLSStates 把状态单独导出来。
+    """
+    try:
+        root = ET.parse(net).getroot()
+    except (ET.ParseError, OSError):
+        return []
+    return [tl.get("id") for tl in root.findall("tlLogic") if tl.get("id")]
+
+
+def write_tls_dump(cfg_dir: Path, tls_ids: list[str]) -> Path | None:
+    """生成一个只负责导出信号状态的小 additional 文件。"""
+    if not tls_ids:
+        return None
+    events = "\n".join(
+        f'    <timedEvent type="SaveTLSStates" source="{tid}" dest="tls_states.xml"/>'
+        for tid in tls_ids
+    )
+    path = cfg_dir / "tls_dump.add.xml"
+    path.write_text(
+        f'<?xml version="1.0" encoding="UTF-8"?>\n<additional>\n{events}\n</additional>\n',
+        encoding="utf-8",
+    )
+    return path
+
+
 def write_cfg(
     cfg_path: Path,
     net: Path,
     routes: Path,
     duration: float,
     strategy_file: Path | None = None,
+    extra_additional: Path | None = None,
 ) -> Path:
     """二组自己的 cfg。
 
     不用第一组交付的 cfg，原因：他们的 cfg 只输出 summary，缺 tripinfo-output，
     而验收指标要从 tripinfo 算。
+
+    除指标外，这里还固定导出两项供地图回放（同源）：
+        fcd.xml          每步每辆车的 x/y/angle/speed
+        tls_states.xml   每步每个信号灯的 state
+    它们都只是输出，不改变车辆运动，因此不会污染指标。
     """
-    additional = ""
-    if strategy_file is not None:
-        additional = f'\n        <additional-files value="{strategy_file.name}"/>'
+    additional_names = [
+        p.name for p in (strategy_file, extra_additional) if p is not None
+    ]
+    additional = (
+        f'\n        <additional-files value="{",".join(additional_names)}"/>'
+        if additional_names
+        else ""
+    )
     cfg = f"""<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <input>
@@ -253,6 +294,7 @@ def write_cfg(
         <tripinfo-output value="tripinfo.xml"/>
         <summary-output value="summary.xml"/>
         <edgedata-output value="edgedata.xml"/>
+        <fcd-output value="fcd.xml"/>
     </output>
     <processing>
         <time-to-teleport value="300"/>
@@ -344,7 +386,11 @@ def run_one(
         shutil.copy2(net, local_net)
     if strategy_file is not None:
         shutil.copy2(strategy_file, out_dir / strategy_file.name)
-    cfg = write_cfg(out_dir / "sim.sumocfg", local_net, routes, duration, strategy_file)
+    # 信号状态单独导出：fcd 只记车辆，不带灯色，地图回放两者都要
+    tls_dump = write_tls_dump(out_dir, tls_ids_in_net(local_net))
+    cfg = write_cfg(
+        out_dir / "sim.sumocfg", local_net, routes, duration, strategy_file, tls_dump
+    )
     # 4) 运行
     timing = run_sumo(sumo, cfg, duration, gui, timeout)
     # 5) 指标

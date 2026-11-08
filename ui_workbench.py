@@ -1232,6 +1232,26 @@ def _live_state(timeout: float = 3.0) -> dict[str, Any] | None:
         return None
 
 
+def _live_replay_info(timeout: float = 3.0) -> dict[str, Any] | None:
+    """读 /api/health 里的 replay 段。
+
+    只有 t3_replay_server.py 会返回这段，用它区分「同源回放」和
+    「t3_live_server 自己起 SUMO」两种数据来源——两者画面上看不出差别，
+    但一个与指标同源、一个不同源，必须让用户知道。
+    """
+    try:
+        resp = requests.get(f"{LIVE_BASE}/api/health", timeout=timeout)
+    except requests.RequestException:
+        return None
+    if not resp.ok:
+        return None
+    try:
+        info = (resp.json() or {}).get("replay")
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def _live_control(action: str, timeout: float = 30.0) -> tuple[bool, str]:
     """调 /api/control；返回 (是否成功, 说明文字)。"""
     try:
@@ -1305,15 +1325,36 @@ def _render_live_map_panel() -> None:
 
     with st.expander("🛰️ 实时车辆与信号（T3 图层）", expanded=True):
         if state is None:
-            st.warning("T3 实时服务未启动。先在项目根目录跑：\n\n"
+            st.warning("地图服务未启动。两种起法（推荐第一种）：\n\n"
+                       "**同源回放**（画面与指标出自同一次仿真）\n\n"
+                       "1. 先跑一次仿真：`.venv\\Scripts\\python.exe -m t5.service "
+                       "--scene single_tls --vph 600 --duration 600`\n"
+                       "2. 起回放服务：`.venv\\Scripts\\python.exe t3_replay_server.py`\n\n"
+                       "**独立实时仿真**（地图自己起 SUMO，与指标不是同一次）\n\n"
                        "`.venv\\Scripts\\python.exe t3_live_server.py --loop`\n\n"
-                       "再双击 `start_t3_map.bat`（或 `cd frontend/t3-map && npm run dev`），然后刷新本页。")
+                       "最后双击 `start_t3_map.bat`（或 `cd frontend/t3-map && npm run dev`），刷新本页。")
             return
+
+        replay = _live_replay_info()
+        is_replay = bool(replay and replay.get("source") == "replay")
 
         status = state.get("status", "unknown")
         status_cn = _LIVE_STATUS_CN.get(status, status)
         sel_scene = _selected_scene_id()
         live_scene = state.get("scene_id")
+
+        if is_replay:
+            same_speed = replay.get("metrics_mean_speed_ms")
+            same_veh = replay.get("metrics_vehicles_inserted")
+            st.success(
+                f"同源回放：画面来自 `{Path(str(replay.get('run_dir', ''))).name}` 这一次运行，"
+                f"指标也读同一目录的 result.json——平均速度 {same_speed} m/s、"
+                f"发车 {same_veh} 辆。两者不可能是两个数。"
+            )
+        else:
+            st.info("独立实时仿真：地图自己起了一个 SUMO 跑场景自带需求，"
+                    "与上方指标不是同一次运行（数字可能对不上）。"
+                    "要同源请改用 `t3_replay_server.py`。")
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("状态", status_cn)
@@ -1328,8 +1369,15 @@ def _render_live_map_panel() -> None:
             st.error(f"实时服务报错：{state['error']}")
 
         # 场景支持与一致性提示
-        unsupported = bool(sel_scene and sel_scene not in live_supported_scenes())
-        if unsupported:
+        unsupported = bool(
+            sel_scene and sel_scene not in live_supported_scenes() and not is_replay
+        )
+        if is_replay:
+            if sel_scene and live_scene and live_scene != sel_scene:
+                st.warning(f"回放的是 `{live_scene}`，你选的是 `{sel_scene}`。"
+                           "回放的场景由数据目录决定：要换场景，先对这个场景跑一次 T5，"
+                           "再带 `--run-dir` 重启 `t3_replay_server.py`。")
+        elif unsupported:
             st.info(f"地图端没有登记 `{sel_scene}`（白名单来自 `scenes/index.json`，"
                     f"可用环境变量 `T3_LIVE_SCENES` 覆盖）。指标运行不受影响。")
         elif sel_scene and live_scene and live_scene != sel_scene:
@@ -1337,12 +1385,14 @@ def _render_live_map_panel() -> None:
                        "点「▶ 启动」会自动切到你所选场景。")
 
         b1, b2, b3, b4, b5 = st.columns(5)
-        # 实测（2026-11-05）：stop 后服务端 start 会返回
+        # 实测（2026-11-05）：t3_live_server 停掉后 start 会返回
         # "仿真已停止，请重新启动 t3_live_server.py"——不可热重启。
-        server_dead = status == "stopped"
-        if b1.button("▶ 启动", key="live_start", use_container_width=True,
+        # 回放服务没有这个限制：stopped 之后 start 会从头再播。
+        server_dead = status == "stopped" and not is_replay
+        if b1.button("▶ 启动" if not is_replay else "▶ 从头播",
+                     key="live_start", use_container_width=True,
                      type="primary", disabled=unsupported or server_dead):
-            if sel_scene and sel_scene != live_scene:
+            if sel_scene and sel_scene != live_scene and not is_replay:
                 ok, msg = _live_switch_scene(sel_scene)
                 if not ok:
                     # 切场景失败还硬启动，地图会继续播旧场景，和指标对不上
