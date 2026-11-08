@@ -62,8 +62,8 @@
       "speed_ms": 13.89,
       "length_m": 287.2,
       "name": null,
-      "label": "西南侧入口",
-      "side": "西南",
+      "label": "西侧入口",
+      "side": "西",
       "travel": "东行",
       "primary": true
     }
@@ -77,8 +77,8 @@
       "speed_ms": 13.89,
       "length_m": 287.2,
       "name": null,
-      "label": "西南侧出口",
-      "side": "西南",
+      "label": "南侧出口",
+      "side": "南",
       "travel": "南行",
       "primary": true
     }

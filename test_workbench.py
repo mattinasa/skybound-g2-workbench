@@ -113,6 +113,48 @@ class TestSceneData(unittest.TestCase):
         self.assertTrue(wb.checker_supports_scene(ROOT / "scenes" / "single_test"))
         self.assertFalse(wb.checker_supports_scene(ROOT / "scenes" / FLOWS_ONLY_SCENE))
 
+    def test_preset_scene_sides_match_geometry(self):
+        """side 必须按车流行进方向写，否则 pair_demand 会退化（2026-11-08 修的 bug）。"""
+        import sys
+
+        sys.path.insert(0, str(ROOT / "tools"))
+        import derive_sides
+
+        for entry in wb.load_scene_index():
+            if entry.get("type") == "imported":
+                continue  # 导入场景的 exit side 是凑配对写的，不按几何
+            with self.subTest(scene=entry["id"]):
+                problems, _ = derive_sides.audit_scene(ROOT / entry["scene"])
+                self.assertEqual(problems, [], "side 与路网几何不符")
+
+    def test_pair_demand_spreads_over_exits(self):
+        """twin_junction / grid3x3 曾经 5/6、8/12 个入口挤同一个出口。"""
+        from t5.run_case import pair_demand
+
+        for scene_id in (FLOWS_ONLY_SCENE, "preset_grid3x3"):
+            with self.subTest(scene=scene_id):
+                meta = wb.load_scene_meta(scene_id)
+                pairs = pair_demand(meta)
+                exits = {dst for _, dst in pairs}
+                self.assertGreaterEqual(len(exits), 3, f"{scene_id} 出口没散开：{pairs}")
+
+    def test_pair_demand_warns_when_degraded(self):
+        """对向出口配不上时必须出声，不能悄悄把车全塞进第一个出口。"""
+        import contextlib
+        import io
+
+        from t5.run_case import pair_demand
+
+        scene = {
+            "entry_edges": [{"id": "e1", "side": "东"}],
+            "exit_edges": [{"id": "x1", "side": "南"}, {"id": "x2", "side": "北"}],
+        }
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            pairs = pair_demand(scene)
+        self.assertEqual(pairs, [("e1", "x1")])
+        self.assertIn("退化", buf.getvalue())
+
 
 # ---------------------------------------------------------------------------
 # 2. 指令拼装

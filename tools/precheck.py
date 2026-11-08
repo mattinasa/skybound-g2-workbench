@@ -126,6 +126,19 @@ def check_scenes() -> list[str]:
             problems.append(f"场景 {scene_id} 的 routes 指向不存在的文件: {routes}")
         if not entry.get("net"):
             problems.append(f"场景 {scene_id} 缺少 net 字段")
+        # side 与路网几何的一致性：配错会让需求全部退化到第一个出口（2026-11-08 教训）
+        # 导入场景的 exit side 是 scene_import 按「入口对向」写的（为了让 pair_demand 能配出
+        # rou 里那条 OD），跟几何方位本来就不同，这里跳过，避免误拦合法导入。
+        scene_rel = entry.get("scene")
+        if entry.get("type") != "imported" and scene_rel and (ROOT / scene_rel).is_file():
+            try:
+                sys.path.insert(0, str(ROOT / "tools"))
+                from derive_sides import audit_scene
+
+                side_problems, _ = audit_scene(ROOT / scene_rel)
+                problems.extend(f"场景 {scene_id}：{p}" for p in side_problems)
+            except Exception as exc:  # 工具本身坏了不能把门禁炸掉
+                problems.append(f"场景 {scene_id} 的 side 核对工具异常: {exc}")
     return problems
 
 

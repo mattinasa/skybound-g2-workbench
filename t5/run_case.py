@@ -53,8 +53,14 @@ if str(ROOT) not in sys.path:
 
 from t5.metrics import compute_result  # noqa: E402
 
-#: 对向直行配对：入口在东 → 出口在西
-OPPOSITE = {"东": "西", "西": "东", "南": "北", "北": "南", "east": "west", "west": "east", "south": "north", "north": "south"}
+#: 对向直行配对：入口在东 → 出口在西。8 向都认，斜向（如 东北↔西南）也能配上。
+OPPOSITE = {
+    "东": "西", "西": "东", "南": "北", "北": "南",
+    "东北": "西南", "西南": "东北", "西北": "东南", "东南": "西北",
+    "east": "west", "west": "east", "south": "north", "north": "south",
+    "northeast": "southwest", "southwest": "northeast",
+    "northwest": "southeast", "southeast": "northwest",
+}
 
 
 # --------------------------------------------------------------------------
@@ -138,14 +144,25 @@ def pair_demand(scene: dict[str, Any]) -> list[tuple[str, str]]:
         raise RuntimeError("场景包缺少 entry_edges / exit_edges，无法生成需求。")
 
     pairs: list[tuple[str, str]] = []
+    degraded: list[str] = []
     for entry in entries:
         side = (entry.get("side") or "").strip()
         target = OPPOSITE.get(side)
         match = next((e for e in exits if (e.get("side") or "").strip() == target), None)
         if match is None:
-            # 退化：对向出口不存在就用第一个出口，保证一定有需求
+            # 退化：对向出口不存在就用第一个出口，保证一定有需求。
+            # 但绝不能悄悄退化——那会让"两种策略对比"看起来在跑，实际车全挤一个方向。
+            # 只有一个出口时谈不上退化（没得选），不告警。
             match = exits[0]
+            if len(exits) > 1:
+                degraded.append(f"{entry['id']}(side={side or '∅'} → {match['id']})")
         pairs.append((entry["id"], match["id"]))
+    if degraded:
+        print(f"⚠️ 需求配对退化 {len(degraded)}/{len(entries)} 条（对向出口没配上，全部打到第一个出口）：")
+        for item in degraded:
+            print(f"     {item}")
+        print("     多半是 scene.json 的 side 与路网几何不符，"
+              "跑 `python tools/derive_sides.py --check` 核对。")
     return pairs
 
 

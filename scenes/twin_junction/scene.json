@@ -86,8 +86,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "西北侧入口",
-      "side": "西北",
+      "label": "北侧入口",
+      "side": "北",
       "travel": "南行",
       "primary": true,
       "vph": 404.0
@@ -100,8 +100,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "东南侧入口",
-      "side": "东南",
+      "label": "南侧入口",
+      "side": "南",
       "travel": "北行",
       "primary": true,
       "vph": 404.0
@@ -128,8 +128,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "西南侧入口",
-      "side": "西南",
+      "label": "南侧入口",
+      "side": "南",
       "travel": "北行",
       "primary": false,
       "vph": null
@@ -142,8 +142,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "东北侧入口",
-      "side": "东北",
+      "label": "北侧入口",
+      "side": "北",
       "travel": "南行",
       "primary": false,
       "vph": null
@@ -171,8 +171,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "东南侧出口",
-      "side": "东南",
+      "label": "南侧出口",
+      "side": "南",
       "travel": "南行",
       "primary": true
     },
@@ -184,8 +184,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "西北侧出口",
-      "side": "西北",
+      "label": "北侧出口",
+      "side": "北",
       "travel": "北行",
       "primary": true
     },
@@ -210,8 +210,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "西南侧出口",
-      "side": "西南",
+      "label": "南侧出口",
+      "side": "南",
       "travel": "南行",
       "primary": false
     },
@@ -223,8 +223,8 @@
       "speed_ms": 13.89,
       "length_m": 142.8,
       "name": null,
-      "label": "东北侧出口",
-      "side": "东北",
+      "label": "北侧出口",
+      "side": "北",
       "travel": "北行",
       "primary": false
     }

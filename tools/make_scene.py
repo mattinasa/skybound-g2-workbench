@@ -84,6 +84,10 @@ def _travel(dx, dy):
     return "北行" if dy > 0 else "南行"
 
 
+#: 行进方向的对向（入口在东 → 车流西行 → 出口在西）
+_OPPOSITE_DIRECTION = {"东": "西", "西": "东", "南": "北", "北": "南"}
+
+
 def _geometric_entries(edges, junctions):
     """几何法：从边界驶向中心方向的边。对无内核的 2x2 环网会失效，故只作补充。"""
     center = _center(junctions)
@@ -273,11 +277,15 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
     def rec(eid, primary, kind):
         r = dict(by_id[eid])
         f, t = r["from"], r["to"]
-        side_j = f if kind == "entry" else t
-        r["label"] = f"{_pos_label(side_j, junctions)}侧{'入口' if kind == 'entry' else '出口'}"
-        r["side"] = _pos_label(side_j, junctions)
-        r["travel"] = _travel(junctions[t][0] - junctions[f][0],
-                              junctions[t][1] - junctions[f][1])
+        # side 必须是「行进方向」体系：出口 = 车流去往的方位，入口 = 车流驶来的方位（对向）。
+        # 以前这里用 junction 在全图包围盒里的方位角命名（角落会得到"西北"这种斜向），
+        # 导致 t5.pair_demand 的对向匹配失败、需求全部退化到第一个出口（2026-11-08 修复）。
+        trav = _travel(junctions[t][0] - junctions[f][0],
+                       junctions[t][1] - junctions[f][1])
+        direction = trav[0]  # 东行/西行/北行/南行 → 首 字
+        r["travel"] = trav
+        r["side"] = _OPPOSITE_DIRECTION[direction] if kind == "entry" else direction
+        r["label"] = f"{r['side']}侧{'入口' if kind == 'entry' else '出口'}"
         r["primary"] = primary
         if kind == "entry":
             r["vph"] = dem.get("per_edge_vph", {}).get(eid)

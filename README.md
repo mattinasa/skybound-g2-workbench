@@ -128,9 +128,10 @@ T3 若确认某几个还接不上，用 `T3_LIVE_SCENES=single_tls,single_test` 
 ### 测试
 
 ```bat
-.venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 64 个用例，约 12 秒
+.venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 71 个用例，约 25 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
+.venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 ```
 
 `test_workbench.py` 覆盖：场景数据完整性、指令拼装、参数校验、同条件判定、坏样本报错、
