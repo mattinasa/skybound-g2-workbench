@@ -34,11 +34,11 @@ changing shared compatibility code.
 ```bat
 setup_team_env.bat                      :: 首次：建 venv + 装依赖
 start_chatsumo.bat                      :: ① Streamlit 主界面（8501）
-.venv\Scripts\python.exe t3_live_server.py --loop   :: ② T3 实时数据服务（8765）
-start_t3_map.bat                        :: ③ T3 地图前端（5180）
+start_t3_replay.bat                     :: ② 同源回放服务（8765）+ ③ 地图前端（5180）
 ```
 
 ②③ 只影响"实时车辆与信号"面板，不启动也能正常跑仿真和指标。
+`start_t3_replay.bat` 需要先有 `runs/session_chat/fcd.xml`，没有会自动跑一次 600 veh/h 的 `single_tls`。
 
 ### 工作台六步
 
@@ -115,9 +115,27 @@ iframe 嵌入 `http://127.0.0.1:5180`，按钮接 T3 的 REST 接口：
 
 端口可用环境变量覆盖：`T3_LIVE_BASE`、`T3_MAP_URL`。
 
-哪些场景能出实时画面：默认取 `scenes/index.json` 的全部场景（新增场景不用再改代码）；
-T3 若确认某几个还接不上，用 `T3_LIVE_SCENES=single_tls,single_test` 收窄。
-切场景失败时 UI **会阻止启动**——否则地图继续播旧场景，和指标对不上。
+**两种后端，接口完全一样，区别只在数据来源**
+
+| 服务 | 它是什么 | 与指标的关系 |
+|---|---|---|
+| `t3_replay_server.py` | 回放 T5 那次运行留下的 `fcd.xml` + `tls_states.xml`，不开 SUMO | ✅ **同源**：画面和 `result.json` 出自同一次仿真 |
+| `t3_live_server.py` | 用 TraCI 另起一个 SUMO，跑场景自带需求 | ❌ 不同源：另一次仿真、另一份需求 |
+
+演示和验收请用回放：
+
+```bat
+.venv\Scripts\python.exe -m t5.service --scene single_tls --vph 600 --duration 600
+.venv\Scripts\python.exe t3_replay_server.py      :: 监听 8765
+start_t3_replay.bat                               :: 上面两步 + 前端，缺轨迹会自动跑一次
+```
+
+回放服务的 `/api/health` 会回一段 `replay` 摘要（数据目录、帧数、`result.json` 里的均速），
+工作台据此在面板顶部显示"同源回放"还是"独立实时仿真"，不需要人猜。
+
+哪些场景能出画面：默认取 `scenes/index.json` 的全部场景（新增场景不用再改代码）；
+`T3_LIVE_SCENES=single_tls,single_test` 可收窄。
+**回放的场景由数据目录决定**——要换场景，先对该场景跑一次 T5，再重启回放服务。
 
 ### 对比区"同条件"校验
 
@@ -129,7 +147,7 @@ T3 若确认某几个还接不上，用 `T3_LIVE_SCENES=single_tls,single_test` 
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 71 个用例，约 25 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 80 个用例，约 27 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 ```
