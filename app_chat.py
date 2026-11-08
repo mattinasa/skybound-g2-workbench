@@ -1112,6 +1112,12 @@ st.markdown("<h1 style='text-align:center; color:#60a5fa;'>🚦 ChatSUMO Agent</
 st.caption("Conversational SUMO Simulation • Generate • Run • Analyze")
 st.markdown("---")
 
+# 刷新/重启后把上一次 T5 运行从 result.json 捞回来（session_state 会丢，盘上不会）
+# 先备好默认指标结构，T5 的 patch 只覆盖它认识的几项，co2 等其余键必须留着
+if "dashboard_metrics" not in st.session_state:
+    st.session_state.dashboard_metrics = _default_dashboard_metrics()
+ui_workbench.restore_last_run()
+
 c1,c2,c3,c4 = st.columns(4)
 mean_speed_slot = c1.empty()
 travel_time_slot = c2.empty()
@@ -1134,8 +1140,6 @@ if "last_run_failed" not in st.session_state:
     st.session_state.last_run_failed = False
 if "last_run_error" not in st.session_state:
     st.session_state.last_run_error = None
-if "dashboard_metrics" not in st.session_state:
-    st.session_state.dashboard_metrics = _default_dashboard_metrics()
 if "compare_baseline" not in st.session_state:
     st.session_state.compare_baseline = _default_scenario_snapshot()
 if "latest_scenario" not in st.session_state:

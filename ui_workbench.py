@@ -494,14 +494,49 @@ def _scene_run_params(scene_id: str, scene: dict[str, Any]) -> dict[str, Any]:
 
 def _result_scene_id() -> str | None:
     """runs/session_chat 里那份 result.json 属于哪个场景（读盘，不依赖 session）。"""
+    data = _load_last_result()
+    if not data:
+        return None
+    return (data.get("meta") or {}).get("scene_id")
+
+
+def _load_last_result() -> dict[str, Any] | None:
     path = RUN_DIR / "result.json"
     if not path.is_file():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return None
-    return (data.get("meta") or {}).get("scene_id")
+
+
+def restore_last_run() -> None:
+    """刷新/重启页面后把上一次 T5 运行捞回来。
+
+    session_state 一刷新就没了，但 result.json 还在盘上——
+    不恢复的话 F5 一下顶部指标和结果面板全空，验收现场很容易被当成"跑挂了"。
+    """
+    if st.session_state.get("t5_result"):
+        return
+    ok, _ = t5_available()
+    if not ok:
+        return
+    result = _load_last_result()
+    if not result:
+        return
+    meta = result.get("meta") or {}
+    params = dict(meta.get("params") or {})
+    settings = _t5_settings(
+        str(meta.get("scene_id") or "unknown"), params,
+        params.get("strategy"), params.get("vph"),
+    )
+    merged = dict(st.session_state.get("dashboard_metrics") or {})
+    merged.update(t5_service.dashboard_patch(result, merged))
+    st.session_state["dashboard_metrics"] = merged
+    st.session_state["t5_result"] = result
+    st.session_state["workbench_settings"] = settings
+    st.session_state["active_run_settings"] = settings
+    st.session_state["latest_scenario"] = _snapshot_from_result(result, settings)
 
 
 def apply_scene_to_replay(scene_id: str) -> tuple[bool, str]:
