@@ -846,8 +846,8 @@ class TestLiveWhitelistAndImportTab(unittest.TestCase):
 
     def test_import_tab_renders_uploader(self):
         at = run_sidebar()
-        self.assertEqual(at.radio(key="wb_source").value, "📚 预设场景")
-        at = at.radio(key="wb_source").set_value("📁 从文件导入").run()
+        self.assertEqual(at.radio(key="wb_source").value, "预设场景")
+        at = at.radio(key="wb_source").set_value("从文件导入").run()
         self.assertEqual(list(at.exception), [])
         self.assertTrue(any("从文件导入" in str(m.value) for m in at.markdown))
         self.assertTrue(any("上传后会先解析" in str(i.value) for i in at.info))
@@ -921,7 +921,7 @@ class TestSceneLabelContract(unittest.TestCase):
 
     def test_imported_scene_gets_prefix(self):
         label = wb.scene_label({"id": "imp_x", "name": "我导入的", "type": "imported"})
-        self.assertTrue(label.startswith("📥 "), f"导入场景应带 📥 前缀：{label}")
+        self.assertTrue(label.startswith("[导入] "), f"导入场景应带 [导入] 前缀：{label}")
         self.assertTrue(label.endswith("(imp_x)"), f"id 必须在结尾括号里（测试靠它定位）：{label}")
 
     def test_preset_scene_has_no_prefix(self):
@@ -937,7 +937,7 @@ class TestSceneLabelContract(unittest.TestCase):
         return text.split("SID=")[-1].strip().split()[0]
 
     def test_selected_scene_id_accepts_imported_label(self):
-        """回归：_selected_scene_id 曾手拼 '名称  (id)'，导入场景带 📥 前缀后返回 None，
+        """回归：_selected_scene_id 曾手拼 '名称  (id)'，导入场景带 [导入] 前缀后返回 None，
         连带着实时面板的"切场景 / 一致性提示"整段失效。"""
         import scene_import
 
@@ -950,7 +950,7 @@ class TestSceneLabelContract(unittest.TestCase):
             )
             entry = next(s for s in wb.load_scene_index() if s["id"] == TMP_SCENE)
             label = wb.scene_label(entry)
-            self.assertTrue(label.startswith("📥 "), f"导入场景应带前缀：{label}")
+            self.assertTrue(label.startswith("[导入] "), f"导入场景应带前缀：{label}")
             self.assertEqual(self._sid(label), TMP_SCENE,
                              "选中导入场景时应能识别出 id，否则实时面板会当成没选场景")
         finally:

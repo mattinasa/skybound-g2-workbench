@@ -17,7 +17,7 @@ V1 验收链路里 T5 负责的那一段：**跑仿真 → 算指标 → 出对�
 
 ## 工作台怎么用到它（2026-11-07 起）
 
-`ui_workbench.py` 的「运行方式」默认选 **⚡ T5 直跑**，点「▶ 运行并出指标」时：
+`ui_workbench.py` 的「运行方式」默认选 **T5 直跑**，点「▶ 运行并出指标」时：
 
 ```
 ui_workbench.execute_t5_run()            ← 收集表单参数、先做校验拦截
@@ -69,9 +69,9 @@ python -m t5.service --scene single_tls --vph 600 --compare
 
 | 口径 | 算法 | single_tls @600vph 实测 | 说明 |
 |---|---|---|---|
-| `distance_weighted` | Σ里程 / Σ行程时间 | **8.876 m/s** | ✅ 推荐，物理意义是全网平均行驶速度 |
+| `distance_weighted` | Σ里程 / Σ行程时间 | **8.876 m/s** | 推荐，物理意义是全网平均行驶速度 |
 | `mean_of_ratios` | 先算每车速度再平均 | 9.911 m/s | 慢车被稀释，比前者高 11% |
-| `summary 最后一行` | summary.xml 末行 meanSpeed | 9.44 m/s | ❌ 一组 README 第 6 节推荐，但那是**结束瞬间仍在场 8 辆车**的瞬时均值 |
+| `summary 最后一行` | summary.xml 末行 meanSpeed | 9.44 m/s | 一组 README 第 6 节推荐，但那是**结束瞬间仍在场 8 辆车**的瞬时均值 |
 
 实测结论：
 

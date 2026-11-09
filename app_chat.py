@@ -136,17 +136,17 @@ def narrate_step(action: str, params: dict, observation, kpi: KPI | None) -> str
             net_path = observation.get("net", "OK")
             attempts = observation.get("attempts")
             if attempts:
-                return f"✅ Network file built: `{net_path}` (attempt {attempts}/3)."
-            return f"✅ Network file built: `{net_path}`."
-        return f"✅ Network file built: `{observation}`."
+                return f"Network file built: `{net_path}` (attempt {attempts}/3)."
+            return f"Network file built: `{net_path}`."
+        return f"Network file built: `{observation}`."
     if a == "LOAD_SCENE":
         if isinstance(observation, dict) and observation.get("status") == "ok":
             scene_id = observation.get("scene_id")
             extra = observation.get("message") or ""
-            return f"✅ 已加载场景 `{scene_id}`。{extra}"
-        return f"✅ Loaded scenario."
+            return f"已加载场景 `{scene_id}`。{extra}"
+        return f"Loaded scenario."
     if a == "BUILD_ROUTES":
-        return "✅ Generated random routes and wrote the SUMO config."
+        return "Generated random routes and wrote the SUMO config."
     if a == "RUN":
         if isinstance(observation, dict):
             event_results = observation.get("event_results") or []
@@ -156,36 +156,36 @@ def narrate_step(action: str, params: dict, observation, kpi: KPI | None) -> str
                     queue_text = "queue formed" if first.get("queue_formed") else "no clear queue formed"
                     vehicle_id = (first.get("control_params") or {}).get("selected_vehicle_id") or first.get("vehicle_id")
                     return (
-                        "▶️ Simulation finished. "
+                        "▶Simulation finished. "
                         f"Controlled vehicle `{vehicle_id}` on `{first.get('road_name')}`; {queue_text} "
                         f"(max followers={first.get('max_queue_length', 0)})."
                     )
-                return f"▶️ Simulation finished. Event status: {first.get('message') or first.get('status')}."
-        return "▶️ Simulation finished. (log saved)"
+                return f"▶Simulation finished. Event status: {first.get('message') or first.get('status')}."
+        return "▶Simulation finished. (log saved)"
     if a == "ANALYZE":
         ms = (kpi.mean_speed if kpi else None)
         if ms is not None:
-            return f"📊 Mean speed ≈ {ms:.3f} m/s ({ms*3.6:.1f} km/h)."
-        return "📊 Analyzed results."
+            return f"Mean speed ≈ {ms:.3f} m/s ({ms*3.6:.1f} km/h)."
+        return "Analyzed results."
     if a == "MODIFY":
         # if "patch" in observation:
         #     p = observation["patch"]
-        #     return f"🔧 Modified edge {p.get('edge_id')}."
+        #     return f"Modified edge {p.get('edge_id')}."
         
-        return f"🔧 Applied a modification {observation}."
+        return f"Applied a modification {observation}."
     if a == "STOP":
         if isinstance(observation, dict) and observation.get("requires_user_input") == True:
             user_req = observation.get("user_request")
             instructions = user_req.get("instructions")
-            return f"⚠️ Awaiting your input: {instructions}"
+            return f"Awaiting your input: {instructions}"
 
         if isinstance(observation, str):
             if observation == "stopped by planner":
-                return "✅ Done."
-            return f"ℹ️ {observation}"
+                return "Done."
+            return f"ℹ{observation}"
 
-        return "✅ Done."
-    return f"ℹ️ {action} finished."
+        return "Done."
+    return f"ℹ{action} finished."
 
 
 def _extract_error_message(observation) -> str | None:
@@ -299,7 +299,7 @@ def _render_condition_check(baseline: dict, current: dict) -> bool:
     curr_s = current.get("settings")
     if not base_s or not curr_s:
         st.warning(
-            "⚠️ 至少有一次运行未通过工作台发起，无法记录运行条件，"
+            "至少有一次运行未通过工作台发起，无法记录运行条件，"
             "本对比不满足『同条件』验收要求。建议两次都从侧边栏工作台点「用这些设置运行」。"
         )
         return False
@@ -311,12 +311,12 @@ def _render_condition_check(baseline: dict, current: dict) -> bool:
     mismatched = compare_conditions.mismatched_items(rows)
     if mismatched:
         st.error(
-            f"🚨 本次对比条件不一致（{'、'.join(mismatched)}），"
+            f"本次对比条件不一致（{'、'.join(mismatched)}），"
             "指标差异不能归因于策略，**结论无效**。请锁定相同的场景 / 需求 / 时长 / 种子后重新运行。"
         )
         return False
 
-    st.success("✅ 两次运行满足同条件（场景 / 交通需求 / 时长 / 种子一致），指标差异可归因于信号策略。")
+    st.success("两次运行满足同条件（场景 / 交通需求 / 时长 / 种子一致），指标差异可归因于信号策略。")
     return True
 
 
@@ -1037,7 +1037,7 @@ def render_network_preview_panel() -> None:
 def render_state_panel(state):
     import streamlit as st
 
-    st.markdown("### 🧠 System State")
+    st.markdown("### System State")
 
     last_action = None
     if state.history:
@@ -1048,20 +1048,20 @@ def render_state_panel(state):
         kpi_dict = state.last_kpi.to_dict()
 
     st.markdown(f"""
-        **🎯 Goal:** {state.goal}
+        **Goal:** {state.goal}
 
-        **🔄 Step:** {len(state.history)}
+        **Step:** {len(state.history)}
 
-        **⚙️ Last Action:** {last_action}
+        **Last Action:** {last_action}
 
-        **📂 Artifacts**
+        **Artifacts**
         - net: {state.artifacts.net}
         - routes: {state.artifacts.routes}
         - cfg: {state.artifacts.cfg}
         """)
 
     if kpi_dict:
-        st.markdown("**📊 KPI**")
+        st.markdown("**KPI**")
         st.json(kpi_dict)
 
 
@@ -1081,7 +1081,7 @@ def save_current_simulation_snapshot() -> None:
         st.error(f"Failed to save the current simulation: {e}")
 
 # ------------------------------------------ Streamlit page ---------------------------------------
-st.set_page_config(page_title="ChatSUMO Agent", page_icon="🚦", layout="wide")
+st.set_page_config(page_title="ChatSUMO Agent", layout="wide")
 
 # custom CSS for modern look
 st.markdown("""
@@ -1108,7 +1108,7 @@ button:hover {opacity:0.9;}
 """, unsafe_allow_html=True)
 
 # title bar
-st.markdown("<h1 style='text-align:center; color:#60a5fa;'>🚦 ChatSUMO Agent</h1>", unsafe_allow_html=True)
+st.markdown("<h1 style='text-align:center; color:#60a5fa;'>ChatSUMO Agent</h1>", unsafe_allow_html=True)
 st.caption("Conversational SUMO Simulation • Generate • Run • Analyze")
 st.markdown("---")
 
@@ -1174,7 +1174,7 @@ with st.sidebar:
     else:
         st.caption("No custom SUMO path set. ChatSUMO will use your system PATH and current environment.")
 
-    st.markdown("### 📁 Artifacts")
+    st.markdown("### Artifacts")
 
     # Added state panel
     if "agent_state" in st.session_state:
@@ -1186,7 +1186,7 @@ with st.sidebar:
     if st.button("Save Current Simulation", use_container_width=True):
         save_current_simulation_snapshot()
 
-    st.markdown("### ⚖️ Compare")
+    st.markdown("### Compare")
     baseline_disabled = st.session_state.get("latest_scenario") is None
     if st.button("Set Current as Baseline", use_container_width=True, disabled=baseline_disabled):
         st.session_state["compare_baseline"] = dict(st.session_state["latest_scenario"])

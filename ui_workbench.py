@@ -3,8 +3,8 @@
 职责边界（重要）：
     本模块只做三件事——收集参数、拼装指令或直接调用 T5 执行层、展示与导出。
     仿真本身走两条明确的路径之一：
-      · ⚡ T5 直跑：ui_workbench -> t5.service -> SUMO -> result.json（不消耗 LLM）
-      · 💬 对话 Agent：ui_workbench 拼指令 -> app_chat 的 chat_turn -> MCP -> SUMO
+      · T5 直跑：ui_workbench -> t5.service -> SUMO -> result.json（不消耗 LLM）
+      · 对话 Agent：ui_workbench 拼指令 -> app_chat 的 chat_turn -> MCP -> SUMO
     两条路径写同一个产物目录 runs/session_chat，读同一份 result.json，
     所以顶部指标卡 / 主区结果面板 / 导出区永远只有一个数。
 
@@ -694,7 +694,7 @@ def render_t5_result_panel() -> None:
     diagnostics = result.get("diagnostics") or {}
     comparison = st.session_state.get("t5_comparison")
 
-    st.markdown("### 📊 本次运行结果（T5 引擎）")
+    st.markdown("### 本次运行结果（T5 引擎）")
     st.caption(
         f"场景 `{meta.get('scene_id')}`　策略 `{params.get('strategy') or '默认'}`　"
         f"流量 {params.get('vph')} veh/h（每进口 {params.get('vph_per_approach')}）　"
@@ -708,7 +708,7 @@ def render_t5_result_panel() -> None:
     if current_scene and meta.get("scene_id") and meta["scene_id"] != current_scene:
         st.warning(f"下面这组数字来自 `{meta['scene_id']}`，你当前在侧边栏选的是 `{current_scene}`——"
                    "切场景不会自动重跑。要更新，点侧边栏「▶ 运行并出指标」，"
-                   "或点上方的「🔁 切到 xxx（重跑 + 重载回放）」一次把数字和画面都切过去。")
+                   "或点上方的「切到 xxx（重跑 + 重载回放）」一次把数字和画面都切过去。")
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("平均速度（验收口径）", f"{speed.get('value')} m/s", f"{speed.get('kmh')} km/h")
@@ -743,14 +743,14 @@ def render_t5_result_panel() -> None:
 
     downloads = st.columns(4)
     downloads[0].download_button(
-        "⬇ result.json",
+        "下载 result.json",
         data=json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8"),
         file_name="result.json",
         mime="application/json",
         use_container_width=True,
     )
     downloads[1].download_button(
-        "⬇ 指标 CSV",
+        "下载指标 CSV",
         data=_result_csv(result),
         file_name=f"t5_{meta.get('scene_id')}.csv",
         mime="text/csv",
@@ -758,7 +758,7 @@ def render_t5_result_panel() -> None:
     )
     if comparison:
         downloads[2].download_button(
-            "⬇ compare.json",
+            "下载 compare.json",
             data=json.dumps(
                 {k: v for k, v in comparison.items() if not k.startswith("_")},
                 ensure_ascii=False,
@@ -771,7 +771,7 @@ def render_t5_result_panel() -> None:
     artifacts = _run_artifacts()
     exports = _zip_all(artifacts, _settings_payload(st.session_state)) if artifacts else b""
     downloads[3].download_button(
-        "📦 打包全部产物",
+        "打包全部产物",
         data=exports,
         file_name=f"t5_{meta.get('scene_id')}.zip",
         mime="application/zip",
@@ -836,11 +836,11 @@ def _zip_all(artifacts: dict[str, bytes], settings: bytes) -> bytes:
 def scene_label(entry: dict[str, Any]) -> str:
     """场景下拉里的一行：名字 + id（id 唯一，名字可能重复）。
 
-    导入的场景前面加 📥：验收时列表里混进自己上传的场景，不加标记分不清
+    导入的场景前面加 [导入] 标记：验收时列表里混进自己上传的场景，不加标记分不清
     哪个是内置的、哪个是临时导入的（删除时也只允许删导入的）。
     """
     name = entry.get("name") or entry["id"]
-    flag = "📥 " if entry.get("type") == "imported" else ""
+    flag = "[导入] " if entry.get("type") == "imported" else ""
     return f"{flag}{name}  ({entry['id']})"
 
 
@@ -865,7 +865,7 @@ def _stash_uploads(files) -> tuple[Path, dict[str, list[Path]]]:
 
 def render_import_panel() -> None:
     """「从文件导入」页签：解析 → 预演 OD 配对 → 登记场景 → 立刻可跑。"""
-    st.markdown("**📁 从文件导入**")
+    st.markdown("**从文件导入**")
     if scene_import is None:
         st.error(f"导入模块不可用：{_IMPORT_MODULE_ERROR}")
         return
@@ -888,7 +888,7 @@ def render_import_panel() -> None:
 
     nets = by_kind.get("net") or []
     if len(nets) != 1:
-        st.error("🚨 必须上传且只上传一个 `.net.xml` 路网文件"
+        st.error("必须上传且只上传一个 `.net.xml` 路网文件"
                  + (f"（收到 {len(nets)} 个）" if nets else "（没收到）"))
         return
     net = nets[0]
@@ -901,10 +901,10 @@ def render_import_panel() -> None:
     try:
         info = scene_import.preview(net, routes_path=routes, csv_path=csv_file, cfg_path=cfg_file)
     except scene_import.ImportProblem as exc:
-        st.error(f"🚨 {exc}")
+        st.error(f"{exc}")
         return
     except Exception as exc:  # XML 解析失败等
-        st.error(f"🚨 解析失败：{type(exc).__name__}: {exc}")
+        st.error(f"解析失败：{type(exc).__name__}: {exc}")
         return
 
     c1, c2, c3, c4 = st.columns(4)
@@ -940,7 +940,7 @@ def render_import_panel() -> None:
     )
     name = st.text_input("场景显示名", value=f"导入：{net.name}", key="wb_imp_name")
 
-    if st.button("🔍 校验并登记场景", type="primary", use_container_width=True,
+    if st.button("校验并登记场景", type="primary", use_container_width=True,
                  key="wb_imp_go"):
         _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, duration)
 
@@ -962,10 +962,10 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
             default_vph=vph, default_duration=duration,
         )
     except scene_import.ImportProblem as exc:
-        st.error(f"🚨 登记失败：{exc}")
+        st.error(f"登记失败：{exc}")
         return
     except Exception as exc:
-        st.error(f"🚨 登记失败：{type(exc).__name__}: {exc}")
+        st.error(f"登记失败：{type(exc).__name__}: {exc}")
         return
 
     try:
@@ -973,15 +973,15 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
             ok, pairs, msg = scene_import.verify_od_pairs(net, built["scene"], vph, duration, 42)
     except Exception as exc:  # 兜底：任何意外都不能留下一个登记了却跑不动的场景
         scene_import.unregister(scene_id)
-        st.error(f"🚨 试算过程出错，已撤销登记：{type(exc).__name__}: {exc}")
+        st.error(f"试算过程出错，已撤销登记：{type(exc).__name__}: {exc}")
         return
     if not ok:
         scene_import.unregister(scene_id)
-        st.error("🚨 duarouter 试算失败，已撤销登记（这个场景跑不起来，不能留在列表里）。"
+        st.error("duarouter 试算失败，已撤销登记（这个场景跑不起来，不能留在列表里）。"
                  "\n\n" + msg[:1200])
         return
 
-    st.success(f"✅ 已登记 `{scene_id}`：T5 会按 {len(pairs)} 条 OD 生成需求，产物与预设场景同目录。")
+    st.success(f"已登记 `{scene_id}`：T5 会按 {len(pairs)} 条 OD 生成需求，产物与预设场景同目录。")
     st.session_state["wb_jump_preset"] = True
     st.session_state["wb_pending_scene"] = scene_id
     st.rerun()
@@ -1003,16 +1003,16 @@ def render_workbench_sidebar() -> None:
         if type(exc).__name__ in {"RerunException", "StopException"}:
             raise
         traceback.print_exc()
-        st.error(f"🚨 工作台加载失败：{type(exc).__name__}: {exc}")
+        st.error(f"工作台加载失败：{type(exc).__name__}: {exc}")
         st.caption("点浏览器刷新（F5）通常可恢复。若反复出现，请把这句话连同终端日志发给开发。")
 
 
 def _render_workbench_sidebar() -> None:
-    st.markdown("### 🎛️ 工作台")
+    st.markdown("### 工作台")
 
     # 导入成功后跳回预设页并选中新场景：这两个赋值必须发生在控件实例化之前
     if st.session_state.pop("wb_jump_preset", False):
-        st.session_state["wb_source"] = "📚 预设场景"
+        st.session_state["wb_source"] = "预设场景"
     pending_scene = st.session_state.pop("wb_pending_scene", None)
     if pending_scene:
         for entry in load_scene_index():
@@ -1022,12 +1022,12 @@ def _render_workbench_sidebar() -> None:
 
     source = st.radio(
         "输入方式",
-        ["📚 预设场景", "📁 从文件导入"],
+        ["预设场景", "从文件导入"],
         horizontal=True,
         key="wb_source",
         label_visibility="collapsed",
     )
-    if source.startswith("📁"):
+    if source == "从文件导入":
         render_import_panel()
         return
 
@@ -1046,7 +1046,7 @@ def _render_workbench_sidebar() -> None:
 
     # 导入的场景给一个自助删除入口：验收现场试坏了也能自己收拾，不用手改 index.json
     if scene.get("type") == "imported" and scene_import is not None:
-        if st.button("🗑 删除这个导入场景", key=f"wb_del_{scene_id}",
+        if st.button("删除这个导入场景", key=f"wb_del_{scene_id}",
                      use_container_width=True):
             scene_import.unregister(scene_id)
             st.session_state.pop("wb_scene_label", None)
@@ -1070,7 +1070,7 @@ def _render_workbench_sidebar() -> None:
         index=0 if t5_ok else 1,
         horizontal=True,
         key=f"wb_engine_{scene_id}",
-        format_func=lambda k: "⚡ T5 直跑" if k == "t5" else "💬 对话 Agent",
+        format_func=lambda k: "T5 直跑" if k == "t5" else "对话 Agent",
         label_visibility="collapsed",
     )
     if engine == "t5":
@@ -1080,7 +1080,7 @@ def _render_workbench_sidebar() -> None:
             st.caption(run_hint)
     else:
         if not t5_ok and t5_reason:
-            st.caption(f"⚠️ 该场景不能直跑：{t5_reason}")
+            st.caption(f"该场景不能直跑：{t5_reason}")
         st.caption("对话 Agent：把下面拼好的指令交给大模型规划，可做改路网 / 改信号等操作，"
                    "但会消耗 API 额度。")
 
@@ -1188,7 +1188,7 @@ def _render_workbench_sidebar() -> None:
             st.caption("T5 会把选中的策略作为 additional 文件挂进本次 cfg；"
                        "点「两条策略对比」时两条策略严格同需求、同种子。")
         else:
-            st.caption("⚠️ 对话链路目前还没有把策略接到 RUN 步骤上，选择结果只写进指令和导出配置。")
+            st.caption("对话链路目前还没有把策略接到 RUN 步骤上，选择结果只写进指令和导出配置。")
     else:
         st.caption("该场景未登记可选策略。")
 
@@ -1200,7 +1200,7 @@ def _render_workbench_sidebar() -> None:
         if col_run.button("▶ 运行并出指标", use_container_width=True, type="primary",
                           key=f"wb_t5_run_{scene_id}"):
             execute_t5_run(scene_id, scene, params, strategy, compare=False)
-        if col_cmp.button("🔀 两条策略对比", use_container_width=True,
+        if col_cmp.button("两条策略对比", use_container_width=True,
                           disabled=not can_compare, key=f"wb_t5_cmp_{scene_id}",
                           help="一次跑完场景声明的全部策略并产出 compare.json" if can_compare
                           else "该场景声明的策略少于 2 个，无法对比"):
@@ -1242,11 +1242,11 @@ def _render_workbench_sidebar() -> None:
         errors = [m for lv, m in issues if lv == "error"]
         warns = [m for lv, m in issues if lv == "warn"]
         if errors:
-            st.error("🚨 共发现 %d 个错误\n\n" % len(errors) + "\n".join(f"- {m}" for m in errors))
+            st.error("共发现 %d 个错误\n\n" % len(errors) + "\n".join(f"- {m}" for m in errors))
         elif warns:
             st.warning("校验通过，但有 %d 条提醒\n\n" % len(warns) + "\n".join(f"- {m}" for m in warns))
         else:
-            st.success("🎉 校验完美通过")
+            st.success("校验完美通过")
         if find_check_scene() is None:
             st.caption("未找到一组的 check_scene.py，本次使用内置静态检查（文件存在性 / 边 id / 参数范围）。")
 
@@ -1259,20 +1259,20 @@ def _render_workbench_sidebar() -> None:
     else:
         choice = st.selectbox("选择要导出的文件", list(artifacts), key="wb_export_pick")
         st.download_button(
-            "⬇ 下载该文件",
+            "下载该文件",
             data=artifacts[choice],
             file_name=choice.split(" ")[-1],
             use_container_width=True,
         )
         st.download_button(
-            "📦 打包下载（产物 + config.json）",
+            "打包下载（产物 + config.json）",
             data=_zip_all(artifacts, settings),
             file_name=f"chatsumo_{scene_id}.zip",
             mime="application/zip",
             use_container_width=True,
         )
     st.download_button(
-        "🧾 下载配置快照 config.json",
+        "下载配置快照 config.json",
         data=settings,
         file_name="config.json",
         mime="application/json",
@@ -1280,7 +1280,7 @@ def _render_workbench_sidebar() -> None:
     )
 
     # ---- 历史运行对比导出（P1-1）----
-    with st.expander("🕘 历史运行对比导出（扫描 runs/）"):
+    with st.expander("历史运行对比导出（扫描 runs/）"):
         history = _history_rows()
         if not history:
             st.caption("runs/ 下还没有 result.json，先跑一次仿真。")
@@ -1294,7 +1294,7 @@ def _render_workbench_sidebar() -> None:
                 hide_index=True, use_container_width=True,
             )
             st.download_button(
-                "⬇ 下载历史对比 CSV",
+                "下载历史对比 CSV",
                 data=_history_csv(history),
                 file_name=f"chatsumo_history_{datetime.now():%Y%m%d_%H%M}.csv",
                 mime="text/csv",
@@ -1302,7 +1302,7 @@ def _render_workbench_sidebar() -> None:
             )
 
     # ---- 坏样本自测 ----
-    with st.expander("🧪 用坏样本测错误提示"):
+    with st.expander("用坏样本测错误提示"):
         uploaded = st.file_uploader("上传 .rou.xml 检验报错", type=["xml"], key="wb_bad_upload")
         if uploaded is not None:
             tmp_dir = PROJECT_ROOT / "runs" / "_upload_check"
@@ -1313,9 +1313,9 @@ def _render_workbench_sidebar() -> None:
             edge_ids = set(read_net_edges(net_path))
             missing = _unknown_flow_edges(tmp_path, edge_ids) if edge_ids else set()
             if missing:
-                st.error("🚨 车流引用了路网中不存在的边：" + "、".join(sorted(missing)[:5]))
+                st.error("车流引用了路网中不存在的边：" + "、".join(sorted(missing)[:5]))
             else:
-                st.success("🎉 边 id 全部有效")
+                st.success("边 id 全部有效")
             st.caption(f"已保存到 {tmp_path}")
 
 
@@ -1441,7 +1441,7 @@ def _live_reload(run_dir: Path, timeout: float = 120.0) -> tuple[bool, str]:
 def _selected_scene_id() -> str | None:
     """读工作台当前选中的场景 id（侧边栏未渲染时返回 None）。
 
-    注意必须用 scene_label() 拼，不能自己再写一遍格式：导入场景的 label 带 📥 前缀，
+    注意必须用 scene_label() 拼，不能自己再写一遍格式：导入场景的 label 带 [导入] 前缀，
     手拼会导致选中导入场景时这里返回 None，实时面板的"切场景/一致性提示"整段失效。
     """
     picked = st.session_state.get("wb_scene_label")
@@ -1475,7 +1475,7 @@ def _render_live_map_panel() -> None:
     """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续/停止。"""
     state = _live_state()
 
-    with st.expander("🛰️ 实时车辆与信号（T3 图层）", expanded=True):
+    with st.expander("实时车辆与信号（T3 图层）", expanded=True):
         if state is None:
             st.warning("地图服务未启动。两种起法（推荐第一种）：\n\n"
                        "**同源回放**（画面与指标出自同一次仿真）\n\n"
@@ -1529,7 +1529,7 @@ def _render_live_map_panel() -> None:
                 st.warning(f"回放的是 `{live_scene}`，你选的是 `{sel_scene}`。"
                            "点下面这个按钮一条龙切过去：先按该场景的默认条件跑一次 T5，"
                            "再把回放数据源换成这次运行的产物——画面与指标仍然同源。")
-                if st.button(f"🔁 切到 {sel_scene}（重跑 + 重载回放）",
+                if st.button(f"切到 {sel_scene}（重跑 + 重载回放）",
                              key="live_apply_scene", type="primary",
                              use_container_width=True):
                     ok, msg = apply_scene_to_replay(sel_scene)
@@ -1583,9 +1583,9 @@ def _render_live_map_panel() -> None:
         if server_dead:
             st.warning("⏹ 仿真已停止：SUMO 进程已退出，且服务端**不支持热重启**。"
                        "要再次观看实时画面，请重新运行 `t3_live_server.py --loop` 后刷新本页。")
-        if b5.button("🔄 刷新状态", key="live_refresh", use_container_width=True):
+        if b5.button("刷新状态", key="live_refresh", use_container_width=True):
             st.rerun()
-        if b6.button("📥 重载回放", key="live_reload", use_container_width=True,
+        if b6.button("重载回放", key="live_reload", use_container_width=True,
                      disabled=not is_replay,
                      help="把回放切到 runs/session_chat 的最新一次运行（刚跑完 T5 时点它）"):
             ok, msg = _live_reload(RUN_DIR)
