@@ -1,15 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <input>
-        <!-- 故意引用一个不存在的路网，用于测试前端报错 -->
         <net-file value="不存在路网.net.xml"/>
-        <route-files value="../single.rou.xml"/>
+        <route-files value="../../single.rou.xml"/>
     </input>
     <time>
         <begin value="0"/>
         <end value="600"/>
     </time>
-    <output>
-        <summary-output value="summary.xml"/>
-    </output>
 </configuration>
