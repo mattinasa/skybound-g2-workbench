@@ -41,6 +41,11 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem runs\ is gitignored: put the bundled demo run in place when there is none yet
+set "PYTHONIOENCODING=gbk"
+".venv\Scripts\python.exe" tools\bootstrap_demo.py
+set "PYTHONIOENCODING=utf-8"
+
 if defined OPENAI_API_KEY (
     echo [INFO] 已检测到模型 Key，可使用自然语言规划。
 ) else (

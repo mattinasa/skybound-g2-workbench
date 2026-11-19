@@ -4,7 +4,7 @@
 
 This repository is the shared team baseline, not the unmodified upstream project.
 Windows users should start with `setup_team_env.bat`, optional `local_env.bat`,
-then `start_chatsumo.bat`.
+then `start_all.bat` (one launcher for all three services).
 
 For the T3 live vehicle and signal map, run `start_t3_map.bat` after setup. It
 opens the live SUMO data API and the React canvas at `http://127.0.0.1:5180`.
@@ -38,12 +38,26 @@ changing shared compatibility code.
 
 ```bat
 setup_team_env.bat                      :: 首次：建 venv + 装依赖
+start_all.bat                           :: 一次起全部：8501 + 8765 + 5180，自动开浏览器
+```
+
+`start_all.bat` 会先自检（Python / SUMO / Node），再只启动**当前没在跑**的服务，
+所以重复双击不会起第二份；某个服务已经在跑就打印「跳过」。
+每个服务的输出落到 `runs\_svc_8501.log` / `_svc_8765.log` / `_svc_5180.log`。
+
+只想单起某一项时用分脚本：
+
+```bat
 start_chatsumo.bat                      :: ① Streamlit 主界面（8501）
 start_t3_replay.bat                     :: ② 同源回放服务（8765）+ ③ 地图前端（5180）
 ```
 
 ②③ 只影响"实时车辆与信号"面板，不启动也能正常跑仿真和指标。
-`start_t3_replay.bat` 需要先有 `runs/session_chat/fcd.xml`，没有会自动跑一次 600 veh/h 的 `single_tls`。
+
+**克隆后为什么页面就有数**：`runs/` 被 `.gitignore` 忽略，新克隆本来是空的。
+`start_all.bat` 会调 `tools/bootstrap_demo.py`，把仓库里的 `demo/session_chat/`
+（600 veh/h × 600 s、actuated 的一份完整产物）复制到 `runs/session_chat/`。
+**只在你还没有结果时复制**，不会覆盖自己跑出来的数。想要空目录就从 `runs/session_chat/` 删掉重来。
 
 ### 工作台六步
 

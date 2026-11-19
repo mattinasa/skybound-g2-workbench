@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -1391,6 +1392,52 @@ class TestChatUnify(unittest.TestCase):
             # 信号状态导出挂在 additional 文件里，不是内联在 cfg 里
             self.assertIn("SaveTLSStates", (work / "tls_dump.add.xml").read_text(encoding="utf-8"))
             self.assertEqual(state.context.get("duration_s"), 300.0)
+
+
+class TestDemoBootstrap(unittest.TestCase):
+    """克隆后第一次启动：runs/ 是空的，得把 demo/session_chat 放进去才有数看。"""
+
+    def test_bootstraps_empty_run_dir(self):
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "session_chat"
+        if not (demo / "result.json").is_file():
+            self.skipTest("仓库里没有内置演示产物")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "session_chat"
+            did, msg = bd.bootstrap(run_dir, demo)
+            self.assertTrue(did, msg)
+
+            data = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["meta"]["scene_id"], "single_tls")
+            self.assertGreater(data["metrics"]["vehicles_completed"], 0)
+            # 地图与指标同源的三个文件都要在
+            for name in ("fcd.xml", "tls_states.xml", "tripinfo.xml", "net.net.xml"):
+                self.assertTrue((run_dir / name).is_file(), f"缺 {name}")
+            # 绝对路径必须改成本机的，否则换台电脑指向的是生成者的目录
+            for key, value in data["artifacts"].items():
+                self.assertTrue(Path(value).is_absolute(), key)
+                self.assertTrue(Path(value).is_file(), f"{key} 路径失效：{value}")
+                self.assertEqual(Path(value).resolve().parent, run_dir.resolve(), key)
+
+    def test_keeps_existing_result(self):
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "session_chat"
+        if not (demo / "result.json").is_file():
+            self.skipTest("仓库里没有内置演示产物")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "session_chat"
+            run_dir.mkdir()
+            mine = run_dir / "result.json"
+            mine.write_text('{"meta": {"scene_id": "my_own_run"}}', encoding="utf-8")
+
+            did, msg = bd.bootstrap(run_dir, demo)
+            self.assertFalse(did, "已有结果时不该覆盖")
+            self.assertIn("已有结果", msg)
+            self.assertIn("my_own_run", mine.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

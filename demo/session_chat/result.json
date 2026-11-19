@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "meta": {
+    "generator": "t5/metrics.py",
+    "scene_id": "single_tls",
+    "scene_name": "单路口信号控制场景（4进口）",
+    "params": {
+      "vph": 600.0,
+      "vph_per_approach": 150.0,
+      "approaches": 4,
+      "od_pairs": [
+        "right0A0->A0left0",
+        "top0A0->A0bottom0",
+        "bottom0A0->A0top0",
+        "left0A0->A0right0"
+      ],
+      "duration_s": 600.0,
+      "seed": 42,
+      "strategy": "actuated"
+    },
+    "engine": {
+      "sumo_home": "C:\\Program Files (x86)\\SUMO",
+      "wall_time_s": 0.29
+    },
+    "finished_at": "2026-11-09T15:02:35"
+  },
+  "metrics": {
+    "mean_speed_ms": {
+      "value": 11.0946,
+      "method": "distance_weighted",
+      "kmh": 39.94,
+      "alternatives": {
+        "mean_of_ratios": 11.2685,
+        "summary_last_row": 10.91
+      },
+      "sample_size": 96
+    },
+    "avg_waiting_time_s": 1.49,
+    "max_waiting_time_s": 5.0,
+    "avg_time_loss_s": 5.67,
+    "avg_travel_time_s": 35.59,
+    "halted_share": 0.0,
+    "vehicles_completed": 96,
+    "throughput_vph": 576.0,
+    "vehicles_inserted": 100,
+    "vehicles_running_at_end": 4,
+    "completion_rate": 0.96
+  },
+  "diagnostics": {
+    "speed_method_spread": {
+      "distance_weighted": 11.0946,
+      "mean_of_ratios": 11.2685,
+      "spread_pct": 1.56,
+      "note": "两种 tripinfo 口径的差异 <2% 说明车流速度分布均匀；差异大说明有相当比例车辆被信号/拥堵显著拖慢，此时 score 必须写明用哪个口径，否则不同人算出的数会对不上。"
+    },
+    "total_distance_m": 37910.4,
+    "total_duration_s": 3417.0,
+    "simulation_duration_s": 600.0,
+    "summary_cross_check": {
+      "available": true,
+      "last_row_mean_speed_ms": 10.91,
+      "last_row_running": 4,
+      "last_row_time_s": 599.0,
+      "time_weighted_mean_speed_ms": 10.7269,
+      "note": "last_row_mean_speed_ms 是仿真结束瞬间仍在场车辆的瞬时均值，不是全程平均；车辆被清空时该值无意义。仅作对照。"
+    },
+    "demand": {
+      "available": true,
+      "vehicles_inserted": 100,
+      "vehicles_ended": 96,
+      "vehicles_running_at_end": 4,
+      "completion_rate": 0.96,
+      "note": "running_at_end 是仿真结束时仍在路网中的车辆：它们没跑完，因此不在 tripinfo 里，也拉低了完成率。加长仿真时长可减少该值。"
+    }
+  },
+  "artifacts": {
+    "tripinfo": "C:\\Users\\13025\\WorkBuddy\\Claw\\ChatSUMO-Agent\\runs\\session_chat\\tripinfo.xml",
+    "summary": "C:\\Users\\13025\\WorkBuddy\\Claw\\ChatSUMO-Agent\\runs\\session_chat\\summary.xml",
+    "edgedata": "C:\\Users\\13025\\WorkBuddy\\Claw\\ChatSUMO-Agent\\runs\\session_chat\\edgedata.xml"
+  }
+}
