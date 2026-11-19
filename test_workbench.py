@@ -1224,6 +1224,27 @@ class TestDemandGuard(unittest.TestCase):
         flows = ALLOWED_ACTIONS["BUILD_ROUTES"]["properties"]["flows"]
         self.assertNotIn("default", flows)
 
+    def test_source_prefers_user_wording_even_when_model_agrees(self):
+        """模型给的数与原话一致时，来源仍记"用户原话"。
+
+        实机踩过：原话 300、模型也传 300，面板写成"车流来源 模型参数"，
+        演示时被问"这个 300 是谁定的"就答不上来了。数字是谁定的，来源就写谁。
+        """
+        from agent.agent_mcp import resolve_demand
+
+        cases = [
+            (300, "车流改成 300 辆/小时，仿真 300 秒", 300, "用户原话"),
+            (None, "车流改成 300 辆/小时", 300, "用户原话"),
+            (800, "车流改成 300 辆/小时", 300, "用户原话（覆盖模型参数）"),
+            (450, "帮我跑一下这个场景", 450, "模型参数"),
+            (None, "帮我跑一下这个场景", 800, "默认值 800"),
+        ]
+        for explicit, goal, want_vph, want_src in cases:
+            with self.subTest(goal=goal, explicit=explicit):
+                vph, src = resolve_demand(explicit, goal)
+                self.assertEqual(vph, want_vph)
+                self.assertEqual(src, want_src)
+
 
 class TestChatUnify(unittest.TestCase):
     """对话跑完写统一出口：只翻译本次产物，不重跑仿真。"""

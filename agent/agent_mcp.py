@@ -56,6 +56,27 @@ def demand_from_text(text: str) -> int | None:
     return None
 
 
+def resolve_demand(explicit: Any, goal: str) -> tuple[int, str]:
+    """定这次用多少车流，以及这个数是谁定的。
+
+    返回 ``(veh/h, 来源)``，来源只有四种口径：
+    - ``用户原话``：需求里写了流量。**即使模型给了同一个数，也算用户定的**
+    - ``用户原话（覆盖模型参数）``：模型给的数与原话不一致，按原话纠正
+    - ``模型参数`` / ``默认值 800``：原话没写流量，只能信模型或兜底
+
+    为什么要单独区分"一致"这种情况：模型碰巧给对时若记成"模型参数"，
+    面板上就会写"车流来源 模型参数"，演示时被问"300 是谁定的"答不上来。
+    """
+    requested = demand_from_text(goal or "")
+    if requested is not None:
+        if explicit is None or int(explicit) == requested:
+            return requested, "用户原话"
+        return requested, "用户原话（覆盖模型参数）"
+    if explicit is not None:
+        return int(explicit), "模型参数"
+    return 800, "默认值 800"
+
+
 # 用户原话里的仿真时长（秒）。"仿真 600 秒" 与 "300 辆/小时" 必须分开，
 # 否则 600 会被当成流量、或者 300 会被当成时长。
 _DURATION_PATTERNS = (
@@ -570,22 +591,15 @@ class ChatSUMOAgentMCP:
         # --- OPTION B: Random Background Traffic (Default) ---
         else:
             explicit = params.get("flows")
-            requested = demand_from_text(getattr(state, "goal", "") or "")
-            if requested and (explicit is None or int(explicit) != requested):
-                # 用户原话有明确流量时以原话为准：模型漏参或算错都不该改掉用户要的数
+            flows, source = resolve_demand(explicit, getattr(state, "goal", "") or "")
+            if source.startswith("用户原话"):
                 if explicit is None:
-                    print(f"[agent] 模型未给车流参数，按用户原话取 {requested} veh/h")
-                    demand_info = {"vph": requested, "source": "用户原话"}
+                    print(f"[agent] 模型未给车流参数，按用户原话取 {flows} veh/h")
+                elif int(explicit) != flows:
+                    print(f"[agent] 车流参数修正：模型给 {explicit} veh/h，用户原话 {flows} veh/h，取原话")
                 else:
-                    print(f"[agent] 车流参数修正：模型给 {explicit} veh/h，用户原话 {requested} veh/h，取原话")
-                    demand_info = {"vph": requested, "source": "用户原话（覆盖模型参数）"}
-                flows = requested
-            else:
-                flows = int(explicit) if explicit is not None else 800
-                demand_info = {
-                    "vph": flows,
-                    "source": "模型参数" if explicit is not None else "默认值 800",
-                }
+                    print(f"[agent] 车流 {flows} veh/h（用户原话与模型参数一致，来源记用户原话）")
+            demand_info = {"vph": flows, "source": source}
             
             # Call the existing Random Builder Provider
             res_rou = await self.mcp.call(
