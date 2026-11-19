@@ -47,10 +47,10 @@ if not exist "frontend\t3-map\node_modules" (
 )
 
 echo [2/3] 启动 SUMO 实时数据服务...
-start "T3 SUMO Live Data" /D "%CD%" cmd /k ".venv\Scripts\python.exe t3_live_server.py --loop"
+start "Live 8766" /D "%CD%" cmd /k ".venv\Scripts\python.exe t3_live_server.py --loop"
 
 echo [3/3] 启动地图页面...
-start "T3 Map Web" /D "%CD%\frontend\t3-map" cmd /k "npm run dev"
+start "Map 5180" /D "%CD%\frontend\t3-map" cmd /k "npm run dev"
 
 timeout /t 3 /nobreak >nul
 start "" "http://127.0.0.1:5180"

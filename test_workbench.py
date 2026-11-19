@@ -489,7 +489,8 @@ class TestT5Engine(unittest.TestCase):
     def test_validate_t5_flags_missing_entry_exit(self):
         scene = {"net": "scenes/single_test/single.net.xml", "entry_edges": [], "exit_edges": []}
         errors = [m for lv, m in wb.validate_scene(scene, {}, engine="t5") if lv == "error"]
-        self.assertTrue(any("entry_edges" in m for m in errors), errors)
+        # 面向用户的文案不再出现字段名，断言改成"入口/出口边"
+        self.assertTrue(any("入口/出口边" in m for m in errors), errors)
 
     def test_check_runnable_rejects_unknown_scene(self):
         ok, reason = self.service.check_runnable("no_such_scene")

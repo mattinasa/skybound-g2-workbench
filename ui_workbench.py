@@ -167,7 +167,7 @@ def validate_scene(scene: dict[str, Any], params: dict[str, Any],
         entries = scene.get("entry_edges") or []
         exits = scene.get("exit_edges") or []
         if not entries or not exits:
-            issues.append(("error", "场景缺 entry_edges / exit_edges，T5 无法生成需求。"))
+            issues.append(("error", "场景缺少入口/出口边，无法生成需求。"))
         elif len(entries) != len(exits):
             issues.append(
                 ("warn", f"进口 {len(entries)} 个、出口 {len(exits)} 个，按对向直行配对。")
@@ -343,7 +343,7 @@ def current_settings(scene_id: str, params: dict[str, Any], strategy: str | None
 def t5_available() -> tuple[bool, str]:
     """T5 执行层是否可用（缺依赖时不要静默失败）。"""
     if t5_service is None:
-        return False, f"t5 执行层不可用：{_T5_IMPORT_ERROR}"
+        return False, f"直接运行不可用：{_T5_IMPORT_ERROR}"
     return True, ""
 
 
@@ -386,7 +386,7 @@ def _snapshot_from_result(result: dict[str, Any], settings: dict[str, Any]) -> d
         return None
     scene_id = (result.get("meta") or {}).get("scene_id")
     return {
-        "label": f"T5 · {scene_id}",
+        "label": f"直接运行 · {scene_id}" if scene_id else "直接运行",
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "metrics": metrics,
         "settings": {
@@ -694,7 +694,7 @@ def render_t5_result_panel() -> None:
     diagnostics = result.get("diagnostics") or {}
     comparison = st.session_state.get("t5_comparison")
 
-    title = "本次运行结果（对话链路）" if meta.get("source") == "chat" else "本次运行结果（T5 引擎）"
+    title = "本次运行结果（对话）" if meta.get("source") == "chat" else "本次运行结果（直接运行）"
     st.markdown(f"### {title}")
     # 条件按"有就写、没有就不写"拼：对话链路拿不到种子/每进口流量时，
     # 不要印一串 None 出来（那会让人以为参数丢了）。
@@ -935,7 +935,7 @@ def render_import_panel() -> None:
             f"{e['id']}({e['side']}) → {x['id']}({x['side']})"
             for e, x in zip(info["entries"], info["exits"])
         )
-        st.caption(f"T5 将按这些方向配对生成需求：{pairs_text}")
+        st.caption(f"将按这些方向配对生成需求：{pairs_text}")
     for note in info["notes"]:
         st.caption(f"· {note}")
 
@@ -980,7 +980,7 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
         return
 
     try:
-        with st.spinner("用 duarouter 试算 T5 实际会走的需求路径…（大路网可能要等一两分钟）"):
+        with st.spinner("正在试算实际会走的需求路径…（大路网可能要等一两分钟）"):
             ok, pairs, msg = scene_import.verify_od_pairs(net, built["scene"], vph, duration, 42)
     except Exception as exc:  # 兜底：任何意外都不能留下一个登记了却跑不动的场景
         scene_import.unregister(scene_id)
@@ -992,7 +992,7 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
                  "\n\n" + msg[:1200])
         return
 
-    st.success(f"已登记 `{scene_id}`：T5 会按 {len(pairs)} 条 OD 生成需求，产物与预设场景同目录。")
+    st.success(f"已登记 `{scene_id}`：将按 {len(pairs)} 条 OD 生成需求，产物与预设场景同目录。")
     st.session_state["wb_jump_preset"] = True
     st.session_state["wb_pending_scene"] = scene_id
     st.rerun()
@@ -1081,11 +1081,11 @@ def _render_workbench_sidebar() -> None:
         index=0 if t5_ok else 1,
         horizontal=True,
         key=f"wb_engine_{scene_id}",
-        format_func=lambda k: "T5 直跑" if k == "t5" else "对话 Agent",
+        format_func=lambda k: "直接运行" if k == "t5" else "对话 Agent",
         label_visibility="collapsed",
     )
     if engine == "t5":
-        st.caption("T5：读 scene.json 的进出口边自动生成需求 → duarouter → SUMO → result.json。"
+        st.caption("直接运行：按场景声明的进出口边生成需求 → 计算路径 → 调用 SUMO → 写出结果。"
                    "不消耗大模型额度，指标口径与验收一致。")
         if run_hint:
             st.caption(run_hint)
@@ -1173,7 +1173,7 @@ def _render_workbench_sidebar() -> None:
             from_edge = None if from_edge == "（不指定）" else from_edge
             to_edge = None if to_edge == "（不指定）" else to_edge
     elif params.get("vph") is not None:
-        st.caption(f"T5 按场景声明的进出口自动配对，{params['vph']} veh/h 为全网总量，均分到各进口。")
+        st.caption(f"按场景声明的进出口自动配对，{params['vph']} veh/h 为全网总量，均分到各进口。")
     elif params.get("flows") is not None:
         _vph, _note = t5_demand(params)
         if _note:
@@ -1196,7 +1196,7 @@ def _render_workbench_sidebar() -> None:
             captions=[f"{s.get('type', '')} · 周期 {s.get('cycle_s', '-')}s" for s in strategies],
         )
         if engine == "t5":
-            st.caption("T5 会把选中的策略作为 additional 文件挂进本次 cfg；"
+            st.caption("会把选中的策略挂进本次运行配置；"
                        "点「两条策略对比」时两条策略严格同需求、同种子。")
         else:
             st.caption("对话链路目前还没有把策略接到 RUN 步骤上，选择结果只写进指令和导出配置。")
@@ -1402,7 +1402,7 @@ def _live_control(action: str, timeout: float = 30.0) -> tuple[bool, str]:
     # 旧版 server 没有 stop 等动作时的兜底提示
     hint = ""
     if action == "stop":
-        hint = "（若提示 Unknown control action，说明本地 t3_live_server.py 是旧版，找 T3 要最新文件）"
+        hint = "（若提示 Unknown control action，说明本地回放服务是旧版，需要更新服务文件）"
     return False, f"{action} 失败：{resp.text[:160]}{hint}"
 
 
@@ -1421,7 +1421,7 @@ def _live_switch_scene(scene_id: str, timeout: float = 30.0) -> tuple[bool, str]
             return True, f"地图场景已切换为 {scene_id}（状态 ready）"
         return False, f"切场景失败：{data.get('error') or data}"
     return False, (f"切场景失败（HTTP {resp.status_code}）。"
-                   "本地 t3_live_server.py 可能是旧版，找 T3 要支持 /api/scene?scene=<id> 的新版。")
+                   "本地回放服务可能是旧版，需要支持 /api/scene?scene=<id> 的新版。")
 
 
 def _live_reload(run_dir: Path, timeout: float = 120.0) -> tuple[bool, str]:
@@ -1486,7 +1486,7 @@ def _render_live_map_panel() -> None:
     """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续/停止。"""
     state = _live_state()
 
-    with st.expander("实时车辆与信号（T3 图层）", expanded=True):
+    with st.expander("实时车辆与信号（同源回放）", expanded=True):
         if state is None:
             st.warning("地图服务未启动。两种起法（推荐第一种）：\n\n"
                        "**同源回放**（画面与指标出自同一次仿真）\n\n"
@@ -1538,7 +1538,7 @@ def _render_live_map_panel() -> None:
         if is_replay:
             if sel_scene and live_scene and live_scene != sel_scene:
                 st.warning(f"回放的是 `{live_scene}`，你选的是 `{sel_scene}`。"
-                           "点下面这个按钮一条龙切过去：先按该场景的默认条件跑一次 T5，"
+                           "点下面这个按钮一条龙切过去：先按该场景的默认条件跑一次，"
                            "再把回放数据源换成这次运行的产物——画面与指标仍然同源。")
                 if st.button(f"切到 {sel_scene}（重跑 + 重载回放）",
                              key="live_apply_scene", type="primary",
@@ -1548,8 +1548,7 @@ def _render_live_map_panel() -> None:
                     st.session_state["live_ok"] = ok
                     st.rerun()
         elif unsupported:
-            st.info(f"地图端没有登记 `{sel_scene}`（白名单来自 `scenes/index.json`，"
-                    f"可用环境变量 `T3_LIVE_SCENES` 覆盖）。指标运行不受影响。")
+            st.info(f"地图端没有登记 `{sel_scene}`（地图支持列表来自场景库）。指标运行不受影响。")
         elif sel_scene and live_scene and live_scene != sel_scene:
             st.warning(f"地图当前运行 `{live_scene}`，与你选的 `{sel_scene}` 不一致——"
                        "点「▶ 启动」会自动切到你所选场景。")
@@ -1598,7 +1597,7 @@ def _render_live_map_panel() -> None:
             st.rerun()
         if b6.button("重载回放", key="live_reload", use_container_width=True,
                      disabled=not is_replay,
-                     help="把回放切到 runs/session_chat 的最新一次运行（刚跑完 T5 时点它）"):
+                     help="把回放切到最新一次运行（刚跑完一次仿真时点它）"):
             ok, msg = _live_reload(RUN_DIR)
             st.session_state["live_msg"] = msg
             st.session_state["live_ok"] = ok
@@ -1606,7 +1605,7 @@ def _render_live_map_panel() -> None:
 
         if _map_reachable():
             iframe(MAP_URL, height=520)
-            st.caption(f"画面由 T3 前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
+            st.caption(f"画面由地图前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
                        f"地图地址 {MAP_URL}")
         else:
             st.info(f"实时服务已在跑，但地图前端没启动（{MAP_URL} 无响应）。"

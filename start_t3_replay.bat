@@ -54,10 +54,10 @@ if not exist "frontend\t3-map\node_modules" (
 )
 
 echo [2/3] 启动同源回放服务（8765，不开 SUMO）...
-start "T3 Replay (same run)" /D "%CD%" cmd /k ".venv\Scripts\python.exe t3_replay_server.py"
+start "Replay 8765" /D "%CD%" cmd /k ".venv\Scripts\python.exe t3_replay_server.py"
 
 echo [3/3] 启动地图页面...
-start "T3 Map Web" /D "%CD%\frontend\t3-map" cmd /k "npm run dev"
+start "Map 5180" /D "%CD%\frontend\t3-map" cmd /k "npm run dev"
 
 timeout /t 3 /nobreak >nul
 start "" "http://127.0.0.1:5180"

@@ -219,7 +219,7 @@ class ReplayWorker:
         if missing:
             raise FileNotFoundError(
                 f"{target} 里缺少 {', '.join(missing)}。\n"
-                "轨线要由 T5 那次运行产出，请先跑一次：\n"
+                "轨线要由同一次仿真运行产出，请先跑一次：\n"
                 f"    .venv\\Scripts\\python.exe -m t5.service "
                 f"--scene single_tls --vph 600 --duration 600 --out \"{target}\""
             )
