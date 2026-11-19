@@ -1216,6 +1216,16 @@ if prompt:
     
     # Execute one full turn
     asyncio.run(chat_turn(prompt, status_slot))
+
+    # 对话链路目前只写 tripinfo / 日志，不产出统一出口（result.json + fcd.xml）。
+    # 面板与地图读的是上一份产物，必须显式说明，否则会被当成"这次对话跑出来的数"。
+    _unified = os.path.join("runs", "session_chat", "result.json")
+    if not st.session_state.get("last_run_failed", False) and not os.path.exists(_unified):
+        st.warning(
+            "本次对话运行只留下了 tripinfo.xml 与日志。指标面板和地图仍显示上一次 "
+            "T5 直跑的结果（对话链路尚未写入统一出口）。要更新面板与地图，"
+            "请用侧边栏「T5 直跑」按同样参数跑一次。"
+        )
     render_top_metrics(
         mean_speed_slot,
         travel_time_slot,
