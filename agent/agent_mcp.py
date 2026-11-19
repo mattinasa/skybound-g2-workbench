@@ -19,6 +19,7 @@ import json
 import os
 import re
 import inspect
+import xml.etree.ElementTree as ET
 import asyncio
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -241,6 +242,9 @@ class ChatSUMOAgentMCP:
         if cfg_path is None and net_path and routes_path:
             cfg_path = self._write_scene_cfg(scene, net_path, routes_path, state)
             auto_cfg = True
+        elif cfg_path is not None:
+            # 场景包里的 cfg 是冻结文件：复制到运行目录再改，绝不就地覆盖。
+            cfg_path = self._copy_scene_cfg(cfg_path, net_path, routes_path, state)
 
         state.artifacts.net = net_path
         state.artifacts.routes = routes_path
@@ -301,6 +305,42 @@ class ChatSUMOAgentMCP:
         with open(cfg_path, "w", encoding="utf-8") as handle:
             handle.write(cfg)
         return cfg_path
+
+    def _copy_scene_cfg(
+        self, cfg_path: str, net_path: str | None, routes_path: str | None, state: AgentState
+    ) -> str:
+        """把冻结的场景 cfg 复制到运行目录，并使用绝对路径指向场景的路网/路由。
+
+        直接沿用场景里的 cfg 会让后续 MODIFY（如 tls_optimize_and_apply）就地改写
+        场景包，破坏"场景冻结"的约定；复制后场景目录保持只读。
+        """
+        workspace = getattr(state, "workspace", None) or os.path.join("runs", "scene")
+        os.makedirs(workspace, exist_ok=True)
+        target = os.path.join(workspace, "sim.sumocfg")
+        try:
+            tree = ET.parse(cfg_path)
+        except Exception:  # noqa: BLE001 - 解析失败就退回原文件，不阻塞加载
+            return cfg_path
+
+        root = tree.getroot()
+        for tag, value in (("net-file", net_path), ("route-files", routes_path)):
+            if not value:
+                continue
+            el = root.find(".//" + tag)
+            if el is not None:
+                el.set("value", os.path.abspath(value))
+        # 输出也落到运行目录，避免往场景包里写文件
+        for tag, name in (
+            ("tripinfo-output", "tripinfo.xml"),
+            ("summary-output", "summary.xml"),
+            ("edgedata-output", "edgedata.xml"),
+        ):
+            el = root.find(".//" + tag)
+            if el is not None:
+                el.set("value", os.path.join(workspace, name))
+
+        tree.write(target, encoding="utf-8", xml_declaration=True)
+        return target
 
     async def _action_build_net(self, out_dir: str, params: Dict[str, Any]) -> tuple[str, int]:
         """
@@ -423,7 +463,11 @@ class ChatSUMOAgentMCP:
             {
                 "net": net_abs,
                 "routes": rou_abs,
-                "options": {"tripinfo_output": tripinfo_abs},
+                "options": {
+                    "out_dir": out_dir,
+                    "cfg_path": os.path.join(out_dir, "sim.sumocfg"),
+                    "tripinfo_output": tripinfo_abs,
+                },
             },
         )
         cfg = res_cfg.get("cfg")
@@ -564,6 +608,31 @@ class ChatSUMOAgentMCP:
                     f"Scheduled slowdown on selected edge {edge_id} at "
                     f"{trigger_time_s}s for {duration_s}s"
                 ),
+            }
+
+        if op in ("set_demand", "set_flow", "set_flow_vph", "rebuild_routes", "set_traffic"):
+            # 模型常用这些别名表达"改车流"，统一落到重建车流，别再让它撞 unknown op。
+            vph = params.get("vph") or params.get("flows") or params.get("volume")
+            if vph is None:
+                vph = demand_from_text(getattr(state, "goal", "") or "")
+            if vph is None:
+                return (
+                    "modify: set_demand 需要 vph（veh/h）；模型没给，用户原话里也没有"
+                    "可识别的车流数字（要带「辆/小时」「veh/h」单位）"
+                )
+            if not state.artifacts.net:
+                raise RuntimeError("set_demand requires a network first")
+            routes_path, cfg_path = await self._action_build_routes_and_cfg(
+                str(state.workspace), state, {"mode": "random", "flows": int(vph), "seed": params.get("seed", 42)}
+            )
+            state.artifacts.routes = routes_path
+            state.artifacts.cfg = cfg_path
+            return {
+                "status": "ok",
+                "vph": int(vph),
+                "routes": routes_path,
+                "cfg": cfg_path,
+                "message": f"车流已重建为 {int(vph)} veh/h",
             }
 
         if op == "build_net":

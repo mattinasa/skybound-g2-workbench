@@ -218,18 +218,28 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
     cfg_dir = os.path.dirname(net_abs)
     os.makedirs(cfg_dir, exist_ok=True)
 
-    tripinfo = options.get("tripinfo_output", os.path.join(cfg_dir, "tripinfo.xml"))
+    # cfg 与产物默认写到哪里：调用方可用 cfg_path 指定运行目录，
+    # 否则会落在路网旁边——对"场景包"来说那等于把冻结的场景配置覆盖掉。
+    out_dir = options.get("out_dir")
+    if out_dir:
+        out_dir = out_dir if os.path.isabs(out_dir) else os.path.abspath(out_dir)
+        os.makedirs(out_dir, exist_ok=True)
+    else:
+        out_dir = cfg_dir
+
+    tripinfo = options.get("tripinfo_output", os.path.join(out_dir, "tripinfo.xml"))
     tripinfo_abs = tripinfo if os.path.isabs(tripinfo) else os.path.abspath(tripinfo)
     
-    edge_data_file = options.get("edge_data_file", os.path.join(cfg_dir, "edgedata.xml"))
+    edge_data_file = options.get("edge_data_file", os.path.join(out_dir, "edgedata.xml"))
     edge_data_abs = edge_data_file if os.path.isabs(edge_data_file) else os.path.abspath(edge_data_file)
-    edge_additional = options.get("edge_additional_file", os.path.join(cfg_dir, "edge_data.add.xml"))
+    edge_additional = options.get("edge_additional_file", os.path.join(out_dir, "edge_data.add.xml"))
     edge_additional_abs = (
         edge_additional if os.path.isabs(edge_additional) else os.path.abspath(edge_additional)
     )
     edge_data_period = int(options.get("edge_data_period", 60))
 
-    cfg = os.path.join(cfg_dir, "sim.sumocfg")
+    cfg = options.get("cfg_path") or os.path.join(out_dir, "sim.sumocfg")
+    cfg = cfg if os.path.isabs(cfg) else os.path.abspath(cfg)
 
     additional_root = ET.Element("additional")
     ET.SubElement(
