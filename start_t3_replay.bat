@@ -26,11 +26,16 @@ if not exist "runs\session_chat\fcd.xml" (
     )
 )
 
+rem 找 npm：系统 PATH → Program Files → 用户级安装 → WorkBuddy 自带 node。
+rem 只查 Program Files 会在没装全局 Node 的机器上直接失败（本机就是这种情况）。
 where npm >nul 2>&1
 if errorlevel 1 if exist "%ProgramFiles%\nodejs\npm.cmd" set "PATH=%ProgramFiles%\nodejs;%PATH%"
+if errorlevel 1 if exist "%LOCALAPPDATA%\Programs\nodejs\npm.cmd" set "PATH=%LOCALAPPDATA%\Programs\nodejs;%PATH%"
+if errorlevel 1 for /d %%D in ("%USERPROFILE%\.workbuddy\binaries\node\versions\*") do if exist "%%~D\npm.cmd" set "PATH=%%~D;%PATH%"
 where npm >nul 2>&1
 if errorlevel 1 (
-    echo [ERROR] 未找到 Node.js/npm，请安装 Node.js LTS。
+    echo [ERROR] 未找到 Node.js/npm。请安装 Node.js LTS，
+    echo         或在 local_env.bat 里加一行：set "PATH=你的node目录;%%PATH%%"
     pause
     exit /b 1
 )
