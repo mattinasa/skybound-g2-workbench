@@ -28,6 +28,7 @@ from typing import Optional, Dict, Any
 from agent.state import AgentState, StepRecord, KPI
 from agent.llm_planner import decide_next_action
 from agent.event_planner import TrafficEventPlannerAgent
+from agent.scene_anchor import match_scene
 
 
 # 用户原话里的车流率（veh/h）。必须带"辆/小时""veh/h""vph"这类单位，
@@ -150,7 +151,13 @@ class ChatSUMOAgentMCP:
         params: Dict[str, Any] = plan.get("params", {}) or {}
         reason: str = plan.get("reason", "")
         decision = plan.get("decision", {}) or {}
-        
+
+        # 用户说的是场景库里已有的场景，就别让模型现场造一张网
+        action, params, anchored = self._anchor_scene(action, params, state)
+        if anchored:
+            reason = anchored
+            decision = {"summary": anchored}
+
         # # Print the planner's decision before executing each step.
         print(f"[planner] raw={raw} | params={params}")
 
@@ -240,6 +247,35 @@ class ChatSUMOAgentMCP:
         state.history.append(StepRecord(thought = reason, action=action, params=params, observation=obs, kpi=kpi))
         return state
 
+    def _anchor_scene(
+        self, action: str, params: Dict[str, Any], state: AgentState
+    ) -> tuple[str, Dict[str, Any], str]:
+        """把「用户说的是已有场景，模型却要现场建网」这一种改回来。
+
+        只在还没有路网、模型选了 BUILD_NET 时介入：命中场景别名就换成
+        LOAD_SCENE。用户真要一张新路网（「生成一个 3x3 网格」）时
+        scene_anchor 不会命中，仍然照模型的意思建。
+        """
+        if action != "BUILD_NET" or state.artifacts.net:
+            return action, params, ""
+
+        hit = match_scene(state.goal)
+        if hit is None:
+            return action, params, ""
+
+        scene_id, keyword = hit
+        load_params: Dict[str, Any] = {"scene_id": scene_id}
+        # 用户原话里的流量要一起带过去：只加载场景会用场景默认车流
+        # （single_tls 是 2424 veh/h），和他说"300 辆/小时"就对不上。
+        vph = demand_from_text(state.goal)
+        if vph:
+            load_params["vph"] = int(vph)
+        return (
+            "LOAD_SCENE",
+            load_params,
+            f'用户说的"{keyword}"对应预设场景 {scene_id}，直接加载，不现场建网',
+        )
+
 
     async def run_until_done(
         self, state: AgentState, max_steps: int = 10
@@ -314,6 +350,26 @@ class ChatSUMOAgentMCP:
         state.artifacts.cfg = cfg_path
         state.context["loaded_scene"] = scene_id
 
+        # 对话里说"单路口场景，车流 300 辆/小时"：加载场景后要立刻按这句话重建车流，
+        # 否则跑的是场景默认流量（2424），用户看到的数和他说的话对不上。
+        demand_note = ""
+        want_vph = params.get("vph")
+        if want_vph:
+            try:
+                applied = await self._action_modify(
+                    {"op": "set_demand", "vph": int(want_vph)}, state
+                )
+                if isinstance(applied, dict) and applied.get("status") == "ok":
+                    routes_path = applied.get("routes") or routes_path
+                    cfg_path = applied.get("cfg") or cfg_path
+                    state.artifacts.routes = routes_path
+                    state.artifacts.cfg = cfg_path
+                    demand_note = f"，车流已按原话重建为 {int(want_vph)} veh/h"
+                else:
+                    demand_note = f"；车流重建未生效（{applied}）"
+            except Exception as exc:  # 场景本身仍可跑，别因为改车流失败整条链路断掉
+                demand_note = f"；车流重建失败（{exc}），仍用场景默认车流"
+
         if routes_path and cfg_path:
             suffix = "（配置已按场景默认参数自动生成，可直接 RUN）" if auto_cfg else "（含路由与配置，可直接 RUN）"
         elif net_path:
@@ -330,7 +386,7 @@ class ChatSUMOAgentMCP:
             "cfg": cfg_path,
             "cfg_auto_generated": auto_cfg,
             "has_tls": bool(scene.get("has_tls")),
-            "message": f"场景 {scene_id} 已加载{suffix}",
+            "message": f"场景 {scene_id} 已加载{suffix}{demand_note}",
         }
 
     def _write_scene_cfg(

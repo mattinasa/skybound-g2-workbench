@@ -1394,6 +1394,112 @@ class TestChatUnify(unittest.TestCase):
             self.assertEqual(state.context.get("duration_s"), 300.0)
 
 
+class TestSceneAnchor(unittest.TestCase):
+    """说"单路口场景"却生成一张网格路网——这是被实测抓到的坑。"""
+
+    def test_matches_known_scene_names(self):
+        from agent.scene_anchor import match_scene
+
+        cases = {
+            "单路口场景，车流300辆每小时，仿真600秒": "single_tls",
+            "单路口场景，车流改成 300 辆/小时，仿真 300 秒": "single_tls",
+            "用双路口那个场景跑 600 秒": "twin_junction",
+            "换成 3x3 网格场景": "preset_grid3x3",
+            "跑一下 single_test": "single_test",
+        }
+        for text, expected in cases.items():
+            hit = match_scene(text)
+            self.assertIsNotNone(hit, text)
+            self.assertEqual(hit[0], expected, text)
+
+    def test_ignores_plain_demand_edits(self):
+        from agent.scene_anchor import match_scene
+
+        self.assertIsNone(match_scene("把车流改成 300 辆每小时"))
+        # 用户要新建一张网时不能被当成"要用预设场景"
+        self.assertIsNone(match_scene("生成一个 2x2 网格的路网"))
+
+    def test_rewrites_build_net_to_load_scene(self):
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create(
+                goal="单路口场景，车流300辆每小时，仿真600秒", workspace=tmp
+            )
+            agent = ChatSUMOAgentMCP(mcp=None)
+            action, params, reason = agent._anchor_scene("BUILD_NET", {}, state)
+            self.assertEqual(action, "LOAD_SCENE")
+            self.assertEqual(params.get("scene_id"), "single_tls")
+            self.assertEqual(params.get("vph"), 300, "原话里的流量要一起带过去")
+            self.assertIn("单路口", reason)
+
+    def test_step_loads_single_tls_and_applies_vph(self):
+        """端到端：整条 step 链路走下来，第一步必须是 LOAD_SCENE 而不是建网。"""
+        import asyncio
+        import re
+
+        try:
+            sys.path.insert(0, str(ROOT / "providers"))
+            import provider_sumo_builder as psb
+            import provider_traffic_generator as ptg
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"provider 不可导入: {exc}")
+        if not _sumo_ready():
+            self.skipTest("本机没有 SUMO")
+
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+
+        class Uplink:
+            async def call(self, name, args, timeout=None):
+                tools = {
+                    "build_routes_random": ptg.build_routes_random.fn,
+                    "write_sumocfg": psb.write_sumocfg.fn,
+                }
+                return tools[name](**args)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create(
+                goal="单路口场景，车流300辆每小时，仿真600秒", workspace=tmp
+            )
+            agent = ChatSUMOAgentMCP(Uplink(), llm=None)
+            asyncio.run(agent.step(state))
+
+            self.assertEqual(state.history[-1].action, "LOAD_SCENE")
+            net = Path(state.artifacts.net or "")
+            self.assertTrue(net.is_file(), net)
+            self.assertEqual(
+                len(re.findall(r"<junction ", net.read_text(encoding="utf-8"))), 13,
+                "加载到的不是 single_tls（13 个 junction）",
+            )
+            cfg = Path(state.artifacts.cfg or "").read_text(encoding="utf-8")
+            self.assertIn('end value="600"', cfg)
+            self.assertEqual((state.context.get("demand") or {}).get("vph"), 300)
+
+    def test_leaves_build_net_alone_when_new_net_wanted(self):
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create(goal="生成一个 2x2 网格的路网", workspace=tmp)
+            agent = ChatSUMOAgentMCP(mcp=None)
+            action, _, reason = agent._anchor_scene("BUILD_NET", {}, state)
+            self.assertEqual(action, "BUILD_NET")
+            self.assertEqual(reason, "")
+
+    def test_does_not_reload_when_net_exists(self):
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create(goal="单路口场景跑 600 秒", workspace=tmp)
+            state.artifacts.net = str(Path(tmp) / "already.net.xml")
+            agent = ChatSUMOAgentMCP(mcp=None)
+            action, _, _ = agent._anchor_scene("BUILD_NET", {}, state)
+            self.assertEqual(action, "BUILD_NET")
+
+
 class TestDemoBootstrap(unittest.TestCase):
     """克隆后第一次启动：runs/ 是空的，得把 demo/session_chat 放进去才有数看。"""
 
