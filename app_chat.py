@@ -550,14 +550,39 @@ def _record_step_error(error_message: str, progress: float, status_slot) -> None
     )
 
 
-def _render_step_update(rec, status_slot) -> tuple[str, float]:
+def _planner_llm():
+    """对话规划用的模型配置。
+
+    没有 Key 就返回 None，规划器会退回规则并在界面上明确提示——不静默降级。
+    """
+    if not os.environ.get("OPENAI_API_KEY"):
+        return None
+    return {
+        "base_url": os.environ.get("OPENAI_BASE_URL") or "https://api.deepseek.com",
+        "model": os.environ.get("OPENAI_MODEL") or "deepseek-chat",
+    }
+
+
+def _planner_label(state: AgentState) -> str:
+    """这一步是谁决策的：模型，还是模型不可用后的规则回退。"""
+    mode = state.context.get("planner")
+    if mode == "llm":
+        model = state.context.get("planner_model") or "model"
+        return f"模型 {model}"
+    if mode == "rule":
+        return "规则回退"
+    return ""
+
+
+def _render_step_update(rec, status_slot, planner_label: str = "") -> tuple[str, float]:
     action = rec.action
     reason = _sanitize_md(rec.thought or "")
     stage, progress = _stage_label(action)
     render_loading_status(status_slot, stage, reason, progress)
 
+    badge = f" ({planner_label})" if planner_label else ""
     with st.chat_message("assistant"):
-        st.markdown(f"**Planner** -> `{action}` · {reason}")
+        st.markdown(f"**Planner**{badge} -> `{action}` · {reason}")
 
     return action, progress
 
@@ -569,6 +594,7 @@ def _persist_tti_log(state: AgentState, tti_log: list[dict]) -> None:
 
 
 async def _run_agent_steps(agent: ChatSUMOAgentMCP, state: AgentState, status_slot, tti_log: list[dict], t0: float, max_steps: int = 8) -> None:
+    warned_rule_fallback = False
     for _ in range(max_steps):
         _log_tti_event(tti_log, t0, "action_start")
         await agent.step(state)
@@ -577,9 +603,28 @@ async def _run_agent_steps(agent: ChatSUMOAgentMCP, state: AgentState, status_sl
             raise RuntimeError("Agent step completed without producing a history record.")
 
         rec = state.history[-1]
-        _log_tti_event(tti_log, t0, "action_end", action=rec.action)
+        planner_label = _planner_label(state)
+        _log_tti_event(
+            tti_log,
+            t0,
+            "action_end",
+            action=rec.action,
+            planner=state.context.get("planner"),
+            planner_model=state.context.get("planner_model"),
+            planner_error=state.context.get("planner_error"),
+        )
 
-        action, progress = _render_step_update(rec, status_slot)
+        # 模型不可用时只提示一次：这是"以为没接大模型"的真正原因，必须让人看见。
+        if not warned_rule_fallback and state.context.get("planner") == "rule":
+            warned_rule_fallback = True
+            detail = state.context.get("planner_error") or "未知原因"
+            st.warning(
+                "本次是规则回退规划，不是模型规划：" + str(detail)
+                + "。请检查 local_env.bat 里的 OPENAI_API_KEY，"
+                "以及启动脚本中的 OPENAI_BASE_URL / OPENAI_MODEL。"
+            )
+
+        action, progress = _render_step_update(rec, status_slot, planner_label)
 
         error_message = _extract_error_message(rec.observation)
         if error_message:
@@ -721,7 +766,7 @@ async def chat_turn(user_text: str, status_slot):
         async with MCPUplink(providers, fallback_tool_map=FALLBACK_TOOL_MAP) as uplink:
             state = _get_or_create_agent_state(user_text)
             _sync_selected_edge_to_state(state)
-            agent = ChatSUMOAgentMCP(uplink, llm=None)
+            agent = ChatSUMOAgentMCP(uplink, llm=_planner_llm())
             await _run_agent_steps(agent, state, status_slot, tti_log, t0)
             await _finalize_chat_turn(uplink, state, user_text, status_slot)
     except Exception as e:

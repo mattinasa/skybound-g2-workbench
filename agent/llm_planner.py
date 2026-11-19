@@ -112,7 +112,11 @@ Rules:
 - No code fences, no extra text. Output MUST be valid JSON only.
 
 - Choose the next best action given current artifacts:
-  * If no net: BUILD_NET
+  * If the user names or describes a preset scene ("单路口", "单信号", "十字路口",
+    "2x2", "3x3", "双路口", ...) or mentions an id from "Available preset scenes":
+    choose LOAD_SCENE FIRST, even when no net exists yet. Match on the scene's
+    name and description, not just the id. Never answer such a request with BUILD_NET.
+  * Else if no net: BUILD_NET
   * Else if no routes or cfg: BUILD_ROUTES
   * If the user asks to load/use an existing preset or imported scenario (or mentions
     one of the available scene ids listed in the state), choose LOAD_SCENE first.
@@ -225,25 +229,29 @@ def _extract_json(text: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _make_openai_client() -> AsyncOpenAI:
+def _make_openai_client(config: Optional[Dict[str, Any]] = None) -> AsyncOpenAI:
     if AsyncOpenAI is None:
         raise RuntimeError("openai package is not installed")
-    kwargs: Dict[str, Any] = {"timeout": TIMEOUT_S}
-    if OPENAI_BASE_URL:
-        kwargs["base_url"] = OPENAI_BASE_URL
+    # 只重试 1 次：默认 2 次在 base_url 配错时会连着重试三轮，界面上就是
+    # 转几十秒然后静默退回规则，用户完全不知道发生了什么。
+    kwargs: Dict[str, Any] = {"timeout": TIMEOUT_S, "max_retries": 1}
+    base_url = (config or {}).get("base_url") or OPENAI_BASE_URL
+    if base_url:
+        kwargs["base_url"] = base_url
     return AsyncOpenAI(**kwargs)
 
 
-async def _openai_chat(messages: list[dict]) -> str:
+async def _openai_chat(messages: list[dict], config: Optional[Dict[str, Any]] = None) -> str:
     """Call an OpenAI-compatible chat endpoint (chat.completions) and return text.
 
     NOTE: Changed from the original `client.responses.create` (OpenAI Responses API)
     because compatible gateways such as DeepSeek and Alibaba Bailian (Qwen) only
     implement the standard chat.completions interface.
     """
-    client = _make_openai_client()
+    client = _make_openai_client(config)
+    model = (config or {}).get("model") or OPENAI_MODEL
     response = await client.chat.completions.create(
-        model=OPENAI_MODEL,
+        model=model,
         messages=messages,
         response_format={"type": "json_object"},
     )
@@ -344,6 +352,41 @@ def _summarize_available_scenes() -> str:
     return "\n".join(lines)
 
 
+def _known_scene_ids() -> list[str]:
+    """场景索引里真实存在的 id。"""
+    try:
+        with open(SCENES_INDEX, encoding="utf-8") as stream:
+            index = json.load(stream)
+    except Exception:
+        return []
+    entries = index if isinstance(index, list) else index.get("scenes", [])
+    return [str(entry["id"]).strip() for entry in entries if entry.get("id")]
+
+
+def _resolve_scene_id(wanted: str) -> str | None:
+    """把模型给的 scene_id 对齐到真实 id：只做大小写/空白纠正，不做模糊匹配。
+
+    模糊匹配会把 ``single_tls`` 猜成 ``single_test``，猜错还要静默跑错场景，
+    比直接判失败更糟。
+    """
+    ids = _known_scene_ids()
+    if not ids:
+        return wanted or None          # 索引缺失时不自作主张
+    if wanted in ids:
+        return wanted
+    folded = {item.lower(): item for item in ids}
+    return folded.get((wanted or "").strip().lower())
+
+
+def _rule_fallback(state, error: str) -> Dict[str, Any]:
+    """模型不可用时的明确降级：保留原因，供界面和日志展示。"""
+    plan = _rule_based_fallback(state)
+    plan["planner"] = "rule"
+    plan["planner_error"] = error
+    plan["reason"] = f"{plan.get('reason', '')} [model unavailable: {error}]".strip()
+    return plan
+
+
 async def decide_next_action(llm, state) -> Dict[str, Any]:
     """
     Keep the external contract consistent with the current agent:
@@ -354,6 +397,11 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
     try:
         if not os.environ.get("OPENAI_API_KEY"):
             raise RuntimeError("Missing OPENAI_API_KEY")
+
+        # llm 参数由调用方传入模型配置（{"base_url":..., "model":...}）；
+        # 传 None 时退回环境变量，兼容命令行脚本。
+        config = llm if isinstance(llm, dict) else None
+        model_name = (config or {}).get("model") or OPENAI_MODEL
 
         # contracts = await mcp.call("get_all_tool_contracts", {})
         # # Update ALLOWED_ACTIONS to reflect actually available tools (optional)
@@ -367,7 +415,7 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
-        raw = await _openai_chat(messages)
+        raw = await _openai_chat(messages, config)
         # print(f"[planner] raw={raw}")
         parsed = _extract_json(raw)
         if not parsed:
@@ -418,15 +466,30 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
         if action == "BUILD_ROUTES" and "seed" not in params:
             params["seed"] = 42
 
+        # 模型可以理解「单路口」这类说法，但 id 必须落在真实场景库里。
+        # 提示词里写"不许编造"只是劝告，这里才是硬校验。
+        if action == "LOAD_SCENE":
+            wanted = str(params.get("scene_id") or "").strip()
+            resolved = _resolve_scene_id(wanted)
+            if resolved is None:
+                available = ", ".join(sorted(_known_scene_ids())) or "none"
+                return _rule_fallback(
+                    state,
+                    f'scene_id "{wanted}" not in scene index (available: {available})',
+                )
+            params["scene_id"] = resolved
+
         return {
             "raw": raw,
             "action": action,
             "params": params,
             "reason": reason,
             "decision": {"summary": summary},
+            "planner": "llm",
+            "planner_model": model_name,
         }
 
     except Exception as e:
         # On failure, fall back safely.
         print(f"[planner] LLM planning failed: {e}")
-        return _rule_based_fallback(state)
+        return _rule_fallback(state, str(e))

@@ -152,6 +152,15 @@ class ChatSUMOAgentMCP:
         reason: str = plan.get("reason", "")
         decision = plan.get("decision", {}) or {}
 
+        # 记录这一步是谁决策的：模型，还是模型不可用后的规则回退。
+        # 不记的话界面上完全看不出来——之前就因此以为"没调用大模型"。
+        if plan.get("planner"):
+            state.context["planner"] = plan["planner"]
+        if plan.get("planner_model"):
+            state.context["planner_model"] = plan["planner_model"]
+        if plan.get("planner_error"):
+            state.context["planner_error"] = str(plan["planner_error"])[:300]
+
         # 用户说的是场景库里已有的场景，就别让模型现场造一张网
         action, params, anchored = self._anchor_scene(action, params, state)
         if anchored:
@@ -353,7 +362,10 @@ class ChatSUMOAgentMCP:
         # 对话里说"单路口场景，车流 300 辆/小时"：加载场景后要立刻按这句话重建车流，
         # 否则跑的是场景默认流量（2424），用户看到的数和他说的话对不上。
         demand_note = ""
-        want_vph = params.get("vph")
+        # 模型不一定把流量放进 params（它可能只说"加载场景"就把流量漏了），
+        # 所以以用户原话为准：原话里给了 300 辆/小时就按 300 重建，
+        # 没给才用场景默认值。
+        want_vph = params.get("vph") or demand_from_text(getattr(state, "goal", "") or "")
         if want_vph:
             try:
                 applied = await self._action_modify(

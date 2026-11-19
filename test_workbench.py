@@ -1418,6 +1418,30 @@ class TestSceneAnchor(unittest.TestCase):
         self.assertIsNone(match_scene("把车流改成 300 辆每小时"))
         # 用户要新建一张网时不能被当成"要用预设场景"
         self.assertIsNone(match_scene("生成一个 2x2 网格的路网"))
+        self.assertIsNone(match_scene("生成一个 3x3 的路网"))
+
+    def test_aliases_are_derived_from_scene_index(self):
+        """匹配词从 scenes/index.json 的 name 派生，不是手写表。"""
+        from agent.scene_anchor import _load_aliases, match_scene
+
+        aliases = _load_aliases()
+        self.assertIn("单路口", aliases["single_tls"])
+        self.assertIn("双路口", aliases["twin_junction"])
+        self.assertIn("3x3", aliases["preset_grid3x3"])
+        # 「十字路口」在库里指 cross_test，不能被挂到 single_tls 上
+        self.assertIn("十字路口", aliases["cross_test"])
+        self.assertNotIn("十字路口", aliases["single_tls"])
+        self.assertEqual(match_scene("十字路口场景跑600秒")[0], "cross_test")
+
+    def test_rejects_scene_id_not_in_index(self):
+        """模型编出来的 scene_id 不能进执行层。"""
+        from agent.llm_planner import _known_scene_ids, _resolve_scene_id
+
+        self.assertIn("single_tls", _known_scene_ids())
+        self.assertEqual(_resolve_scene_id("SINGLE_TLS"), "single_tls")
+        self.assertEqual(_resolve_scene_id(" single_tls "), "single_tls")
+        self.assertIsNone(_resolve_scene_id("single_tls_4way"))
+        self.assertIsNone(_resolve_scene_id("single_test_2x2"))
 
     def test_rewrites_build_net_to_load_scene(self):
         from agent.agent_mcp import ChatSUMOAgentMCP
