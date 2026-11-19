@@ -22,6 +22,15 @@ rem the docs, not here.
 rem ============================================================
 
 set "PYTHONUTF8=1"
+
+rem Model endpoint defaults. local_env.bat (called below) overrides them.
+rem These lines must stay in sync with start_chatsumo.bat: without them the
+rem planner calls api.openai.com, a DeepSeek key is rejected, and the run
+rem silently drops to rule-based planning.
+set "OPENAI_BASE_URL=https://api.deepseek.com"
+set "OPENAI_MODEL=deepseek-chat"
+set "OPENAI_TIMEOUT=60"
+
 set "PY=.venv\Scripts\python.exe"
 
 echo.
