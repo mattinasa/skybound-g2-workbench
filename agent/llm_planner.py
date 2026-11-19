@@ -40,7 +40,13 @@ ALLOWED_ACTIONS = {
         "properties": {
             "mode": {"enum": ["random", "flow"], "default": "random"},
             # Random mode params
-            "flows": {"type": "integer", "default": 800},
+            "flows": {
+                "type": "integer",
+                "description": (
+                    "总车流率（veh/h）。用户原话给了数字就必须照抄，"
+                    "不要把「辆/小时」换算成发车间隔；没说才留空。"
+                ),
+            },
             "seed": {"type": "integer", "default": 42},
             # Flow mode params
             "from_edge": {"type": "string"},

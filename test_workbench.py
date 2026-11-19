@@ -1179,5 +1179,37 @@ class TestReplaySource(unittest.TestCase):
             self.assertEqual(set(veh), {"id", "x", "y", "speed_ms", "angle_deg"})
 
 
+class TestDemandGuard(unittest.TestCase):
+    """对话链路的车流参数兜底：模型漏参/算错时按用户原话纠正。"""
+
+    def test_parses_common_chinese_and_english_units(self):
+        from agent.agent_mcp import demand_from_text
+
+        cases = {
+            "车流改成 300 辆/小时，仿真 600 秒": 300,
+            "把流量设成 1200 vph": 1200,
+            "600 veh/h, run 600s": 600,
+            "每小时 900 辆": 900,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(demand_from_text(text), expected)
+
+    def test_duration_only_text_returns_none(self):
+        """"仿真 600 秒"里的 600 是时长，不能被当成车流。"""
+        from agent.agent_mcp import demand_from_text
+
+        self.assertIsNone(demand_from_text("仿真 600 秒"))
+        self.assertIsNone(demand_from_text("帮我建一个环岛场景"))
+        self.assertIsNone(demand_from_text(""))
+
+    def test_planner_schema_has_no_silent_flow_default(self):
+        """BUILD_ROUTES 的 flows 不能再带 800 默认值，否则模型会省略参数。"""
+        from agent.llm_planner import ALLOWED_ACTIONS
+
+        flows = ALLOWED_ACTIONS["BUILD_ROUTES"]["properties"]["flows"]
+        self.assertNotIn("default", flows)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -17,6 +17,7 @@ Dependencies:
 from __future__ import annotations
 import json
 import os
+import re
 import inspect
 import asyncio
 from pathlib import Path
@@ -25,6 +26,32 @@ from typing import Optional, Dict, Any
 from agent.state import AgentState, StepRecord, KPI
 from agent.llm_planner import decide_next_action
 from agent.event_planner import TrafficEventPlannerAgent
+
+
+# 用户原话里的车流率（veh/h）。必须带"辆/小时""veh/h""vph"这类单位，
+# 否则 "仿真 600 秒" 里的 600 会被误当成流量。
+_DEMAND_PATTERNS = (
+    re.compile(r"(\d+(?:\.\d+)?)\s*(?:辆|台|车)\s*(?:/|每)\s*(?:小时|h)", re.I),
+    re.compile(r"(\d+(?:\.\d+)?)\s*(?:vph|veh(?:s|icles?)?\s*(?:/|per)\s*h(?:our)?s?)", re.I),
+    re.compile(r"每\s*(?:小时|h)\s*(\d+(?:\.\d+)?)\s*(?:辆|台|车)", re.I),
+)
+
+
+def demand_from_text(text: str) -> int | None:
+    """从用户原话里抠出车流率；识别不到返回 None。
+
+    模型偶尔会漏传 flows（代码里有 800 的默认值），或把"辆/小时"换算成
+    发车间隔时算错。这里用原话做确定性兜底，避免演示时数字对不上。
+    """
+    if not text:
+        return None
+    for pattern in _DEMAND_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            value = float(match.group(1))
+            if value > 0:
+                return int(round(value))
+    return None
 
 
 class ChatSUMOAgentMCP:
@@ -359,7 +386,17 @@ class ChatSUMOAgentMCP:
 
         # --- OPTION B: Random Background Traffic (Default) ---
         else:
-            flows = int(params.get("flows", 800))
+            explicit = params.get("flows")
+            requested = demand_from_text(getattr(state, "goal", "") or "")
+            if requested and (explicit is None or int(explicit) != requested):
+                # 用户原话有明确流量时以原话为准：模型漏参或算错都不该改掉用户要的数
+                if explicit is None:
+                    print(f"[agent] 模型未给车流参数，按用户原话取 {requested} veh/h")
+                else:
+                    print(f"[agent] 车流参数修正：模型给 {explicit} veh/h，用户原话 {requested} veh/h，取原话")
+                flows = requested
+            else:
+                flows = int(explicit) if explicit is not None else 800
             
             # Call the existing Random Builder Provider
             res_rou = await self.mcp.call(
