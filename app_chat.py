@@ -607,6 +607,15 @@ def _export_unified_run(state: AgentState) -> dict:
     run_dir = Path(state.workspace or WORKSPACE)
     demand = state.context.get("demand") or {}
     scene_id = state.context.get("loaded_scene")
+
+    # 对话里换了场景就同步回侧边栏。否则左侧还停在旧场景，结果面板会弹
+    # 「数字来自 A、你选的是 B」——用户会以为必须先手动设好场景才能对话。
+    # 走 wb_pending_scene 而不是直接写 wb_scene_label：后者已经被 selectbox
+    # 实例化，渲染期间赋值会报 "cannot be modified after instantiated"。
+    if scene_id:
+        st.session_state["wb_jump_preset"] = True
+        st.session_state["wb_pending_scene"] = scene_id
+
     if not scene_id:
         # 没走 LOAD_SCENE（自己建网/建车流）时，用侧边栏选中的场景标注这次结果，
         # 让面板能对上"我在哪个场景里跑的这一句"；取不到就留空。
