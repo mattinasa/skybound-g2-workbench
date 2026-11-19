@@ -250,6 +250,15 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
     cfg = options.get("cfg_path") or os.path.join(out_dir, "sim.sumocfg")
     cfg = cfg if os.path.isabs(cfg) else os.path.abspath(cfg)
 
+    # 场景自带的 additional 文件（如 tls_actuated.add.xml 信号策略）。
+    # 这里是整份重写 cfg 的唯一入口，调用方不带就等于把策略挤掉——
+    # 信号会静默退回路网内嵌的出厂配时，对照实验的变量就混了。
+    extra_additional = [
+        item if os.path.isabs(item) else os.path.abspath(item)
+        for item in (options.get("additional_files") or [])
+        if item
+    ]
+
     additional_root = ET.Element("additional")
     ET.SubElement(
         additional_root,
@@ -285,7 +294,10 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
     input_node = ET.SubElement(cfg_root, "input")
     ET.SubElement(input_node, "net-file", {"value": net_abs})
     ET.SubElement(input_node, "route-files", {"value": rou_abs})
-    ET.SubElement(input_node, "additional-files", {"value": edge_additional_abs})
+    additional_files = [edge_additional_abs] + extra_additional
+    ET.SubElement(
+        input_node, "additional-files", {"value": ",".join(additional_files)}
+    )
     time_node = ET.SubElement(cfg_root, "time")
     ET.SubElement(time_node, "begin", {"value": str(int(options.get("begin", 0)))})
     ET.SubElement(time_node, "end", {"value": str(int(options.get("end", 600)))})

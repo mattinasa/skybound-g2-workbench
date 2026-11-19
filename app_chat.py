@@ -674,7 +674,9 @@ def _export_unified_run(state: AgentState) -> dict:
             run_dir,
             scene_id=scene_id,
             vph=demand.get("vph"),
-            strategy=None,
+            # LOAD_SCENE 时从 scene.json 挑出的信号策略（actuated 优先）；
+            # 对照实验必须知道"这个数是哪套配时跑出来的"
+            strategy=state.context.get("strategy"),
             duration=state.context.get("duration_s"),
             demand_source=demand.get("source"),
         )

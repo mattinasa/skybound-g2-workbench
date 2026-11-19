@@ -1199,7 +1199,8 @@ def _render_workbench_sidebar() -> None:
             st.caption("会把选中的策略挂进本次运行配置；"
                        "点「两条策略对比」时两条策略严格同需求、同种子。")
         else:
-            st.caption("对话链路目前还没有把策略接到 RUN 步骤上，选择结果只写进指令和导出配置。")
+            st.caption("对话加载预设场景时会自动挂场景默认策略（actuated 优先），"
+                       "策略来源会写进结果面板的 meta；这里的选择只影响 T5 直跑。")
     else:
         st.caption("该场景未登记可选策略。")
 

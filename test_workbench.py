@@ -1500,6 +1500,49 @@ class TestSceneAnchor(unittest.TestCase):
             cfg = Path(state.artifacts.cfg or "").read_text(encoding="utf-8")
             self.assertIn('end value="600"', cfg)
             self.assertEqual((state.context.get("demand") or {}).get("vph"), 300)
+            # 重建车流重写了 cfg，场景的信号策略必须原样带回去：
+            # 挤掉它 SUMO 就退回路网内嵌的出厂 static，数字上完全看不出来
+            self.assertIn("tls_actuated.add.xml", cfg, "重建 cfg 后场景信号策略丢了")
+            self.assertEqual(state.context.get("strategy"), "actuated")
+
+    def test_write_sumocfg_carries_extra_additional_files(self):
+        """write_sumocfg 必须支持 additional_files：它是整份重写 cfg 的唯一入口。"""
+        import tempfile
+
+        try:
+            sys.path.insert(0, str(ROOT / "providers"))
+            import provider_sumo_builder as psb
+        except Exception as exc:  # noqa: BLE001
+            self.skipTest(f"provider 不可导入: {exc}")
+
+        src = ROOT / "scenes" / "single_tls" / "tls_actuated.add.xml"
+        if not src.is_file():
+            self.skipTest("缺少 single_tls 场景包")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            net = out / "net.net.xml"
+            rou = out / "routes.rou.xml"
+            net.write_text("<net/>", encoding="utf-8")
+            rou.write_text("<routes/>", encoding="utf-8")
+            res = psb.write_sumocfg.fn(
+                net=str(net),
+                routes=str(rou),
+                options={
+                    "out_dir": str(out),
+                    "additional_files": [str(src)],
+                },
+            )
+            cfg = Path(res["cfg"]).read_text(encoding="utf-8")
+            self.assertIn("tls_actuated.add.xml", cfg)
+            # 不传时行为不变：只有自己生成的 edge_data
+            res2 = psb.write_sumocfg.fn(
+                net=str(net),
+                routes=str(rou),
+                options={"out_dir": str(out)},
+            )
+            cfg2 = Path(res2["cfg"]).read_text(encoding="utf-8")
+            self.assertNotIn("tls_actuated.add.xml", cfg2)
 
     def test_leaves_build_net_alone_when_new_net_wanted(self):
         from agent.agent_mcp import ChatSUMOAgentMCP

@@ -343,21 +343,35 @@ class ChatSUMOAgentMCP:
         routes_path = _resolve(scene.get("routes"))
         cfg_path = _resolve(scene.get("cfg"))
 
+        # 场景包里的信号策略（scene.json tls.strategies）不该只躺在目录里：
+        # cfg 没引用它时 SUMO 跑的是路网内嵌的出厂 static，actuated 等于摆设。
+        # 这里按"actuated 优先"挑一个，挂进运行 cfg，并记进 context——
+        # 之后 set_demand 重建 cfg 时也要原样带回去，否则策略又丢了。
+        strategy_file, strategy_id = self._scene_tls_program(root, scene_id)
+
         # 场景只有 net+routes 没有 cfg（如 twin_junction / cross_test）：
         # 自动生成一份带 tripinfo 输出的配置，保证加载后一定能直接 RUN。
         # 一组交付的 cfg 只输出 summary，也走这里重新生成更保险。
         auto_cfg = False
         if cfg_path is None and net_path and routes_path:
-            cfg_path = self._write_scene_cfg(scene, net_path, routes_path, state)
+            cfg_path = self._write_scene_cfg(
+                scene, net_path, routes_path, state, extra_additional=[strategy_file] if strategy_file else []
+            )
             auto_cfg = True
         elif cfg_path is not None:
             # 场景包里的 cfg 是冻结文件：复制到运行目录再改，绝不就地覆盖。
-            cfg_path = self._copy_scene_cfg(cfg_path, net_path, routes_path, state)
+            cfg_path = self._copy_scene_cfg(
+                cfg_path, net_path, routes_path, state,
+                extra_additional=[strategy_file] if strategy_file else [],
+            )
 
         state.artifacts.net = net_path
         state.artifacts.routes = routes_path
         state.artifacts.cfg = cfg_path
         state.context["loaded_scene"] = scene_id
+        if strategy_file:
+            state.context["scene_additional"] = [strategy_file]
+            state.context["strategy"] = strategy_id
 
         # 对话里说"单路口场景，车流 300 辆/小时"：加载场景后要立刻按这句话重建车流，
         # 否则跑的是场景默认流量（2424），用户看到的数和他说的话对不上。
@@ -402,7 +416,12 @@ class ChatSUMOAgentMCP:
         }
 
     def _write_scene_cfg(
-        self, scene: Dict[str, Any], net_path: str, routes_path: str, state: AgentState
+        self,
+        scene: Dict[str, Any],
+        net_path: str,
+        routes_path: str,
+        state: AgentState,
+        extra_additional: list[str] | None = None,
     ) -> str:
         """为只有 net+routes 的场景生成运行配置（含 tripinfo，指标可算）。"""
         defaults = (scene.get("default_params") or {}).get("run") or {}
@@ -416,9 +435,13 @@ class ChatSUMOAgentMCP:
         cfg_path = os.path.join(workspace, f"scene_{scene.get('id')}.sumocfg")
         self._ensure_local_net(net_path, workspace)
         tls_dump = self._tls_dump_file(net_path, workspace)
-        additional = (
-            f'\n        <additional-files value="{tls_dump}"/>' if tls_dump else ""
-        )
+        additional_parts = [item for item in (extra_additional or []) if item]
+        if tls_dump:
+            additional_parts.append(tls_dump)
+        additional = ""
+        if additional_parts:
+            joined = ",".join(os.path.abspath(p) for p in additional_parts)
+            additional = f'\n        <additional-files value="{joined}"/>'
         cfg = f"""<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <input>
@@ -448,8 +471,41 @@ class ChatSUMOAgentMCP:
         state.context["duration_s"] = float(duration)
         return cfg_path
 
+    def _scene_tls_program(self, scenes_root: Path, scene_id: str) -> tuple[Optional[str], Optional[str]]:
+        """从场景包的 scene.json 里挑一个信号策略文件。
+
+        返回 (绝对路径, 策略 id)。挑法：有 actuated 用 actuated，否则取第一个。
+        挑得出来但文件缺失时返回 (None, None)，不阻塞场景加载——
+        这时 SUMO 自然退回路网内嵌的出厂配时，和改动前行为一致。
+        """
+        scene_json = scenes_root / scene_id / "scene.json"
+        if not scene_json.is_file():
+            return None, None
+        try:
+            data = json.loads(scene_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None, None
+        strategies = ((data.get("tls") or {}).get("strategies")) or []
+        if not strategies:
+            return None, None
+        chosen = next(
+            (s for s in strategies if str(s.get("id")) == "actuated"), strategies[0]
+        )
+        rel = chosen.get("file")
+        if not rel:
+            return None, None
+        path = (scenes_root / scene_id / rel).resolve()
+        if not path.is_file():
+            return None, None
+        return str(path), str(chosen.get("id") or "")
+
     def _copy_scene_cfg(
-        self, cfg_path: str, net_path: str | None, routes_path: str | None, state: AgentState
+        self,
+        cfg_path: str,
+        net_path: str | None,
+        routes_path: str | None,
+        state: AgentState,
+        extra_additional: list[str] | None = None,
     ) -> str:
         """把冻结的场景 cfg 复制到运行目录，并使用绝对路径指向场景的路网/路由。
 
@@ -505,6 +561,12 @@ class ChatSUMOAgentMCP:
                 if not item:
                     continue
                 entries.append(item if os.path.isabs(item) else os.path.abspath(os.path.join(scene_dir, item)))
+        # 场景的信号策略文件（如 tls_actuated.add.xml）：cfg 没引用它时 SUMO
+        # 跑的是路网内嵌的出厂配时，策略等于摆设。这里补挂上。
+        for item in extra_additional or []:
+            item_abs = os.path.abspath(item)
+            if item_abs not in entries:
+                entries.append(item_abs)
         tls_dump = self._tls_dump_file(net_path, workspace)
         if tls_dump and tls_dump not in entries:
             entries.append(tls_dump)
@@ -711,6 +773,10 @@ class ChatSUMOAgentMCP:
                     "summary_output": os.path.abspath(os.path.join(out_dir, "summary.xml")),
                     "tls_ids": tls_ids_in_net(state.artifacts.net),
                     "end": int(duration),
+                    # LOAD_SCENE 时记录的场景信号策略文件（如 tls_actuated.add.xml）：
+                    # write_sumocfg 是整份重写 cfg 的，不显式带上就会把策略挤掉，
+                    # 信号退回路网内嵌的出厂 static——数字上看不出来，对照实验全废。
+                    "additional_files": state.context.get("scene_additional") or [],
                 },
             },
         )
