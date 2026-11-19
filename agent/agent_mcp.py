@@ -19,6 +19,7 @@ import json
 import os
 import re
 import inspect
+import shutil
 import xml.etree.ElementTree as ET
 import asyncio
 from pathlib import Path
@@ -53,6 +54,47 @@ def demand_from_text(text: str) -> int | None:
             if value > 0:
                 return int(round(value))
     return None
+
+
+# 用户原话里的仿真时长（秒）。"仿真 600 秒" 与 "300 辆/小时" 必须分开，
+# 否则 600 会被当成流量、或者 300 会被当成时长。
+_DURATION_PATTERNS = (
+    re.compile(r"(\d+(?:\.\d+)?)\s*(?:秒|s(?![a-z])|sec(?:ond)?s?\b)", re.I),
+    re.compile(r"(?:时长|持续|运行|仿真|simulate|run)\D{0,6}(\d+(?:\.\d+)?)", re.I),
+)
+
+
+def duration_from_text(text: str) -> float | None:
+    """从用户原话里抠出仿真时长（秒）；识别不到返回 None。
+
+    这个值会写进 cfg 的 <end>，是真正决定跑多久的参数——
+    模型说"跑 600 秒"但 cfg 还是 600 的默认值时，用户改 300 就会静默失效。
+    """
+    if not text:
+        return None
+    for pattern in _DURATION_PATTERNS:
+        match = pattern.search(text)
+        if match:
+            value = float(match.group(1))
+            if value > 0:
+                return value
+    return None
+
+
+def tls_ids_in_net(net_path: str | None) -> list[str]:
+    """路网里的信号灯 id；读不到返回空列表。
+
+    地图回放需要逐秒灯色，而 fcd 只记车辆位置。cfg 里要给每个信号灯挂一个
+    SaveTLSStates，否则对话跑完有车没灯。
+    """
+    if not net_path or not os.path.isfile(net_path):
+        return []
+    try:
+        root = ET.parse(net_path).getroot()
+    except (ET.ParseError, OSError):
+        return []
+    return [tl.get("id") for tl in root.findall("tlLogic") if tl.get("id")]
+
 
 
 class ChatSUMOAgentMCP:
@@ -276,23 +318,33 @@ class ChatSUMOAgentMCP:
         """为只有 net+routes 的场景生成运行配置（含 tripinfo，指标可算）。"""
         defaults = (scene.get("default_params") or {}).get("run") or {}
         duration = defaults.get("duration_s", 600)
+        # 用户说了"仿真 X 秒"就以原话为准，别让场景默认值压过去
+        text_duration = duration_from_text(getattr(state, "goal", "") or "")
+        if text_duration:
+            duration = text_duration
         workspace = getattr(state, "workspace", None) or os.path.join("runs", "scene")
         os.makedirs(workspace, exist_ok=True)
         cfg_path = os.path.join(workspace, f"scene_{scene.get('id')}.sumocfg")
+        self._ensure_local_net(net_path, workspace)
+        tls_dump = self._tls_dump_file(net_path, workspace)
+        additional = (
+            f'\n        <additional-files value="{tls_dump}"/>' if tls_dump else ""
+        )
         cfg = f"""<?xml version="1.0" encoding="UTF-8"?>
 <configuration>
     <input>
         <net-file value="{net_path}"/>
-        <route-files value="{routes_path}"/>
+        <route-files value="{routes_path}"/>{additional}
     </input>
     <time>
         <begin value="0"/>
-        <end value="{duration}"/>
+        <end value="{duration:g}"/>
     </time>
     <output>
         <tripinfo-output value="tripinfo.xml"/>
         <summary-output value="summary.xml"/>
         <edgedata-output value="edgedata.xml"/>
+        <fcd-output value="fcd.xml"/>
     </output>
     <processing>
         <time-to-teleport value="300"/>
@@ -304,6 +356,7 @@ class ChatSUMOAgentMCP:
 """
         with open(cfg_path, "w", encoding="utf-8") as handle:
             handle.write(cfg)
+        state.context["duration_s"] = float(duration)
         return cfg_path
 
     def _copy_scene_cfg(
@@ -329,18 +382,105 @@ class ChatSUMOAgentMCP:
             el = root.find(".//" + tag)
             if el is not None:
                 el.set("value", os.path.abspath(value))
-        # 输出也落到运行目录，避免往场景包里写文件
+
+        # 输出落到运行目录，避免往场景包里写文件；
+        # 三项都要"缺则补、有则改"，否则场景 cfg 只写 summary 时，
+        # 对话跑完没有 tripinfo（指标算不出）、也没有 fcd（地图画不出）。
+        outputs = root.find("output")
+        if outputs is None:
+            outputs = root.find("report")
+        if outputs is None:
+            outputs = ET.SubElement(root, "output")
         for tag, name in (
             ("tripinfo-output", "tripinfo.xml"),
             ("summary-output", "summary.xml"),
             ("edgedata-output", "edgedata.xml"),
+            ("fcd-output", "fcd.xml"),
         ):
-            el = root.find(".//" + tag)
-            if el is not None:
-                el.set("value", os.path.join(workspace, name))
+            el = outputs.find(tag)
+            if el is None:
+                el = outputs.find(f".//{tag}")
+            if el is None:
+                el = ET.SubElement(outputs, tag)
+            el.set("value", os.path.join(workspace, name))
 
+        # 场景 cfg 里的 additional-files 是相对场景目录写的，复制到运行目录后
+        # 这些相对路径会失效（灯色程序就丢了）；这里统一转绝对路径再追加信号导出。
+        additional_el = root.find(".//additional-files")
+        self._ensure_local_net(net_path, workspace)
+        scene_dir = os.path.dirname(os.path.abspath(cfg_path))
+        entries: list[str] = []
+        if additional_el is not None:
+            for item in (additional_el.get("value") or "").split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                entries.append(item if os.path.isabs(item) else os.path.abspath(os.path.join(scene_dir, item)))
+        tls_dump = self._tls_dump_file(net_path, workspace)
+        if tls_dump and tls_dump not in entries:
+            entries.append(tls_dump)
+        if entries:
+            if additional_el is None:
+                input_el = root.find("input")
+                if input_el is None:
+                    input_el = ET.SubElement(root, "input")
+                additional_el = ET.SubElement(input_el, "additional-files")
+            additional_el.set("value", ",".join(entries))
+
+        # 用户说了"仿真 X 秒"就改 cfg 的 end：场景包里冻结的时长不该压过用户原话
+        text_duration = duration_from_text(getattr(state, "goal", "") or "")
+        if text_duration:
+            time_el = root.find("time")
+            if time_el is None:
+                time_el = ET.SubElement(root, "time")
+            end_el = time_el.find("end")
+            if end_el is None:
+                end_el = ET.SubElement(time_el, "end")
+            end_el.set("value", str(int(text_duration)))
+            state.context["duration_s"] = float(text_duration)
+
+        ET.indent(root)
         tree.write(target, encoding="utf-8", xml_declaration=True)
         return target
+
+    def _ensure_local_net(self, net_path: str | None, workspace: str) -> Optional[str]:
+        """把路网复制一份到运行目录。
+
+        地图回放（t3_replay_server）是在运行目录里 glob ``*.net.xml`` 找路网的，
+        只把绝对路径写进 cfg 它看不到，于是"指标有数、地图空白"。
+        这份拷贝只服务回放，指标与仿真仍用场景原文件。
+        """
+        if not net_path or not os.path.isfile(net_path):
+            return None
+        target = os.path.join(workspace, os.path.basename(net_path))
+        if os.path.abspath(target) == os.path.abspath(net_path):
+            return target
+        try:
+            if not os.path.exists(target) or os.path.getmtime(net_path) > os.path.getmtime(target):
+                shutil.copy2(net_path, target)
+        except OSError:
+            return None
+        return target
+
+    def _tls_dump_file(self, net_path: str | None, workspace: str) -> Optional[str]:
+        """给路网里的每个信号灯挂一个 SaveTLSStates，导出 tls_states.xml。
+
+        fcd 只记车辆位置，不带灯色；地图回放要同时看到车和灯。
+        场景没有信号灯时不生成这个文件（返回 None），也不影响运行。
+        """
+        ids = tls_ids_in_net(net_path)
+        if not ids:
+            return None
+        path = os.path.join(workspace, "tls_dump.add.xml")
+        events = "\n".join(
+            f'    <timedEvent type="SaveTLSStates" source="{tid}" dest="tls_states.xml"/>'
+            for tid in ids
+        )
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(
+                f'<?xml version="1.0" encoding="UTF-8"?>\n<additional>\n{events}\n</additional>\n'
+            )
+        return path
 
     async def _action_build_net(self, out_dir: str, params: Dict[str, Any]) -> tuple[str, int]:
         """
@@ -396,6 +536,8 @@ class ChatSUMOAgentMCP:
         """
         mode = params.get("mode", "random")  # Default to 'random' if not specified
         routes_path = ""
+        # 本次实际用了多少车流、谁定的——写进 state 供统一出口对账
+        demand_info: Dict[str, Any] = {"vph": None, "source": "未指定"}
 
         # --- OPTION A: Specific Traffic Flow ---
         if mode == "flow":
@@ -422,6 +564,7 @@ class ChatSUMOAgentMCP:
                 raise RuntimeError(f"Flow generation failed: {res_flow.get('error')}")
             
             routes_path = os.path.join(out_dir, "routes.rou.xml")
+            demand_info = {"vph": vph, "source": "flow 模式的 OD 流量"}
             print(f"[agent] Generated specific flow routes: {routes_path}")
 
         # --- OPTION B: Random Background Traffic (Default) ---
@@ -432,11 +575,17 @@ class ChatSUMOAgentMCP:
                 # 用户原话有明确流量时以原话为准：模型漏参或算错都不该改掉用户要的数
                 if explicit is None:
                     print(f"[agent] 模型未给车流参数，按用户原话取 {requested} veh/h")
+                    demand_info = {"vph": requested, "source": "用户原话"}
                 else:
                     print(f"[agent] 车流参数修正：模型给 {explicit} veh/h，用户原话 {requested} veh/h，取原话")
+                    demand_info = {"vph": requested, "source": "用户原话（覆盖模型参数）"}
                 flows = requested
             else:
                 flows = int(explicit) if explicit is not None else 800
+                demand_info = {
+                    "vph": flows,
+                    "source": "模型参数" if explicit is not None else "默认值 800",
+                }
             
             # Call the existing Random Builder Provider
             res_rou = await self.mcp.call(
@@ -457,6 +606,14 @@ class ChatSUMOAgentMCP:
         net_abs = os.path.abspath(state.artifacts.net)
         rou_abs = os.path.abspath(routes_path)
         tripinfo_abs = os.path.abspath(os.path.join(out_dir, "tripinfo.xml"))
+        # 地图回放要在运行目录里找到路网，先复制一份过去
+        self._ensure_local_net(state.artifacts.net, out_dir)
+
+        # 时长：原话里的"仿真 X 秒"优先，其次沿用上一轮，最后才是 600。
+        # 之前完全不传 end，导致用户改时长会静默失效（cfg 永远跑 600 秒）。
+        duration = duration_from_text(getattr(state, "goal", "") or "")
+        if duration is None:
+            duration = state.context.get("duration_s") or 600
 
         res_cfg = await self.mcp.call(
             "write_sumocfg",
@@ -467,12 +624,21 @@ class ChatSUMOAgentMCP:
                     "out_dir": out_dir,
                     "cfg_path": os.path.join(out_dir, "sim.sumocfg"),
                     "tripinfo_output": tripinfo_abs,
+                    # 地图回放要的两项产物（只多记日志，不影响指标）
+                    "fcd_output": os.path.abspath(os.path.join(out_dir, "fcd.xml")),
+                    "summary_output": os.path.abspath(os.path.join(out_dir, "summary.xml")),
+                    "tls_ids": tls_ids_in_net(state.artifacts.net),
+                    "end": int(duration),
                 },
             },
         )
         cfg = res_cfg.get("cfg")
         if not cfg:
             raise RuntimeError(f"WRITE_CFG failed: {res_cfg}")
+
+        # 统一出口要用：这次到底按多少流量、多久跑的
+        state.context["demand"] = demand_info
+        state.context["duration_s"] = float(duration)
 
         return routes_path, cfg
 
@@ -485,7 +651,10 @@ class ChatSUMOAgentMCP:
           - run(cfg_path, gui, step_limit, outputs) -> {artifacts: {...}}
         """
         step_limit = int(params.get("steps", 1800))
-        gui = bool(params.get("gui", True))
+        # 默认不开 SUMO GUI：对话演示靠页面里的地图回放看车，
+        # 弹窗会挡住页面、在没有图形环境的机器上还会直接失败。
+        # 想看原生窗口时，跟助手说"用 GUI 跑"由模型传 gui=true。
+        gui = bool(params.get("gui", False))
         res_run = await self.mcp.call(
             "run",
             {

@@ -386,8 +386,12 @@ def build(net_path, scene_id, name, routes_path=None, cfg_path=None,
         "has_tls": scene["tls"]["has_tls"],
         "strategies": [s["id"] for s in scene["tls"]["strategies"]],
     }
+    old = next((s for s in index["scenes"] if s.get("id") == scene_id), None)
     index["scenes"] = [s for s in index["scenes"] if s["id"] != scene_id] + [summary]
-    index["updated_at"] = date.today().isoformat()
+    # 只有真的变了才动 updated_at：否则跑一次测试/重复登记就会把
+    # scenes/index.json 弄脏（git status 里多一条无意义改动）。
+    if old != summary:
+        index["updated_at"] = date.today().isoformat()
     with open(index_path, "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=2)
         f.write("\n")

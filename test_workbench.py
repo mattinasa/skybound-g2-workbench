@@ -631,6 +631,13 @@ class TestSceneImportLogic(unittest.TestCase):
         import scene_import
 
         self.si = scene_import
+        # 导入用例会登记到真实的 scenes/index.json，登记时 updated_at 会变；
+        # 结束时原样写回，别让"跑个测试"变成 git status 里的一条脏改动。
+        self._index_path = ROOT / "scenes" / "index.json"
+        self._index_backup = self._index_path.read_text(encoding="utf-8")
+
+    def tearDown(self):
+        self._index_path.write_text(self._index_backup, encoding="utf-8")
 
     def test_classify_uploaded_names(self):
         cases = {
@@ -755,9 +762,12 @@ class TestSceneImportRun(unittest.TestCase):
         import scene_import
 
         self.si = scene_import
+        self._index_path = ROOT / "scenes" / "index.json"
+        self._index_backup = self._index_path.read_text(encoding="utf-8")
 
     def tearDown(self):
         self.si.unregister(TMP_SCENE)
+        self._index_path.write_text(self._index_backup, encoding="utf-8")
 
     def test_verify_catches_unreachable_od(self):
         """single_test 的 B0A0 与 B1A1 之间没有连接，试算必须报出来。"""
@@ -941,6 +951,8 @@ class TestSceneLabelContract(unittest.TestCase):
         连带着实时面板的"切场景 / 一致性提示"整段失效。"""
         import scene_import
 
+        index_path = ROOT / "scenes" / "index.json"
+        index_backup = index_path.read_text(encoding="utf-8")
         try:
             scene_import.build_imported_scene(
                 ROOT / "scenes" / "single_test" / "single.net.xml",
@@ -955,6 +967,8 @@ class TestSceneLabelContract(unittest.TestCase):
                              "选中导入场景时应能识别出 id，否则实时面板会当成没选场景")
         finally:
             scene_import.unregister(TMP_SCENE)
+            # 登记会改 updated_at；写回原样，别让跑测试弄脏仓库
+            index_path.write_text(index_backup, encoding="utf-8")
 
     def test_selected_scene_id_handles_empty(self):
         self.assertEqual(self._sid(None), "None")
@@ -1209,6 +1223,152 @@ class TestDemandGuard(unittest.TestCase):
 
         flows = ALLOWED_ACTIONS["BUILD_ROUTES"]["properties"]["flows"]
         self.assertNotIn("default", flows)
+
+
+class TestChatUnify(unittest.TestCase):
+    """对话跑完写统一出口：只翻译本次产物，不重跑仿真。"""
+
+    @staticmethod
+    def _write_run_dir(base: Path, *, with_tripinfo: bool = True) -> Path:
+        (base / "sim.sumocfg").write_text(
+            "<?xml version='1.0' encoding='utf-8'?>\n<configuration>\n"
+            "  <time><begin value=\"0\"/><end value=\"300\"/></time>\n"
+            "</configuration>\n",
+            encoding="utf-8",
+        )
+        if with_tripinfo:
+            (base / "tripinfo.xml").write_text(
+                "<?xml version='1.0' encoding='utf-8'?>\n<tripinfos>\n"
+                '  <tripinfo id="v1" depart="0" arrival="30" duration="30" '
+                'routeLength="300" waitingTime="2" timeLoss="4" speed="10" '
+                'devices="vehroute" vType="car"/>\n'
+                '  <tripinfo id="v2" depart="0" arrival="24" duration="24" '
+                'routeLength="300" waitingTime="0" timeLoss="1" speed="12.5" '
+                'devices="vehroute" vType="car"/>\n'
+                "</tripinfos>\n",
+                encoding="utf-8",
+            )
+        (base / "fcd.xml").write_text(
+            "<?xml version='1.0' encoding='utf-8'?>\n<fcd-export>\n"
+            '  <timestep time="0.00"/>\n  <timestep time="1.00"/>\n</fcd-export>\n',
+            encoding="utf-8",
+        )
+        return base
+
+    def test_export_writes_same_source_result(self):
+        """result.json 的数字必须来自这次 tripinfo：ΣrouteLength / Σduration。"""
+        import tempfile
+
+        from t5 import unify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = self._write_run_dir(Path(tmp))
+            info = unify.export(run_dir, scene_id="single_tls", vph=300, demand_source="用户原话")
+
+            saved = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+            self.assertAlmostEqual(saved["metrics"]["mean_speed_ms"]["value"], 600 / 54, places=4)
+            self.assertEqual(saved["meta"]["source"], "chat")
+            self.assertEqual(saved["meta"]["params"]["vph"], 300)
+            self.assertEqual(saved["meta"]["params"]["demand_source"], "用户原话")
+            # 时长从 cfg 的 end 读，不靠模型口头数字
+            self.assertEqual(saved["meta"]["params"]["duration_s"], 300.0)
+            self.assertEqual(saved["metrics"]["vehicles_completed"], 2)
+            self.assertTrue(info["map_ready"])
+
+    def test_export_refuses_when_no_simulation_ran(self):
+        import tempfile
+
+        from t5 import unify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = self._write_run_dir(Path(tmp), with_tripinfo=False)
+            with self.assertRaises(unify.UnifyError):
+                unify.export(run_dir)
+            self.assertFalse((run_dir / "result.json").exists())
+
+    def test_artifacts_flag_reports_missing_map_data(self):
+        import tempfile
+
+        from t5 import unify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = self._write_run_dir(Path(tmp))
+            (run_dir / "fcd.xml").unlink()
+            info = unify.export(run_dir)
+            self.assertFalse(info["map_ready"])
+            self.assertFalse(info["result"]["meta"]["artifacts"]["fcd"])
+
+    def test_duration_from_text_does_not_eat_demand(self):
+        """"300 辆/小时，仿真 600 秒"：流量和时长必须是两个数。"""
+        from agent.agent_mcp import demand_from_text, duration_from_text
+
+        text = "单路口场景，车流改成 300 辆/小时，仿真 600 秒"
+        self.assertEqual(demand_from_text(text), 300)
+        self.assertEqual(duration_from_text(text), 600)
+        self.assertIsNone(duration_from_text("帮我建一个环岛场景"))
+
+    def test_sumocfg_exports_fcd_and_tls_states(self):
+        """对话链路的 cfg 也要导出地图要的两样，否则跑完只有数字没有画面。"""
+        try:
+            sys.path.insert(0, str(ROOT / "providers"))
+            import provider_sumo_builder as psb
+        except Exception as exc:  # noqa: BLE001 - 依赖缺失就跳过，不让测试环境背锅
+            self.skipTest(f"provider 不可导入: {exc}")
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            net = out / "net.net.xml"
+            net.write_text("<net/>", encoding="utf-8")
+            rou = out / "routes.rou.xml"
+            rou.write_text("<routes/>", encoding="utf-8")
+            res = psb.write_sumocfg.fn(
+                net=str(net),
+                routes=str(rou),
+                options={"out_dir": str(out), "tls_ids": ["A0"], "end": 300},
+            )
+            cfg = Path(res["cfg"]).read_text(encoding="utf-8")
+            additional = Path(res["additional"]).read_text(encoding="utf-8")
+            self.assertIn("fcd-output", cfg)
+            self.assertIn("summary-output", cfg)
+            self.assertIn('end value="300"', cfg)
+            self.assertIn("SaveTLSStates", additional)
+            self.assertIn('source="A0"', additional)
+
+    def test_scene_cfg_copy_keeps_scene_readonly_and_honours_duration(self):
+        """加载场景后：场景包不被改写，运行目录的 cfg 补上 fcd 并听用户的时长。"""
+        import shutil
+        import tempfile
+
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+
+        src = ROOT / "scenes" / "single_tls"
+        if not (src / "sim.sumocfg").is_file():
+            self.skipTest("缺少 single_tls 场景包")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            scene_cfg = Path(tmp) / "scene_copy.sumocfg"
+            shutil.copy2(src / "sim.sumocfg", scene_cfg)
+            before = scene_cfg.read_text(encoding="utf-8")
+
+            state = AgentState.create(goal="仿真 300 秒，车流 300 辆/小时", workspace=str(work))
+            agent = ChatSUMOAgentMCP(mcp=None)
+            target = agent._copy_scene_cfg(
+                str(scene_cfg), str(src / "net.net.xml"), str(src / "routes.rou.xml"), state
+            )
+
+            self.assertEqual(scene_cfg.read_text(encoding="utf-8"), before, "场景包被就地改写了")
+            cfg = Path(target).read_text(encoding="utf-8")
+            self.assertIn('end value="300"', cfg)
+            self.assertIn("fcd-output", cfg)
+            self.assertIn("tls_dump.add.xml", cfg)
+            # 信号状态导出挂在 additional 文件里，不是内联在 cfg 里
+            self.assertIn("SaveTLSStates", (work / "tls_dump.add.xml").read_text(encoding="utf-8"))
+            self.assertEqual(state.context.get("duration_s"), 300.0)
 
 
 if __name__ == "__main__":

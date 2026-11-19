@@ -230,6 +230,15 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
     tripinfo = options.get("tripinfo_output", os.path.join(out_dir, "tripinfo.xml"))
     tripinfo_abs = tripinfo if os.path.isabs(tripinfo) else os.path.abspath(tripinfo)
     
+    # 地图回放要的两项：逐秒车辆位置（fcd）与逐秒信号状态（tls_states）。
+    # 它们只是"多记一份日志"，不改变车辆运动，因此不影响指标；
+    # 但少了它们，对话跑完就只能看数字、看不了地图。
+    fcd = options.get("fcd_output", os.path.join(out_dir, "fcd.xml"))
+    fcd_abs = fcd if os.path.isabs(fcd) else os.path.abspath(fcd)
+    summary_out = options.get("summary_output", os.path.join(out_dir, "summary.xml"))
+    summary_abs = summary_out if os.path.isabs(summary_out) else os.path.abspath(summary_out)
+    tls_states_name = "tls_states.xml"
+
     edge_data_file = options.get("edge_data_file", os.path.join(out_dir, "edgedata.xml"))
     edge_data_abs = edge_data_file if os.path.isabs(edge_data_file) else os.path.abspath(edge_data_file)
     edge_additional = options.get("edge_additional_file", os.path.join(out_dir, "edge_data.add.xml"))
@@ -252,6 +261,19 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
             "excludeEmpty": "true",
         },
     )
+    # 信号状态单独导出：fcd 只记车辆，不带灯色，地图回放两者都要
+    for tls_id in options.get("tls_ids") or []:
+        if not tls_id:
+            continue
+        ET.SubElement(
+            additional_root,
+            "timedEvent",
+            {
+                "type": "SaveTLSStates",
+                "source": str(tls_id),
+                "dest": tls_states_name,
+            },
+        )
     ET.indent(additional_root)
     ET.ElementTree(additional_root).write(
         edge_additional_abs,
@@ -269,6 +291,8 @@ def write_sumocfg(net: str, routes: str, options: Dict[str, Any] | None = None) 
     ET.SubElement(time_node, "end", {"value": str(int(options.get("end", 600)))})
     report_node = ET.SubElement(cfg_root, "report")
     ET.SubElement(report_node, "tripinfo-output", {"value": tripinfo_abs})
+    ET.SubElement(report_node, "summary-output", {"value": summary_abs})
+    ET.SubElement(report_node, "fcd-output", {"value": fcd_abs})
     ET.SubElement(report_node, "device.emissions.probability", {"value": "1.0"})
     ET.indent(cfg_root)
     ET.ElementTree(cfg_root).write(cfg, encoding="utf-8", xml_declaration=True)

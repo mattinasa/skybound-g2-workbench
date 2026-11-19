@@ -23,7 +23,12 @@ changing shared compatibility code.
 | 运行方式 | 走的路 | 什么时候用 |
 |---|---|---|
 | **T5 直跑**（默认） | `ui_workbench → t5/service.py → duarouter → SUMO → result.json` | 要出验收指标、要不消耗大模型额度、要两种策略对比 |
-| 对话 Agent | `ui_workbench 拼指令 → chat_turn → MCP → SUMO` | 要改路网 / 改信号 / 让模型解释结果 |
+| 对话 Agent | `ui_workbench 拼指令 → chat_turn → MCP → SUMO → t5/unify 写 result.json` | 要改路网 / 改信号 / 让模型解释结果 |
+
+> 对话链路的收尾也落到同一个出口：跑完用 `t5/unify.py` 把**这一次**的
+> `tripinfo.xml` 翻译成 `result.json`，并让 cfg 同时导出 `fcd.xml` / `tls_states.xml`，
+> 然后通知回放服务换数据源——所以对话跑完不用再手动跑一次 T5，地图与指标就是这次的车。
+> 注意它**不重跑**仿真：重跑会产生第二份 tripinfo，"同源"就成了口号。
 
 > 2026-11-07 之前，工作台的「运行」只是把一句英文指令投进对话框，"跑出来的数"取决于
 > agent 当时怎么生成需求。现在默认走 T5，需求由 `scene.json` 的进出口边自动配对，

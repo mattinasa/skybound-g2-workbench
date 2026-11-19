@@ -118,6 +118,12 @@ def collect_implemented_ops() -> set[str]:
             for comparator in sub.comparators:
                 if isinstance(comparator, ast.Constant) and isinstance(comparator.value, str):
                     ops.add(comparator.value)
+                # 别名分支写成 `if op in ("set_demand", "set_flow", ...)` 时，
+                # 比较对象是 Tuple 而不是常量，之前会被漏掉——那是检查器太窄，不是代码没实现。
+                elif isinstance(comparator, (ast.Tuple, ast.List, ast.Set)):
+                    for element in comparator.elts:
+                        if isinstance(element, ast.Constant) and isinstance(element.value, str):
+                            ops.add(element.value)
     return ops
 
 

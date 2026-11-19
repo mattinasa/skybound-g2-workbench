@@ -694,13 +694,24 @@ def render_t5_result_panel() -> None:
     diagnostics = result.get("diagnostics") or {}
     comparison = st.session_state.get("t5_comparison")
 
-    st.markdown("### 本次运行结果（T5 引擎）")
-    st.caption(
-        f"场景 `{meta.get('scene_id')}`　策略 `{params.get('strategy') or '默认'}`　"
-        f"流量 {params.get('vph')} veh/h（每进口 {params.get('vph_per_approach')}）　"
-        f"时长 {params.get('duration_s')} s　种子 {params.get('seed')}　"
-        f"输出 `{result.get('_out_dir')}`"
-    )
+    title = "本次运行结果（对话链路）" if meta.get("source") == "chat" else "本次运行结果（T5 引擎）"
+    st.markdown(f"### {title}")
+    # 条件按"有就写、没有就不写"拼：对话链路拿不到种子/每进口流量时，
+    # 不要印一串 None 出来（那会让人以为参数丢了）。
+    bits = [f"场景 `{meta.get('scene_id') or '（未绑定场景）'}`"]
+    if params.get("strategy"):
+        bits.append(f"策略 `{params['strategy']}`")
+    if params.get("vph") is not None:
+        per = params.get("vph_per_approach")
+        bits.append(f"流量 {params['vph']:g} veh/h" + (f"（每进口 {per:g}）" if per is not None else ""))
+    if params.get("duration_s") is not None:
+        bits.append(f"时长 {params['duration_s']:g} s")
+    if params.get("seed") is not None:
+        bits.append(f"种子 {params['seed']}")
+    if params.get("demand_source"):
+        bits.append(f"车流来源 {params['demand_source']}")
+    bits.append(f"输出 `{result.get('_out_dir')}`")
+    st.caption("　".join(bits))
     if st.session_state.get("t5_note"):
         st.caption(st.session_state["t5_note"])
 

@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 # === Project-local modules (rename according to your path layout) ===
 from agent.state import AgentState, KPI
 from agent.mcp_uplink import MCPUplink
-from agent.agent_mcp import ChatSUMOAgentMCP
+from agent.agent_mcp import ChatSUMOAgentMCP, demand_from_text
 # from agent.policy import PolicyEngine
 from mcp import StdioServerParameters
 
@@ -16,6 +16,9 @@ from mcp import StdioServerParameters
 import ui_workbench
 # T4 对比区条件一致性判定（纯逻辑，可单测）
 import compare_conditions
+# 统一出口：把本次对话真的跑出来的产物翻译成 result.json（不重跑仿真）
+from t5 import service as t5_service
+from t5 import unify as t5_unify
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
@@ -593,9 +596,100 @@ async def _run_agent_steps(agent: ChatSUMOAgentMCP, state: AgentState, status_sl
             break
 
 
+def _export_unified_run(state: AgentState) -> dict:
+    """把本次对话**真的跑出来的**产物翻译成统一出口，并同步指标卡与地图。
+
+    关键：这里不重跑仿真。面板读数与地图轨迹都来自这一次的 tripinfo/fcd，
+    否则"同源"只是口号——两次发车时刻不同，平均速度必然对不上。
+
+    返回给页面用的摘要（成功/失败、数字、地图有没有切过去）。
+    """
+    run_dir = Path(state.workspace or WORKSPACE)
+    demand = state.context.get("demand") or {}
+    scene_id = state.context.get("loaded_scene")
+    if not scene_id:
+        # 没走 LOAD_SCENE（自己建网/建车流）时，用侧边栏选中的场景标注这次结果，
+        # 让面板能对上"我在哪个场景里跑的这一句"；取不到就留空。
+        try:
+            scene_id = ui_workbench._selected_scene_id()
+        except Exception:  # noqa: BLE001 - 纯标注用途，取不到不影响结果
+            scene_id = None
+
+    try:
+        info = t5_unify.export(
+            run_dir,
+            scene_id=scene_id,
+            vph=demand.get("vph"),
+            strategy=None,
+            duration=state.context.get("duration_s"),
+            demand_source=demand.get("source"),
+        )
+    except (t5_unify.UnifyError, FileNotFoundError, ValueError) as exc:
+        return {"ok": False, "reason": "no_run", "message": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - 翻译失败不该让整轮对话报错
+        logging.exception("unify export failed: %s", exc)
+        return {"ok": False, "reason": "error", "message": f"统一出口写入失败：{exc}"}
+
+    result = info["result"]
+    result["_out_dir"] = str(run_dir.resolve())
+    metrics = result.get("metrics") or {}
+    speed = (metrics.get("mean_speed_ms") or {}).get("value")
+
+    # 结果面板读的是 session_state 里的这份，不刷新它面板就会停在上一次 T5 直跑。
+    st.session_state["t5_result"] = result
+    st.session_state["t5_comparison"] = None
+    st.session_state["t5_error"] = None
+    st.session_state["t5_note"] = "本次结果来自对话链路，与地图回放是同一次仿真。"
+
+    # 指标卡以 result.json 为准（与「本次运行结果」面板、导出区同一份数据）；
+    # CO2 不在结果口径里，保留 _refresh_dashboard_metrics 之前算的值。
+    current = dict(st.session_state.get("dashboard_metrics") or _default_dashboard_metrics())
+    current.update(t5_service.dashboard_patch(result, current))
+    st.session_state["dashboard_metrics"] = current
+
+    map_ok, map_msg = False, "本次 cfg 没有导出 fcd.xml"
+    if info["map_ready"]:
+        try:
+            map_ok, map_msg = ui_workbench._live_reload(run_dir)
+        except Exception as exc:  # noqa: BLE001 - 回放服务没起不该影响对话
+            map_ok, map_msg = False, f"回放服务不可用：{exc}"
+
+    params = (result.get("meta") or {}).get("params") or {}
+    # 兜底校验：用户说了流量、但这次跑的不是那个数（例如场景自带固定需求），
+    # 必须当面说清，否则又会变成"我说 300、跑出来 400"的静默差错。
+    requested = demand_from_text(getattr(state, "goal", "") or "")
+    demand_warning = None
+    if requested and (params.get("vph") is None or int(params["vph"]) != requested):
+        actual = params.get("vph")
+        demand_warning = (
+            f"原话里的 {requested} veh/h 这次没有生效"
+            f"（本次实际：{f'{int(actual)} veh/h' if actual else '场景自带固定需求'}）。"
+            "要按这个流量跑，请再说一句「车流改成 "
+            f"{requested} 辆/小时」，让它重建车流后再仿真。"
+        )
+
+    return {
+        "ok": True,
+        "metrics": {
+            "speed": float(speed) if speed is not None else None,
+            "completed": metrics.get("vehicles_completed"),
+            "vph": params.get("vph"),
+            "duration": params.get("duration_s"),
+            "demand_source": params.get("demand_source"),
+        },
+        "demand_warning": demand_warning,
+        "map_ok": map_ok,
+        "map_msg": map_msg,
+        "result_path": info["result_path"],
+    }
+
+
 async def _finalize_chat_turn(uplink: MCPUplink, state: AgentState, user_text: str, status_slot) -> None:
     if not st.session_state.get("last_run_failed", False):
         await _refresh_dashboard_metrics(uplink, state)
+        # 先算指标（含 CO2），再用统一出口的数覆盖速度/行程时间/完成车辆，
+        # 保证顶部卡与 result.json 逐位一致。
+        st.session_state["chat_export"] = _export_unified_run(state)
         latest_snapshot = _build_scenario_snapshot(user_text)
         if latest_snapshot:
             st.session_state["latest_scenario"] = latest_snapshot
@@ -606,6 +700,8 @@ async def _finalize_chat_turn(uplink: MCPUplink, state: AgentState, user_text: s
 async def chat_turn(user_text: str, status_slot):
     tti_log = []
     t0 = time.time()
+    # 这一轮的起点：页面用它判断 result.json 是"刚写的"还是"上一轮的"
+    st.session_state["_turn_started_at"] = t0
     st.session_state["last_run_failed"] = False
     st.session_state["last_run_error"] = None
     render_loading_status(status_slot, "Connecting to providers", "Starting ChatSUMO run...", 0.05)
@@ -1217,15 +1313,59 @@ if prompt:
     # Execute one full turn
     asyncio.run(chat_turn(prompt, status_slot))
 
-    # 对话链路目前只写 tripinfo / 日志，不产出统一出口（result.json + fcd.xml）。
-    # 面板与地图读的是上一份产物，必须显式说明，否则会被当成"这次对话跑出来的数"。
+    # 这次对话有没有产出统一出口：有就直接报数（面板/地图都读它）；
+    # 没有就明确说"面板还是上一次的"，绝不让旧结果冒充这次的结果。
+    _export = st.session_state.pop("chat_export", None)
     _unified = os.path.join("runs", "session_chat", "result.json")
-    if not st.session_state.get("last_run_failed", False) and not os.path.exists(_unified):
-        st.warning(
-            "本次对话运行只留下了 tripinfo.xml 与日志。指标面板和地图仍显示上一次 "
-            "T5 直跑的结果（对话链路尚未写入统一出口）。要更新面板与地图，"
-            "请用侧边栏「T5 直跑」按同样参数跑一次。"
-        )
+    _notice = None
+    if not st.session_state.get("last_run_failed", False):
+        if _export and _export.get("ok"):
+            _m = _export.get("metrics") or {}
+            _speed = _m.get("speed")
+            _demand = _m.get("vph")
+            _duration = _m.get("duration")
+            _source = _m.get("demand_source")
+            _head = (
+                f"本次对话已真跑 SUMO 并写入统一出口 runs/session_chat/result.json："
+                f"平均速度 {_speed:.3f} m/s，完成 {_m.get('completed')} 辆"
+                if _speed is not None
+                else "本次对话已真跑 SUMO 并写入统一出口 runs/session_chat/result.json"
+            )
+            _cond = []
+            if _demand is not None:
+                _cond.append(f"{float(_demand):g} veh/h")
+            if _duration is not None:
+                _cond.append(f"{float(_duration):g} 秒")
+            if _cond:
+                _head += f"（条件：{' × '.join(_cond)}"
+                _head += f"，来源：{_source}）" if _source else "）"
+            if _export.get("map_ok"):
+                _head += "。地图已切到本次运行，车与指标同源。"
+            else:
+                _head += f"。地图未更新（{_export.get('map_msg')}）。"
+            if _export.get("demand_warning"):
+                _head += f"\n\n注意：{_export['demand_warning']}"
+            _notice = ("success", _head)
+        elif _export and _export.get("reason") == "error":
+            _notice = ("warning", _export.get("message") or "统一出口写入失败")
+        else:
+            # 这次只对话/只分析，没有新的仿真产物
+            _notice = (
+                "info",
+                "这次对话没有运行仿真（或运行未完成），因此没有新的统一出口。"
+                "指标面板与地图仍显示上一次的结果。",
+            )
+    elif os.path.exists(_unified):
+        _notice = ("info", "本次对话中断，未更新统一出口；指标面板与地图仍是上一次的结果。")
+
+    if _notice:
+        _level, _text = _notice
+        getattr(st, _level)(_text)
+        # 带结果的一轮写进对话记录并重跑一次：T5 结果面板与顶部卡在页面更早的位置，
+        # 只有重跑才能让它们立刻显示本次产物（否则要等用户下一次操作）。
+        if _export and _export.get("ok"):
+            st.session_state.history.append(("assistant", _text))
+            st.rerun()
     render_top_metrics(
         mean_speed_slot,
         travel_time_slot,
