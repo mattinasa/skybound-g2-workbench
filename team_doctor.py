@@ -120,7 +120,7 @@ def _check_optional_tools() -> None:
     if node and npm:
         _status("OK", "前端工具", f"node={node}")
     else:
-        _status("WARN", "前端工具", "未找到 Node.js/npm；只影响 T3/T4 的网页开发")
+        _status("WARN", "前端工具", "未找到 Node.js/npm；只影响地图与工作台的网页开发")
 
     if os.environ.get("OPENAI_API_KEY"):
         _status("OK", "模型 Key", "已设置（不显示内容）")

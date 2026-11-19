@@ -34,7 +34,7 @@ if errorlevel 1 (
 )
 
 if not exist "frontend\t3-map\node_modules" (
-    echo [1/3] 安装 T3 前端依赖...
+    echo [1/3] 安装地图前端依赖...
     pushd "frontend\t3-map"
     call npm install
     if errorlevel 1 (
