@@ -49,11 +49,15 @@ CASES: list[tuple[str, tuple[str, ...]]] = [
 
 
 def run_case(name: str) -> tuple[int, str]:
+    # 管道在 Windows 上默认按 ANSI 代码页编码，check_scene.py 输出的 ❌ 会把它
+    # 冲崩（父进程只看到 UnicodeEncodeError），所以两边都说好 UTF-8。
     proc = subprocess.run(
         [sys.executable, str(CHECKER), str(BAD_DIR / name)],
         cwd=str(SCENE_CWD),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")

@@ -18,6 +18,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Windows 下被 subprocess 调用时 stdout 是 cp936 管道，末尾的 🎉 编不了会让
+# 脚本以 UnicodeEncodeError 退出——precheck 会误报"契约失败"。统一按 UTF-8 输出。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 PROVIDERS_DIR = ROOT / "providers"
 AGENT_CALLER = ROOT / "agent" / "agent_mcp.py"
 PLANNER_FILE = ROOT / "agent" / "llm_planner.py"

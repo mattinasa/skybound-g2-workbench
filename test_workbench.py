@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -281,6 +283,218 @@ class TestCompareConditions(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 4b. 并排对比视图（compare.json -> 两栏 + 一句话结论）
+# ---------------------------------------------------------------------------
+def _cmp_row(strategy, speed, wait, travel, loss, done, pct=None, result_json=None):
+    row = {
+        "strategy": strategy,
+        "mean_speed_ms": speed,
+        "avg_waiting_time_s": wait,
+        "avg_travel_time_s": travel,
+        "avg_time_loss_s": loss,
+        "vehicles_completed": done,
+        "result_json": result_json or f"runs/session_chat/compare/{strategy}/result.json",
+    }
+    if pct:
+        row["delta_vs_first"] = pct
+    return row
+
+
+def _cmp(rows):
+    return {
+        "schema_version": 1,
+        "baseline": rows[0]["strategy"],
+        "rows": rows,
+        "params": {"scene_id": "single_tls", "vph": 600, "duration_s": 600, "seed": 42},
+    }
+
+
+class TestComparisonView(unittest.TestCase):
+    """并排面板的纯逻辑：只读 compare.json，不启动 Streamlit、不跑 SUMO。"""
+
+    def _view(self):
+        return wb.comparison_view(
+            _cmp([
+                _cmp_row("static", 8.876, 20.0, 120.0, 40.0, 80),
+                _cmp_row("actuated", 11.095, 10.0, 100.0, 25.0, 92,
+                         pct={"mean_speed_ms_pct": 24.99,
+                              "avg_waiting_time_s_pct": -50.0,
+                              "avg_travel_time_s_pct": -16.67}),
+            ])
+        )
+
+    def test_two_columns_with_baseline_marked(self):
+        view = self._view()
+        self.assertEqual([c["name"] for c in view["columns"]], ["static", "actuated"])
+        self.assertTrue(view["columns"][0]["is_baseline"])
+        self.assertFalse(view["columns"][1]["is_baseline"])
+
+    def test_baseline_column_has_no_delta(self):
+        view = self._view()
+        for item in view["columns"][0]["items"]:
+            self.assertIsNone(item["delta"], f"基准列 {item['label']} 不该显示变化")
+
+    def test_delta_color_follows_better_direction(self):
+        """速度涨是改善（normal=绿），等待涨是变差（inverse 让负值显绿）。"""
+        view = self._view()
+        items = {i["label"]: i for i in view["columns"][1]["items"]}
+        for label in ("平均速度", "完成车辆"):
+            self.assertEqual(items[label]["delta_color"], "normal")
+        for label in ("平均等待", "平均行程", "时间损失"):
+            self.assertEqual(items[label]["delta_color"], "inverse")
+
+    def test_missing_pct_is_computed_here(self):
+        """T5 只给了速度/等待/行程三项百分比，时间损失与完成车辆由工作台补算。"""
+        view = self._view()
+        items = {i["label"]: i for i in view["columns"][1]["items"]}
+        self.assertEqual(items["时间损失"]["delta"], "-37.5%")     # 25 / 40
+        self.assertEqual(items["完成车辆"]["delta"], "+15.0%")     # 12 / 80
+        self.assertEqual(items["平均速度"]["delta"], "+25.0%")
+
+    def test_verdict_picks_faster_strategy(self):
+        verdict = self._view()["verdict"]
+        self.assertIn("actuated", verdict)
+        self.assertIn("更优", verdict)
+        self.assertIn("+25.0%", verdict)
+        self.assertIn("-50.0%", verdict)
+
+    def test_verdict_says_baseline_wins_when_it_does(self):
+        view = wb.comparison_view(
+            _cmp([
+                _cmp_row("static", 12.0, 5.0, 90.0, 10.0, 99),
+                _cmp_row("actuated", 9.0, 12.0, 130.0, 30.0, 85,
+                         pct={"mean_speed_ms_pct": -25.0,
+                              "avg_waiting_time_s_pct": 140.0,
+                              "avg_travel_time_s_pct": 44.4}),
+            ])
+        )
+        self.assertIn("没有带来改善", view["verdict"])
+
+    def test_single_row_has_no_comparison(self):
+        view = wb.comparison_view(_cmp([_cmp_row("static", 9.0, 5.0, 90.0, 10.0, 99)]))
+        self.assertEqual(len(view["columns"]), 1)
+        self.assertIn("没有可比对象", view["verdict"])
+
+    def test_condition_text_lists_params(self):
+        cond = self._view()["condition"]
+        for bit in ("single_tls", "600 veh/h", "600 s", "seed 42"):
+            self.assertIn(bit, cond)
+
+    def test_missing_values_render_dash(self):
+        view = wb.comparison_view(_cmp([
+            {"strategy": "static", "mean_speed_ms": None},
+            {"strategy": "actuated", "mean_speed_ms": 11.0},
+        ]))
+        self.assertEqual(view["columns"][0]["items"][0]["value"], "—")
+        self.assertEqual(view["columns"][1]["items"][1]["value"], "—")
+
+    def test_empty_comparison_is_safe(self):
+        view = wb.comparison_view({})
+        self.assertEqual(view["columns"], [])
+        self.assertEqual(view["verdict"], "")
+        wb.comparison_view({"rows": []})  # 不抛异常即可
+
+    def test_detail_table_still_available(self):
+        """原有单表作为「完整明细」保留，列名不变（导出 CSV 依赖它）。"""
+        rows = wb._comparison_rows(_cmp([
+            _cmp_row("static", 8.876, 20.0, 120.0, 40.0, 80),
+            _cmp_row("actuated", 11.095, 10.0, 100.0, 25.0, 92,
+                     pct={"mean_speed_ms_pct": 24.99,
+                          "avg_waiting_time_s_pct": -50.0,
+                          "avg_travel_time_s_pct": -16.67}),
+        ]))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[1]["速度变化"], "+24.99%")
+        self.assertEqual(rows[0]["速度变化"], "基准")
+        self.assertEqual(rows[1]["完成车辆"], 92)
+
+
+# ---------------------------------------------------------------------------
+# 4c. 回放运行选择器（replay_candidates）
+# ---------------------------------------------------------------------------
+class TestReplayPicker(unittest.TestCase):
+    """只做目录扫描与标签拼装，不连服务、不起前端。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "runs"
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _make(self, name, *, scene="single_tls", strategy="actuated", vph=600,
+              duration=600, speed=11.09, finished="2026-11-25T10:00:00", fcd=True):
+        folder = self.root / name
+        folder.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "meta": {
+                "scene_id": scene,
+                "finished_at": finished,
+                "params": {"strategy": strategy, "vph": vph,
+                           "duration_s": duration, "seed": 42},
+            },
+            "metrics": {"mean_speed_ms": {"value": speed, "kmh": speed * 3.6}},
+        }
+        (folder / "result.json").write_text(json.dumps(payload), encoding="utf-8")
+        if fcd:
+            (folder / "fcd.xml").write_text("<fcd/>", encoding="utf-8")
+        return folder
+
+    def test_requires_both_result_and_fcd(self):
+        self._make("has_both")
+        self._make("no_fcd", fcd=False)
+        items = wb.replay_candidates(self.root)
+        self.assertEqual([i["run_dir"].name for i in items], ["has_both"])
+
+    def test_label_carries_what_matters(self):
+        self._make("one")
+        label = wb.replay_candidates(self.root)[0]["label"]
+        for bit in ("single_tls", "actuated", "600 veh/h", "600 s", "11.09 m/s"):
+            self.assertIn(bit, label)
+        self.assertNotIn("None", label)
+
+    def test_duplicate_labels_get_suffix(self):
+        self._make("a")
+        self._make("b")
+        labels = [i["label"] for i in wb.replay_candidates(self.root)]
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(len(set(labels)), 2, "同参数两次运行不能在下拉里重名")
+        self.assertTrue(labels[1].endswith("（#2）"))
+
+    def test_sorted_by_finished_at_desc(self):
+        self._make("old", finished="2026-11-20T09:00:00")
+        self._make("new", finished="2026-11-25T21:30:00")
+        names = [i["run_dir"].name for i in wb.replay_candidates(self.root)]
+        self.assertEqual(names, ["new", "old"])
+
+    def test_broken_result_json_is_skipped(self):
+        folder = self.root / "broken"
+        folder.mkdir()
+        (folder / "result.json").write_text("{not json", encoding="utf-8")
+        (folder / "fcd.xml").write_text("<fcd/>", encoding="utf-8")
+        self._make("ok")
+        self.assertEqual([i["run_dir"].name for i in wb.replay_candidates(self.root)], ["ok"])
+
+    def test_empty_dir_returns_empty(self):
+        self.assertEqual(wb.replay_candidates(self.root), [])
+
+    def test_underscore_dirs_are_hidden(self):
+        """_test_* / _demo_backup_* 是测试与备份产物，不该出现在"选哪次回放"里。"""
+        self._make("_test_t5_service")
+        self._make("_demo_backup_single_tls")
+        self._make("session_chat")
+        names = [i["run_dir"].name for i in wb.replay_candidates(self.root)]
+        self.assertEqual(names, ["session_chat"])
+
+    def test_same_dir_handles_windows_paths(self):
+        self.assertFalse(wb._same_dir("", self.root))
+        self.assertTrue(wb._same_dir(self.root, self.root))
+        if os.name == "nt":
+            self.assertTrue(wb._same_dir("C:/Temp/Runs", "c:\\temp\\runs"))
+
+
+# ---------------------------------------------------------------------------
 # 5. 一组坏样本
 # ---------------------------------------------------------------------------
 class TestBadCases(unittest.TestCase):
@@ -304,6 +518,22 @@ class TestBadCases(unittest.TestCase):
         )
         self.assertNotEqual(code, 0)
         self.assertIn("不存在道路", output)
+
+    def test_checker_survives_ansi_pipe(self):
+        """回归：Windows 管道默认按 ANSI 代码页编码，check_scene.py 的 ❌ 曾把它冲崩，
+        precheck/坏样本因此报"校验失败"——其实是脚本没跑完。"""
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "gbk"  # 模拟最坏情况：环境强制 GBK
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "check_scene.py"),
+             str(ROOT / "bad_cases" / "bad_wrong_edge.rou.xml")],
+            cwd=str(ROOT / "scenes" / "single_test"),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
+            timeout=60,
+        )
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        self.assertNotIn("UnicodeEncodeError", combined)
+        self.assertIn("不存在道路", combined)
 
 
 # ---------------------------------------------------------------------------

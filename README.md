@@ -109,7 +109,8 @@ T5 跑完，主区出现四张卡 + 对比表：
 
 - **平均速度**（口径 `distance_weighted`，即 ΣrouteLength / Σduration）、**平均等待**、**需求完成率**、**折算通行能力**
 - 展开「指标口径」能看到另外两种算法的值和偏差；偏差 ≥2% 会提示"报告里必须写清口径"
-- 双策略对比会渲染成表格（速度 / 等待 / 行程 / 时间损失 / 完成车辆 + 相对基准的变化）
+- 双策略对比是**并排两栏**：左基准、右对照，每一格带相对基准的变化（绿=改善、红=变差），
+  上方一句话结论（按平均速度判定谁更优、差多少），完整明细表收在下方「完整对比明细」里
 - 下载：`result.json`、指标 CSV、`compare.json`、打包 zip
 - 侧边栏 ⑥ 的「历史运行对比导出」会扫 `runs/**/result.json`（含 `compare/` 子目录），
   按结束时间倒序列成总表，一键导出一份 CSV（列与 `t5/export.py` 一致，带 BOM，Excel 双击不乱码）。
@@ -160,6 +161,12 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 再让回放服务热切换到这次运行的产物（`GET /api/replay?run_dir=...`），画面与指标仍然同源。
 刚在页面上跑完一次 T5 时，点「重载回放」让画面跟上最新一次运行。
 
+**回放哪一次运行，可自己挑**：面板底部有「回放数据源」下拉，列出 `runs/` 下**同时有
+`result.json` 和 `fcd.xml`** 的全部运行（时间 · 场景 · 策略 · 流量 · 时长 · 均速），
+选中后点「切到这个运行」即换数据源，**不重跑仿真**，指标也不变。
+只有 `result.json` 没有轨迹、或只有轨迹没有指标的历史，不会出现在列表里——宁可少一个选项，
+也不给一个画面对不上的选项。`_test_*` / `_demo_backup_*` 这类测试与备份目录被排除在外。
+
 ### 对比区"同条件"校验
 
 两次运行要能比较策略，必须条件相同。对比区会逐项摆出场景 / 交通需求 / 时长 / 种子，
@@ -170,13 +177,15 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 89 个用例，约 30 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 129 个用例，约 20 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账
 ```
 
 `test_workbench.py` 覆盖：场景数据完整性、指令拼装、参数校验、同条件判定、坏样本报错、
+并排对比视图（两栏结构 / 差值补算 / 颜色方向 / 结论文案 / 缺项容错）、
+回放数据源下拉（只认 result+fcd / 标签拼装 / 重名去重 / 时间倒序 / 隐藏测试目录）、
 侧边栏交互（AppTest，含"切场景参数串台"回归）、T5 直跑（含真启动 SUMO 的端到端用例）、
 标准文件导入（解析 / 方位归一 / OD 去重 / 登记与回滚 / duarouter 试算 / 与预设结果一致）、
 历史导出、整页冒烟。
@@ -190,11 +199,16 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 | `edgedata.xml` 未进指标 | 文件已产出，但没算排队长度 / 密度 / 饱和度 | 面板只有速度 / 等待 / 完成率 / 时间损失四项 |
 | 排放一栏是 N/A | `vType` 没开 `emissionClass`，T5 口径不含 CO2 | 顶部排放卡片保持 N/A，不要现场现编数字 |
 | 地图需要前端进程 | 回放后端 8765 + 前端 5180 都要起；前端没起时工作台会提示 | 只影响画面，不影响指标 |
-| 回放数据源固定为 `runs/session_chat` | 换场景走工作台的「切到 xxx」（会先补跑一次）；或 `--run-dir` 指定其它目录 | 直接改路径不会生效，必须让服务重载 |
+| 回放列表只认带轨迹的运行 | 面板下拉只列 `result.json` + `fcd.xml` 齐全的目录 | 早期没导 fcd 的运行看不到，重跑一次即可 |
 | OSM 真实城市路网 | 代理环境 502，成功率不稳定 | 演示只用内置场景 / 本地文件导入 |
 | 导入试算上限 180 s | `run_duarouter` 的 timeout | 超大路网会报"试算超时"，拆分路网或只导主进口 |
 
 ### 常见问题
+
+- **页面偶尔整块变红，报 `NotFoundError: removeChild`**：Streamlit 前端在页面元素
+  频繁重建时的已知渲染 bug（对话回合多次渐进刷新、地图 iframe 与其它组件同屏更新时易触发）。
+  **F5 刷新即恢复**；服务端仿真、`result.json`、地图服务都不受影响，无需任何补救操作。
+  最早记录见 `docs/对话实测_20261119.md`。
 
 - **停止后点不动启动**：`stop` 会结束 SUMO 进程，服务端不支持热重启。重跑 `t3_live_server.py --loop` 再刷新页面。
 - **切回上一个场景，参数回到默认值**：Streamlit 会清理未渲染控件的 state。已保证的是"不串台"（不会把 A 场景的数字带进 B 场景）。

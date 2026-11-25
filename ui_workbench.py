@@ -277,6 +277,9 @@ def run_check_scene(checker: Path, cwd: Path | None = None,
             cwd=str(cwd or checker.parent),
             capture_output=True,
             text=True,
+            # 一组的脚本输出 ❌，管道默认是 ANSI 代码页会把它冲崩；两边统一 UTF-8
+            encoding="utf-8",
+            errors="replace",
             timeout=60,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
@@ -616,6 +619,83 @@ def _history_rows(runs_dir: Path | None = None) -> list[dict[str, Any]]:
     return rows
 
 
+def _replay_label(row: dict[str, Any]) -> str:
+    """下拉里的一行：时间 · 场景 · 策略 · 流量 · 时长 · 均速。
+
+    只放能区分"这是哪一次运行"的信息；看不懂的字段宁可不写，也不印 None。
+    """
+    parts: list[str] = []
+    stamp = str(row.get("finished_at") or "")
+    if stamp:
+        try:
+            parts.append(datetime.fromisoformat(stamp).strftime("%m-%d %H:%M"))
+        except ValueError:
+            parts.append(stamp[:16])
+    if row.get("scene"):
+        parts.append(str(row["scene"]))
+    if row.get("strategy"):
+        parts.append(str(row["strategy"]))
+    vph = row.get("vph")
+    if isinstance(vph, (int, float)):
+        parts.append(f"{vph:g} veh/h")
+    duration = row.get("duration_s")
+    if isinstance(duration, (int, float)):
+        parts.append(f"{duration:g} s")
+    speed = row.get("mean_speed_ms")
+    if isinstance(speed, (int, float)):
+        parts.append(f"{speed:.2f} m/s")
+    return " · ".join(parts) or "（未命名运行）"
+
+
+def replay_candidates(runs_dir: Path | None = None) -> list[dict[str, Any]]:
+    """可回放的运行：目录里同时有 result.json 和 fcd.xml。
+
+    两个都要——只有 result.json 没有轨迹，画面无从播起；只有 fcd 没有指标，
+    面板上的数就和画面对不上。宁可这个运行不出现在下拉里，也不给一个半截的选项。
+    """
+    items: list[dict[str, Any]] = []
+    seen: dict[str, int] = {}
+    runs_root = Path(runs_dir) if runs_dir else (PROJECT_ROOT / "runs")
+    for row in _history_rows(runs_dir):
+        rel = str(row.get("result_json") or "")
+        if not rel:
+            continue
+        path = Path(rel)
+        if not path.is_absolute():
+            path = PROJECT_ROOT / rel
+        run_dir = path.parent
+        if not (run_dir / "fcd.xml").is_file():
+            continue
+        # 下划线开头是测试/备份产物（_test_* / _demo_backup_*），不摆进下拉误导人
+        try:
+            first = run_dir.relative_to(runs_root).parts[0]
+        except (ValueError, IndexError):
+            first = ""
+        if first.startswith("_"):
+            continue
+        label = _replay_label(row)
+        count = seen.get(label, 0) + 1
+        seen[label] = count
+        items.append(
+            {
+                "run_dir": run_dir,
+                "label": label if count == 1 else f"{label}（#{count}）",
+                "finished_at": str(row.get("finished_at") or ""),
+                "scene": row.get("scene"),
+                "strategy": row.get("strategy"),
+                "speed": row.get("mean_speed_ms"),
+            }
+        )
+    return items
+
+
+def _same_dir(left: Path | str, right: Path | str) -> bool:
+    """Windows 路径大小写不敏感，比较前统一；空值一律判不等。"""
+    if not left or not right:
+        return False
+    return os.path.normcase(str(Path(left))) == os.path.normcase(str(Path(right)))
+
+
 def _history_csv(rows: list[dict[str, Any]]) -> bytes:
     """历史多行 CSV（列与 t5/export.py 完全一致，Excel 双击不乱码）。"""
     try:
@@ -668,6 +748,170 @@ def _comparison_rows(comparison: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return table
+
+
+#: 对比面板的指标清单：(键, 中文名, 单位, 好转方向, 小数位)
+#: 顺序即展示顺序；"好转方向"决定百分比的颜色（速度涨是好事，等待涨是坏事）。
+COMPARE_FIELDS: tuple[tuple[str, str, str, str, int], ...] = (
+    ("mean_speed_ms", "平均速度", "m/s", "up", 2),
+    ("avg_waiting_time_s", "平均等待", "s", "down", 2),
+    ("avg_travel_time_s", "平均行程", "s", "down", 1),
+    ("avg_time_loss_s", "时间损失", "s", "down", 1),
+    ("vehicles_completed", "完成车辆", "辆", "up", 0),
+)
+
+
+def _fmt_number(value: Any, digits: int) -> str:
+    if value is None:
+        return "—"
+    try:
+        return f"{float(value):,.{digits}f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _row_delta_pct(row: dict[str, Any], baseline: dict[str, Any], key: str) -> float | None:
+    """相对基准的变化百分比。
+
+    优先用 T5 在 compare.json 里算好的值；它只给了速度/等待/行程三项，
+    时间损失和完成车辆在这里补算，免得面板上这两格永远是「—」。
+    """
+    given = (row.get("delta_vs_first") or {}).get(f"{key}_pct")
+    if isinstance(given, (int, float)):
+        return float(given)
+    base = baseline.get(key)
+    value = row.get(key)
+    if not isinstance(base, (int, float)) or not isinstance(value, (int, float)):
+        return None
+    if base == 0:
+        return None
+    return (value - base) / abs(base) * 100.0
+
+
+def _comparison_verdict(rows: list[dict[str, Any]], baseline_name: str) -> str:
+    """一句话结论：谁更优、优多少。判据写明白，避免自说自话。"""
+    if len(rows) < 2:
+        return "只跑了一个策略，没有可比对象——再点一次「两条策略对比」或换一套策略重跑。"
+    base = rows[0]
+    ranked = [r for r in rows if isinstance(r.get("mean_speed_ms"), (int, float))]
+    if not ranked:
+        return ""
+    best = max(ranked, key=lambda r: r["mean_speed_ms"])
+    best_name = str(best.get("strategy") or "?")
+    base_speed = base.get("mean_speed_ms")
+    if best is base or (isinstance(base_speed, (int, float))
+                        and best["mean_speed_ms"] <= base_speed + 1e-9):
+        return f"按平均速度判定，基准 `{baseline_name}` 仍是最快的，其余策略没有带来改善。"
+
+    parts: list[str] = []
+    speed_pct = _row_delta_pct(best, base, "mean_speed_ms")
+    if speed_pct is not None:
+        parts.append(f"均速 {speed_pct:+.1f}%")
+    wait_pct = _row_delta_pct(best, base, "avg_waiting_time_s")
+    if wait_pct is not None:
+        parts.append(f"平均等待 {wait_pct:+.1f}%")
+    done, base_done = best.get("vehicles_completed"), base.get("vehicles_completed")
+    if isinstance(done, (int, float)) and isinstance(base_done, (int, float)):
+        diff = done - base_done
+        if abs(diff) >= 1:
+            parts.append(f"完成车辆 {diff:+.0f} 辆")
+    detail = "、".join(parts) if parts else "各项指标见下表"
+    return (f"按平均速度判定 `{best_name}` 更优：相对 `{baseline_name}`，{detail}。"
+            "等待与行程越低越好，负值代表变短。")
+
+
+def comparison_view(comparison: dict[str, Any]) -> dict[str, Any]:
+    """把 compare.json 整理成「并排两栏 + 一句话结论」需要的结构。
+
+    纯函数，不碰 streamlit，方便单测。字段一律容错：缺项显示「—」，
+    不让某个键名改动把整页拖白。
+    """
+    rows = [r for r in (comparison.get("rows") or []) if isinstance(r, dict)]
+    if not rows:
+        return {"condition": "", "columns": [], "verdict": "", "baseline": ""}
+
+    params = comparison.get("params") or {}
+    baseline_name = str(rows[0].get("strategy") or comparison.get("baseline") or "基准")
+
+    bits: list[str] = []
+    if params.get("scene_id"):
+        bits.append(f"场景 {params['scene_id']}")
+    vph = params.get("vph")
+    if isinstance(vph, (int, float)):
+        bits.append(f"{vph:g} veh/h")
+    duration = params.get("duration_s", params.get("duration"))
+    if isinstance(duration, (int, float)):
+        bits.append(f"{duration:g} s")
+    if params.get("seed") is not None:
+        bits.append(f"seed {params['seed']}")
+    condition = ("同一条件：" + " × ".join(bits)) if bits else ""
+
+    columns: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        is_baseline = index == 0
+        items = []
+        for key, label, unit, better, digits in COMPARE_FIELDS:
+            raw = row.get(key)
+            pct = None if is_baseline else _row_delta_pct(row, rows[0], key)
+            items.append(
+                {
+                    "label": label,
+                    "value": _fmt_number(raw, digits) + (f" {unit}" if raw is not None else ""),
+                    "delta": None if is_baseline else (f"{pct:+.1f}%" if pct is not None else "—"),
+                    "delta_color": "normal" if better == "up" else "inverse",
+                }
+            )
+        columns.append(
+            {
+                "name": str(row.get("strategy") or f"策略{index + 1}"),
+                "is_baseline": is_baseline,
+                "items": items,
+            }
+        )
+
+    return {
+        "condition": condition,
+        "columns": columns,
+        "verdict": _comparison_verdict(rows, baseline_name),
+        "baseline": baseline_name,
+    }
+
+
+def render_comparison_block(comparison: dict[str, Any]) -> None:
+    """双策略并排：左基准、右对照，每格带相对变化；完整明细表收在下面。"""
+    view = comparison_view(comparison)
+    st.markdown("**策略对比（同一需求、同一时长、同一随机种子）**")
+    if view["condition"]:
+        st.caption(view["condition"])
+    if view["verdict"]:
+        st.markdown(view["verdict"])
+    if not view["columns"]:
+        return
+
+    for col, column in zip(st.columns(len(view["columns"])), view["columns"]):
+        with col:
+            with st.container(border=True):
+                head = f"**{column['name']}**"
+                if column["is_baseline"]:
+                    head += "　`基准`"
+                st.markdown(head)
+                items = column["items"]
+                for start in range(0, len(items), 2):
+                    pair = items[start:start + 2]
+                    for cell, item in zip(st.columns(len(pair)), pair):
+                        with cell:
+                            st.metric(
+                                item["label"],
+                                item["value"],
+                                item["delta"],
+                                delta_color=item["delta_color"],
+                                border=False,
+                            )
+
+    st.caption("变化百分比相对基准策略；绿色为改善、红色为变差。"
+               "速度与完成车辆越高越好，等待 / 行程 / 时间损失越低越好。")
+    with st.expander("完整对比明细（可直接抄进报告）"):
+        st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
 
 
 def render_t5_result_panel() -> None:
@@ -746,11 +990,7 @@ def render_t5_result_panel() -> None:
                        "报告里必须写清用的是哪个口径，否则两个人的数对不上。")
 
     if comparison:
-        st.markdown("**策略对比（同一需求、同一时长、同一随机种子）**")
-        st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
-        best = max(comparison.get("rows") or [], key=lambda r: r.get("mean_speed_ms") or 0)
-        st.caption(f"基准：`{comparison.get('baseline')}`　速度最高：`{best.get('strategy')}`。"
-                   "百分比为相对第一个策略的变化，等待下降 / 速度上升即为改善。")
+        render_comparison_block(comparison)
 
     downloads = st.columns(4)
     downloads[0].download_button(
@@ -1472,6 +1712,53 @@ def _map_reachable(timeout: float = 2.0) -> bool:
         return False
 
 
+def _render_replay_source_picker(replay: dict[str, Any]) -> None:
+    """选一个历史运行来播——把"只能看最新一次"变成"想看哪次点哪次"。
+
+    切换只让回放服务换数据源（GET /api/replay?run_dir=），不重跑仿真，
+    所以耗时在一两秒量级，指标也不会变。
+    """
+    candidates = replay_candidates()
+    if not candidates:
+        st.caption("runs/ 下还没有带轨迹（fcd.xml）的运行可以回放——先跑一次仿真。")
+        return
+
+    current = str(replay.get("run_dir") or "")
+    labels = [c["label"] for c in candidates]
+    index = 0
+    for i, candidate in enumerate(candidates):
+        if _same_dir(candidate["run_dir"], current):
+            index = i
+            break
+
+    st.markdown("**回放数据源**")
+    picked = st.selectbox(
+        "选择要回放的运行",
+        labels,
+        index=index,
+        label_visibility="collapsed",
+        help="只列同时有 result.json 和 fcd.xml 的运行；切换不重跑仿真，只换画面来源",
+    )
+    target = candidates[labels.index(picked)]
+    same = _same_dir(target["run_dir"], current)
+    col_btn, col_note = st.columns([1, 2])
+    if col_btn.button("切到这个运行", key="live_run_apply", use_container_width=True,
+                      disabled=same,
+                      help="已经在播这一次" if same else "把回放切到选中的运行"):
+        ok, msg = _live_reload(target["run_dir"])
+        st.session_state["live_msg"] = msg
+        st.session_state["live_ok"] = ok
+        st.rerun()
+    if current:
+        try:
+            shown = Path(current).relative_to(PROJECT_ROOT).as_posix()
+        except ValueError:
+            shown = Path(current).as_posix()
+        col_note.caption(f"共 {len(candidates)} 个可回放运行　|　当前 `{shown}`")
+    else:
+        col_note.caption(f"共 {len(candidates)} 个可回放运行")
+
+
 def render_live_map_panel() -> None:
     """实时地图面板入口：同样兜住异常（它排在侧边栏之前渲染，崩了整页都停）。"""
     try:
@@ -1604,10 +1891,19 @@ def _render_live_map_panel() -> None:
             st.session_state["live_ok"] = ok
             st.rerun()
 
+        if is_replay:
+            st.divider()
+            _render_replay_source_picker(replay)
+
         if _map_reachable():
-            iframe(MAP_URL, height=520)
-            st.caption(f"画面由地图前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
-                       f"地图地址 {MAP_URL}")
+            iframe(MAP_URL, height=760)
+            c_full, c_note = st.columns([1, 3])
+            if c_full.link_button("⛶ 全屏观看", MAP_URL, use_container_width=True,
+                                  help="在新标签页打开地图前端独占整页，按 F11 可铺满整个屏幕；"
+                                       "看完切回本标签页，回放不会中断"):
+                pass
+            c_note.caption(f"画面由地图前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
+                           f"地图地址 {MAP_URL}")
         else:
             st.info(f"实时服务已在跑，但地图前端没启动（{MAP_URL} 无响应）。"
                     "双击 `start_t3_map.bat` 或执行 `cd frontend/t3-map && npm run dev`。")

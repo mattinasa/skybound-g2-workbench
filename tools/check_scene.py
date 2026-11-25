@@ -4,6 +4,13 @@ import sys
 import csv
 import xml.etree.ElementTree as ET
 
+# Windows 下被 subprocess 调用时 stdout 是 cp936 管道，本脚本又要输出 emoji
+# （🔍/❌），GBK 编不了会直接 UnicodeEncodeError 退出 1——看起来像"校验失败"，
+# 其实是脚本没跑完。统一按 UTF-8 输出，调用方也用 UTF-8 解码。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 # 工作台/后台调用时需要机器可读的结果，这里非侵入地记录所有输出，
 # 末尾再筛出 ❌ 行生成结构化 JSON（不改变原有校验逻辑与提示文案）。
 _captured: list[str] = []

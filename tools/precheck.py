@@ -24,6 +24,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".venv", "runs", "__pycache__", "node_modules", ".git"}
 
+# 控制台编码在 Windows 上不一定是 UTF-8，本脚本会打印 🚨，编不了会自己中断。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+# 子脚本统一用 UTF-8 通信：它们的 stdout 是管道，默认按 ANSI 代码页编码，
+# 遇到 emoji 直接崩——表现出来就是"契约检查失败"这种假故障。
+_CHILD = {"encoding": "utf-8", "errors": "replace"}
+
 # 团队锁定的版本区间。为什么不精确锁死一个点版本：
 #   下界 2.11.0：mcp 1.16.0 自己声明 Requires-Dist: pydantic>=2.11.0，
 #                低于它的版本 pip 会判定依赖冲突（我们曾锁 2.10.6，是错的）
@@ -83,6 +92,7 @@ def check_compile() -> list[str]:
         capture_output=True,
         text=True,
         cwd=ROOT,
+        **_CHILD,
     )
     if result.returncode != 0:
         problems.append(f"Python 编译失败：\n{result.stdout}{result.stderr}")
@@ -95,7 +105,7 @@ def check_contract() -> list[str]:
     if not script.is_file():
         return ["缺少 tools/check_mcp_contract.py"]
     result = subprocess.run(
-        [sys.executable, str(script)], capture_output=True, text=True, cwd=ROOT
+        [sys.executable, str(script)], capture_output=True, text=True, cwd=ROOT, **_CHILD
     )
     print("[2/4] MCP 契约：", "通过" if result.returncode == 0 else "失败")
     if result.returncode != 0:
