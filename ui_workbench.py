@@ -33,6 +33,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 import requests
@@ -68,6 +69,8 @@ else:
 # T3 的两个服务（可用环境变量覆盖，便于换端口/换机器）
 LIVE_BASE = os.environ.get("T3_LIVE_BASE", "http://127.0.0.1:8765")
 MAP_URL = os.environ.get("T3_MAP_URL", "http://127.0.0.1:5180")
+#: 双地图并排：右侧（对照策略）回放服务的 API 基址，左侧复用 LIVE_BASE（8765）
+COMPARE_API_SECOND = os.environ.get("T3_COMPARE_API", "http://127.0.0.1:8766")
 
 # check_scene.py 由一组随场景包下发，位置不固定，按顺序找
 CHECK_SCENE_CANDIDATES = [
@@ -887,6 +890,119 @@ def comparison_view(comparison: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def dual_map_frames(
+    comparison: dict[str, Any] | None,
+    map_url: str | None = None,
+    first_api: str | None = None,
+    second_api: str | None = None,
+    root: Path | None = None,
+) -> list[dict[str, str]]:
+    """双地图并排的帧数据：左右各一块 iframe 的标题与 src（纯逻辑，可单测）。
+
+    左块指基准策略、右块指对照策略。iframe 的 src 自带两个查询参数：
+    ``?api=`` 让同一份地图前端连不同后端端口，``?run=`` 让它加载时调
+    ``GET /api/replay?run_dir=`` 把数据源切到对应策略的产物目录。
+
+    宁可整块不渲染，也不放一块播错东西的地图：任一行缺 ``run_dir``、
+    或该目录里没有 ``fcd.xml``（画面无从播起），一律返回空列表。
+    """
+    rows = list((comparison or {}).get("rows") or [])
+    if len(rows) < 2:
+        return []
+    map_url = (map_url or MAP_URL).rstrip("/")
+    apis = (first_api or LIVE_BASE, second_api or COMPARE_API_SECOND)
+    base = root or PROJECT_ROOT
+    frames: list[dict[str, str]] = []
+    for index, (row, api) in enumerate(zip(rows[:2], apis)):
+        run_dir = str(row.get("run_dir") or "").strip()
+        if not run_dir:
+            return []
+        fcd_dir = Path(run_dir)
+        if not fcd_dir.is_absolute():
+            fcd_dir = base / run_dir
+        if not (fcd_dir / "fcd.xml").is_file():
+            return []
+        speed = row.get("mean_speed_ms")
+        parts = [str(row.get("strategy") or "?")]
+        if index == 0:
+            parts.append("基准")
+        if isinstance(speed, (int, float)):
+            parts.append(f"{speed:.2f} m/s")
+        src = f"{map_url}/?api={quote(api, safe='')}&run={quote(run_dir, safe='')}"
+        frames.append({"title": " · ".join(parts), "src": src, "run_dir": run_dir})
+    return frames
+
+
+def _replay_api_call(api_base: str, path: str) -> tuple[bool, str, Any]:
+    """调一个回放服务的 GET 接口，返回 (是否成功, 错误摘要, 响应 JSON)。"""
+    try:
+        resp = requests.get(f"{api_base.rstrip('/')}{path}", timeout=3)
+        data = resp.json()
+        return bool(data.get("ok", resp.ok)), "", data
+    except Exception as exc:  # 服务没起 / 超时 / 非 JSON
+        return False, f"{type(exc).__name__}: {exc}", None
+
+
+def render_dual_map(comparison: dict[str, Any]) -> None:
+    """对比跑完后在指标卡片下方并排两块回放地图（左基准 / 右对照）。"""
+    frames = dual_map_frames(comparison)
+    if not frames:
+        st.caption("地图并排（可选）：需要两次对比运行都带轨迹产物（run_dir + fcd.xml），"
+                   "且对照策略的回放服务已起在 8766 端口。缺任一项就只显示上面的指标。")
+        return
+    if not _map_reachable():
+        st.caption(f"地图前端未启动（{MAP_URL} 无响应），并排画面暂不可见；"
+                   "指标对比不受影响。")
+        return
+    left, right = st.columns(2)
+    for col, frame, role in zip((left, right), frames, ("基准策略", "对照策略")):
+        with col:
+            st.markdown(f"**{frame['title']}**　`{role}`")
+            iframe(frame["src"], height=430)
+            st.link_button("⛶ 全屏观看这块地图", frame["src"], use_container_width=True,
+                           help="在新标签页打开这块地图独占整页，按 F11 铺满屏幕；"
+                                "回放由服务端驱动，切走再切回来画面不中断")
+
+    # 同步控制：两个回放服务是独立进程，各播各的；这里一次点击同时管两边。
+    st.caption("两个回放服务互不隶属——上面主面板的暂停只管 8765，管不到 8766。"
+               "要两块画面一起动，用下面这排按钮。")
+    b_pause, b_resume, b_restart, b_align = st.columns(4)
+    if b_pause.button("⏸ 两边同时暂停", key="dual_pause"):
+        results = [_replay_api_call(api, "/api/control?action=pause")
+                   for api in (LIVE_BASE, COMPARE_API_SECOND)]
+        failed = [msg for ok, msg, _ in results if not ok]
+        (st.toast if not failed else st.warning)(
+            "两边都已暂停" if not failed else f"部分暂停失败：{failed[0]}")
+        st.rerun()
+    if b_resume.button("▶ 两边同时继续", key="dual_resume"):
+        results = [_replay_api_call(api, "/api/control?action=resume")
+                   for api in (LIVE_BASE, COMPARE_API_SECOND)]
+        failed = [msg for ok, msg, _ in results if not ok]
+        (st.toast if not failed else st.warning)(
+            "两边都已继续" if not failed else f"部分继续失败：{failed[0]}")
+        st.rerun()
+    if b_restart.button("⟲ 从头同步播", key="dual_restart"):
+        for api in (LIVE_BASE, COMPARE_API_SECOND):
+            _replay_api_call(api, "/api/control?action=seek&t=0")
+        results = [_replay_api_call(api, "/api/control?action=start")
+                   for api in (LIVE_BASE, COMPARE_API_SECOND)]
+        failed = [msg for ok, msg, _ in results if not ok]
+        (st.toast if not failed else st.warning)(
+            "两边都已从 0 秒开始播放" if not failed else f"部分启动失败：{failed[0]}")
+        st.rerun()
+    if b_align.button("⇄ 对齐到基准时刻", key="dual_align"):
+        ok, msg, data = _replay_api_call(LIVE_BASE, "/api/state")
+        t = ((data or {}).get("state") or {}).get("time_s") if ok else None
+        if not isinstance(t, (int, float)):
+            st.warning(f"读不到基准（{LIVE_BASE}）的当前时刻：{msg or '响应里没有 time_s'}")
+        else:
+            ok2, msg2, _ = _replay_api_call(
+                COMPARE_API_SECOND, f"/api/control?action=seek&t={t:g}")
+            (st.toast if ok2 else st.warning)(
+                f"对照已对齐到基准的 {t:g} s" if ok2 else f"对齐失败：{msg2}")
+        st.rerun()
+
+
 def render_comparison_block(comparison: dict[str, Any]) -> None:
     """双策略并排：左基准、右对照，每格带相对变化；完整明细表收在下面。"""
     view = comparison_view(comparison)
@@ -920,6 +1036,7 @@ def render_comparison_block(comparison: dict[str, Any]) -> None:
 
     st.caption("变化百分比相对基准策略；绿色为改善、红色为变差。"
                "速度与完成车辆越高越好，等待 / 行程 / 时间损失越低越好。")
+    render_dual_map(comparison)
     with st.expander("完整对比明细（可直接抄进报告）"):
         st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
 

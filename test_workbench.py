@@ -412,6 +412,70 @@ class TestComparisonView(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 4c. 回放运行选择器（replay_candidates）
 # ---------------------------------------------------------------------------
+class TestDualMapView(unittest.TestCase):
+    """双地图并排：只测帧拼装纯逻辑，不起 iframe、不连服务。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.static_dir = self.root / "runs" / "compare" / "static"
+        self.actuated_dir = self.root / "runs" / "compare" / "actuated"
+        for folder in (self.static_dir, self.actuated_dir):
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "fcd.xml").write_text("<fcd/>", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _comparison(self, **overrides):
+        rows = [
+            {"strategy": "static", "mean_speed_ms": 8.88,
+             "run_dir": str(self.static_dir)},
+            {"strategy": "actuated", "mean_speed_ms": 11.09,
+             "run_dir": str(self.actuated_dir)},
+        ]
+        for index, patch in enumerate(overrides.pop("rows_override", [])):
+            rows[index].update(patch)
+        return {"rows": rows, **overrides}
+
+    def test_two_frames_with_titles_and_params(self):
+        frames = wb.dual_map_frames(self._comparison(),
+                                    map_url="http://127.0.0.1:5180",
+                                    first_api="http://127.0.0.1:8765",
+                                    second_api="http://127.0.0.1:8766")
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0]["title"], "static · 基准 · 8.88 m/s")
+        self.assertEqual(frames[1]["title"], "actuated · 11.09 m/s")
+        # api 与 run 都要 URL 编码后放进查询串，前端用 URLSearchParams 读
+        self.assertIn("api=http%3A%2F%2F127.0.0.1%3A8765", frames[0]["src"])
+        self.assertIn("api=http%3A%2F%2F127.0.0.1%3A8766", frames[1]["src"])
+        self.assertIn("run=", frames[0]["src"])
+        self.assertTrue(frames[0]["src"].startswith("http://127.0.0.1:5180/?"))
+
+    def test_missing_run_dir_returns_empty(self):
+        frames = wb.dual_map_frames(
+            self._comparison(rows_override=[{"run_dir": None}]))
+        self.assertEqual(frames, [])
+
+    def test_missing_fcd_returns_empty(self):
+        (self.actuated_dir / "fcd.xml").unlink()
+        frames = wb.dual_map_frames(self._comparison())
+        self.assertEqual(frames, [])
+
+    def test_single_row_returns_empty(self):
+        comparison = self._comparison()
+        comparison["rows"] = comparison["rows"][:1]
+        self.assertEqual(wb.dual_map_frames(comparison), [])
+
+    def test_none_comparison_returns_empty(self):
+        self.assertEqual(wb.dual_map_frames(None), [])
+
+    def test_speed_none_omitted_from_title(self):
+        frames = wb.dual_map_frames(
+            self._comparison(rows_override=[{"mean_speed_ms": None}]))
+        self.assertEqual(frames[0]["title"], "static · 基准")
+
+
 class TestReplayPicker(unittest.TestCase):
     """只做目录扫描与标签拼装，不连服务、不起前端。"""
 

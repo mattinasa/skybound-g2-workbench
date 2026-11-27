@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import TrafficCanvas from "./TrafficCanvas";
 import type { SceneGeometry, SimulationState, Vehicle } from "./types";
 
-const API_BASE = import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
+// 双地图并排：URL 可带 ?api= 覆盖后端端口、?run= 指定初始回放目录，
+// 都不带时行为与原来完全一致（连默认 8765，播服务当前的数据源）。
+const urlParams = new URLSearchParams(window.location.search);
+const API_BASE =
+  urlParams.get("api") ?? import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
+const INITIAL_RUN_DIR = urlParams.get("run") ?? "";
 
 const EMPTY_STATE: SimulationState = {
   status: "starting",
@@ -59,6 +64,17 @@ export default function App() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [backendOnline, setBackendOnline] = useState(false);
   const [message, setMessage] = useState("正在连接实时数据服务…");
+
+  useEffect(() => {
+    // 双地图并排用：iframe 带 ?run= 时，加载即把本实例的数据源切到指定运行
+    // （GET /api/replay?run_dir=，服务端会校验路径在本仓库内）。失败不打断页面。
+    if (!INITIAL_RUN_DIR) return;
+    fetch(
+      `${API_BASE}/api/replay?run_dir=${encodeURIComponent(INITIAL_RUN_DIR)}`,
+      { cache: "no-store" },
+    ).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

@@ -111,6 +111,13 @@ T5 跑完，主区出现四张卡 + 对比表：
 - 展开「指标口径」能看到另外两种算法的值和偏差；偏差 ≥2% 会提示"报告里必须写清口径"
 - 双策略对比是**并排两栏**：左基准、右对照，每一格带相对基准的变化（绿=改善、红=变差），
   上方一句话结论（按平均速度判定谁更优、差多少），完整明细表收在下方「完整对比明细」里
+- **双地图并排**：对比数据齐全时，指标卡下方左右各一块回放地图——左边播基准策略、
+  右边播对照策略（同一需求、同一种子，画面差异即策略差异）。要求：
+  ① 两次运行的产物目录都有 `fcd.xml`（compare.json 的 `run_dir` 指向）；
+  ② 右侧对照策略的回放服务起在 **8766** 端口（左侧复用主回放 8765），示例：
+  `python t3_replay_server.py --port 8766 --run-dir runs/compare/actuated`
+  地图前端支持 URL 参数：`5180/?api=<后端地址>&run=<运行目录>`，不带参数时行为不变。
+  任一条件不满足就只显示指标，不会放一块播错东西的地图
 - 下载：`result.json`、指标 CSV、`compare.json`、打包 zip
 - 侧边栏 ⑥ 的「历史运行对比导出」会扫 `runs/**/result.json`（含 `compare/` 子目录），
   按结束时间倒序列成总表，一键导出一份 CSV（列与 `t5/export.py` 一致，带 BOM，Excel 双击不乱码）。
@@ -177,7 +184,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 129 个用例，约 20 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 142 个用例，约 20 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账
@@ -185,6 +192,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 `test_workbench.py` 覆盖：场景数据完整性、指令拼装、参数校验、同条件判定、坏样本报错、
 并排对比视图（两栏结构 / 差值补算 / 颜色方向 / 结论文案 / 缺项容错）、
+双地图并排（帧拼装纯逻辑：api/run 参数编码、缺产物即整块不渲染）、
 回放数据源下拉（只认 result+fcd / 标签拼装 / 重名去重 / 时间倒序 / 隐藏测试目录）、
 侧边栏交互（AppTest，含"切场景参数串台"回归）、T5 直跑（含真启动 SUMO 的端到端用例）、
 标准文件导入（解析 / 方位归一 / OD 去重 / 登记与回滚 / duarouter 试算 / 与预设结果一致）、
