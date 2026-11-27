@@ -427,7 +427,11 @@ def execute_t5_run(scene_id: str, scene: dict[str, Any], params: dict[str, Any],
     with st.spinner(f"正在运行 SUMO（{label}）…"):
         try:
             if compare:
-                data = t5_service.run_compare(scene_id, vph=vph, duration=duration, seed=seed)
+                # 对比产物落 runs/compare（独立目录，单跑清不到）；
+                # 基准策略镜像到直播目录，地图与主面板照常读得到
+                data = t5_service.run_compare(
+                    scene_id, vph=vph, duration=duration, seed=seed, mirror_to=RUN_DIR
+                )
                 result = data["_baseline_result"]
             else:
                 result = t5_service.run_once(
@@ -745,6 +749,9 @@ def _comparison_rows(comparison: dict[str, Any]) -> list[dict[str, Any]]:
                 "平均行程 s": row.get("avg_travel_time_s"),
                 "时间损失 s": row.get("avg_time_loss_s"),
                 "完成车辆": row.get("vehicles_completed"),
+                # 老产物没有排队字段时显示“—”，不要拿 0 冒充
+                "平均排队 辆": row.get("avg_queue_veh"),
+                "峰值排队 辆": row.get("max_queue_veh"),
             }
         )
     return table
@@ -758,6 +765,9 @@ COMPARE_FIELDS: tuple[tuple[str, str, str, str, int], ...] = (
     ("avg_travel_time_s", "平均行程", "s", "down", 1),
     ("avg_time_loss_s", "时间损失", "s", "down", 1),
     ("vehicles_completed", "完成车辆", "辆", "up", 0),
+    # 排队：SUMO 只给排队长度，T5 按 7.5 m/辆折算成车辆数（只算进口道）
+    ("avg_queue_veh", "平均排队", "辆", "down", 2),
+    ("max_queue_veh", "峰值排队", "辆", "down", 2),
 )
 
 
@@ -991,6 +1001,8 @@ def render_t5_result_panel() -> None:
 
     if comparison:
         render_comparison_block(comparison)
+        st.caption("两次运行的完整产物都在 `runs/compare/<策略>/`（含回放用的 fcd / tls_states），"
+                   "单跑不会再清掉它们；对比表是 `runs/compare/compare.json`。")
 
     downloads = st.columns(4)
     downloads[0].download_button(

@@ -747,6 +747,103 @@ class TestT5Engine(unittest.TestCase):
         self.assertTrue((tmp / "index.json").exists(), "index.json 不该被清掉")
         self.assertFalse((tmp / "tripinfo.xml").exists())
 
+    def test_build_comparison_contract_is_frozen(self):
+        """compare.json 的字段契约：只增不改，路径必须是仓库相对路径。"""
+        import t5.run_case as rc
+
+        def fake(strategy, speed, queue_avg, queue_max):
+            return {
+                "_out_dir": str(ROOT / "runs" / "compare" / strategy),
+                "meta": {"params": {"strategy": strategy}},
+                "metrics": {
+                    "mean_speed_ms": {"value": speed},
+                    "avg_waiting_time_s": 1.49 if strategy == "actuated" else 10.34,
+                    "max_waiting_time_s": 5.0,
+                    "avg_travel_time_s": 35.59,
+                    "avg_time_loss_s": 5.67,
+                    "vehicles_completed": 96,
+                    "avg_queue_veh": queue_avg,
+                    "max_queue_veh": queue_max,
+                },
+            }
+
+        comp = rc.build_comparison([fake("actuated", 11.09, 0.2, 1.61),
+                                    fake("static", 8.87, 1.43, 3.21)])
+        self.assertEqual(comp["schema_version"], 1)
+        self.assertEqual(comp["baseline"], "actuated")
+
+        old_fields = {
+            "strategy", "mean_speed_ms", "avg_waiting_time_s", "max_waiting_time_s",
+            "avg_travel_time_s", "avg_time_loss_s", "vehicles_completed",
+        }
+        for row in comp["rows"]:
+            self.assertTrue(old_fields.issubset(row), f"老字段丢了：{old_fields - set(row)}")
+            self.assertIn("avg_queue_veh", row)
+            self.assertIn("max_queue_veh", row)
+            self.assertIn("run_dir", row)
+            # 换台机器不能断：路径必须是仓库相对，且用正斜杠
+            self.assertFalse(Path(row["result_json"]).is_absolute(), row["result_json"])
+            self.assertFalse(Path(row["run_dir"]).is_absolute(), row["run_dir"])
+            self.assertNotIn("\\", row["result_json"])
+        self.assertEqual(comp["rows"][0]["result_json"], "runs/compare/actuated/result.json")
+        self.assertEqual(comp["rows"][0]["run_dir"], "runs/compare/actuated")
+        self.assertNotIn("delta_vs_first", comp["rows"][0], "基准行不该有 delta")
+        self.assertEqual(
+            set(comp["rows"][1]["delta_vs_first"]),
+            {"mean_speed_ms_pct", "avg_waiting_time_s_pct", "avg_travel_time_s_pct"},
+        )
+
+    def test_queue_stats_converts_length_to_vehicles(self):
+        """SUMO 只给排队长度（米），指标要给车辆数：7.5 m/辆，且只算进口道。"""
+        import t5.metrics as metrics
+
+        tmp = Path(tempfile.mkdtemp()) / "queue.xml"
+        tmp.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<queue-export>\n"
+            '  <data timestep="0.00"><lanes>'
+            '<lane id="right0A0_0" queueing_length="0.00"/>'
+            '<lane id="A0left0_0" queueing_length="15.00"/>'
+            "</lanes></data>\n"
+            '  <data timestep="1.00"><lanes>'
+            '<lane id="right0A0_0" queueing_length="7.50"/>'
+            '<lane id="top0A0_0" queueing_length="7.50"/>'
+            "</lanes></data>\n"
+            "</queue-export>\n",
+            encoding="utf-8",
+        )
+        steps = metrics.parse_queue(str(tmp), ["right0A0", "top0A0"])
+        # 出口边 A0left0 的 15 m 必须被排除
+        self.assertEqual([s["length_m"] for s in steps], [0.0, 15.0])
+        stats = metrics.queue_stats(steps)
+        self.assertAlmostEqual(stats["avg_queue_veh"], 1.0, places=3)   # (0 + 2 辆) / 2 秒
+        self.assertAlmostEqual(stats["max_queue_veh"], 2.0, places=3)
+        self.assertEqual(stats["samples"], 2)
+
+    def test_compare_dir_is_independent_of_session_chat(self):
+        """对比产物必须搬出 session_chat——那个目录每次单跑都会被清。"""
+        compare_dir = self.service.DEFAULT_COMPARE_DIR
+        self.assertNotEqual(compare_dir, self.service.DEFAULT_OUT_DIR)
+        self.assertNotIn("session_chat", str(compare_dir))
+
+    def test_demo_compare_snapshot_matches_contract(self):
+        """入库的样例数据必须和真跑出来同构，否则宋的页面联调完到真数据上又崩。"""
+        demo = ROOT / "demo" / "compare"
+        manifest = demo / "compare.json"
+        self.assertTrue(manifest.is_file(), "缺 demo/compare/compare.json")
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        self.assertEqual(data["schema_version"], 1)
+        self.assertGreaterEqual(len(data["rows"]), 2)
+        for row in data["rows"]:
+            for key in ("strategy", "mean_speed_ms", "avg_queue_veh", "max_queue_veh",
+                        "result_json", "run_dir"):
+                self.assertIn(key, row, f"{row.get('strategy')} 缺 {key}")
+            self.assertTrue((ROOT / row["result_json"]).is_file(), row["result_json"])
+            for name in ("fcd.xml", "tls_states.xml", "tripinfo.xml", "summary.xml",
+                         "edgedata.xml", "queue.xml", "sim.sumocfg"):
+                self.assertTrue((ROOT / row["run_dir"] / name).is_file(),
+                                f"{row['run_dir']} 缺 {name}")
+
     def test_dashboard_patch_maps_metrics(self):
         result = {
             "metrics": {
@@ -1841,6 +1938,46 @@ class TestDemoBootstrap(unittest.TestCase):
             self.assertFalse(did, "已有结果时不该覆盖")
             self.assertIn("已有结果", msg)
             self.assertIn("my_own_run", mine.read_text(encoding="utf-8"))
+
+    def test_bootstraps_compare_snapshot(self):
+        """对比页面的样例数据也要能落地：compare.json + 每个策略一整套。"""
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "compare"
+        if not (demo / "compare.json").is_file():
+            self.skipTest("仓库里没有对比演示数据")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare_dir = Path(tmp) / "compare"
+            did, msg = bd.bootstrap_compare(compare_dir, demo)
+            self.assertTrue(did, msg)
+
+            data = json.loads((compare_dir / "compare.json").read_text(encoding="utf-8"))
+            strategies = [row["strategy"] for row in data["rows"]]
+            self.assertGreaterEqual(len(strategies), 2)
+            for row in data["rows"]:
+                # 复制到本机后路径必须指向本机对比目录
+                self.assertEqual(row["run_dir"], f"runs/compare/{row['strategy']}")
+                sub = compare_dir / row["strategy"]
+                for name in ("result.json", "fcd.xml", "tls_states.xml", "queue.xml"):
+                    self.assertTrue((sub / name).is_file(), f"{sub} 缺 {name}")
+
+    def test_compare_bootstrap_keeps_existing(self):
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "compare"
+        if not (demo / "compare.json").is_file():
+            self.skipTest("仓库里没有对比演示数据")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare_dir = Path(tmp) / "compare"
+            compare_dir.mkdir()
+            mine = compare_dir / "compare.json"
+            mine.write_text('{"schema_version": 1, "rows": []}', encoding="utf-8")
+            did, msg = bd.bootstrap_compare(compare_dir, demo)
+            self.assertFalse(did)
+            self.assertIn("已有结果", msg)
+            self.assertEqual(mine.read_text(encoding="utf-8"), '{"schema_version": 1, "rows": []}')
 
 
 if __name__ == "__main__":

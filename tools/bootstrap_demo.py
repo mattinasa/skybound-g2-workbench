@@ -2,10 +2,12 @@
 
 为什么需要：``runs/`` 被 .gitignore 忽略（每次仿真都在写，不能入库）。
 结果就是组员 clone 下来双击启动，工作台能开，但结果面板、地图回放全是空的，
-看起来像"跑不起来"。这里把 ``demo/session_chat/`` 的基线复制到
-``runs/session_chat/``，让第一次打开就有数可看。
+看起来像"跑不起来"。这里把两套演示数据复制到运行目录，让第一次打开就有数可看：
 
-只在**运行目录还没有 result.json** 时动手，绝不覆盖别人刚跑出来的结果。
+    demo/session_chat/ → runs/session_chat/     单跑结果（地图 + 主面板）
+    demo/compare/      → runs/compare/          双策略对比（对比页面）
+
+只在**运行目录还没有 result.json / compare.json** 时动手，绝不覆盖别人刚跑出来的结果。
 复制后会把 result.json 里记录的绝对路径改成本机路径（那是生成它的那台机器的
 路径，拿到别人电脑上会失效）。
 
@@ -25,9 +27,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_DIR = ROOT / "demo" / "session_chat"
 DEFAULT_RUN_DIR = ROOT / "runs" / "session_chat"
+DEMO_COMPARE_DIR = ROOT / "demo" / "compare"
+DEFAULT_COMPARE_DIR = ROOT / "runs" / "compare"
 
 # result.json 的 artifacts 里记的是文件名，复制后按运行目录重写
-ARTIFACT_KEYS = ("tripinfo", "summary", "edgedata", "fcd", "tls_states", "net", "routes", "cfg")
+ARTIFACT_KEYS = ("tripinfo", "summary", "edgedata", "fcd", "tls_states", "queue", "net", "routes", "cfg")
 
 
 def _rewrite_artifact_paths(result_path: Path, run_dir: Path) -> None:
@@ -77,10 +81,59 @@ def bootstrap(run_dir: Path = DEFAULT_RUN_DIR, demo_dir: Path = DEMO_DIR,
     return True, f"已放入内置演示数据（{copied} 个文件）：600 veh/h × 600 s，actuated"
 
 
+def bootstrap_compare(compare_dir: Path = DEFAULT_COMPARE_DIR,
+                      demo_dir: Path = DEMO_COMPARE_DIR,
+                      force: bool = False) -> tuple[bool, str]:
+    """对比页面的演示数据：demo/compare → runs/compare。
+
+    目录结构必须和真跑出来的一致（compare.json + 每策略一个子目录），
+    否则页面在"演示数据"和"真跑数据"之间会走两套逻辑——那种代码必出 bug。
+    """
+    if not demo_dir.is_dir() or not (demo_dir / "compare.json").is_file():
+        return False, "没有内置对比演示数据，跳过"
+
+    if (compare_dir / "compare.json").is_file() and not force:
+        return False, "对比目录里已有结果，保持不动"
+
+    compare_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(demo_dir / "compare.json", compare_dir / "compare.json")
+    copied = 1
+    for sub in sorted(p for p in demo_dir.iterdir() if p.is_dir()):
+        dest = compare_dir / sub.name
+        if dest.is_dir():
+            shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        for src in sub.iterdir():
+            if src.is_file():
+                shutil.copy2(src, dest / src.name)
+                copied += 1
+        _rewrite_artifact_paths(dest / "result.json", dest)
+
+    # compare.json 里的 result_json / run_dir 也要指向本机的对比目录
+    manifest = compare_dir / "compare.json"
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        data = None
+    if isinstance(data, dict):
+        for row in data.get("rows") or []:
+            name = row.get("strategy")
+            if not name:
+                continue
+            row["run_dir"] = f"runs/compare/{name}"
+            row["result_json"] = f"runs/compare/{name}/result.json"
+        manifest.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    return True, f"已放入对比演示数据（{copied} 个文件）：actuated vs static，600 veh/h × 600 s"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="把内置演示运行产物复制到运行目录")
     parser.add_argument("--run-dir", default=str(DEFAULT_RUN_DIR))
     parser.add_argument("--demo-dir", default=str(DEMO_DIR))
+    parser.add_argument("--compare-dir", default=str(DEFAULT_COMPARE_DIR))
+    parser.add_argument("--compare-demo-dir", default=str(DEMO_COMPARE_DIR))
     parser.add_argument("--force", action="store_true", help="运行目录已有结果也覆盖")
     parser.add_argument("--quiet", action="store_true", help="没有动作时不打印")
     args = parser.parse_args(argv)
@@ -88,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
     did, msg = bootstrap(Path(args.run_dir), Path(args.demo_dir), args.force)
     if did or not args.quiet:
         print(f"[demo] {msg}")
+
+    did_c, msg_c = bootstrap_compare(Path(args.compare_dir), Path(args.compare_demo_dir), args.force)
+    if did_c or not args.quiet:
+        print(f"[demo] {msg_c}")
     return 0
 
 

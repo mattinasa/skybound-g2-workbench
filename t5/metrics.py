@@ -39,6 +39,12 @@ SCHEMA_VERSION = 1
 #: 验收推荐口径。改这个常量等于改验收标准，必须在群里公告。
 RECOMMENDED_SPEED_METHOD = "distance_weighted"
 
+#: SUMO 的 queue-output 只给"排队长度（米）"，不给车辆数。
+#: 本项目所有车是同一个 vType（length 5.0 + minGap 2.5），
+#: 排队长度 = Σ(车长+车头间距)，所以 米→辆 是线性换算：veh = length / 7.5。
+#: 换 vType 就必须同步改这里，否则排队车辆数会整体按比例偏。
+DEFAULT_VEH_SPACING_M = 7.5
+
 
 # --------------------------------------------------------------------------
 # 解析
@@ -98,6 +104,57 @@ def parse_summary(path: str) -> list[dict[str, Any]]:
             }
         )
     return steps
+
+
+def parse_queue(path: str, approach_edges: list[str] | None = None) -> list[dict[str, Any]]:
+    """读取 queue.xml，每个时间步一条「进口道排队长度（米）」。
+
+    SUMO 只给排队长度、不给车辆数（1.28 实测字段：queueing_length /
+    queueing_time / queueing_length_experimental），车辆数由
+    :func:`queue_stats` 按车头间距折算。
+
+    ``approach_edges`` 给了就只统计进口道——排队指标只看车在路口等灯，
+    不含下游出口和远处路段。lane id 形如 ``right0A0_0``，去掉 ``_<车道号>``
+    就是边 id。
+    """
+    _require_file(path, "queue.xml")
+    root = ET.parse(path).getroot()
+    approach = set(approach_edges or [])
+    steps: list[dict[str, Any]] = []
+    for node in root.iter("data"):
+        length = 0.0
+        for lane in node.iter("lane"):
+            lane_id = lane.get("id") or ""
+            if approach and lane_id.rsplit("_", 1)[0] not in approach:
+                continue
+            length += _f(lane.get("queueing_length"))
+        steps.append({"time": _f(node.get("timestep")), "length_m": length})
+    return steps
+
+
+def queue_stats(
+    steps: list[dict[str, Any]], veh_spacing_m: float = DEFAULT_VEH_SPACING_M
+) -> dict[str, Any]:
+    """排队指标：全程逐秒的平均排队车辆数、峰值排队车辆数。
+
+    口径（必须写进报告）：
+    - 只统计**进口道**（车轮到路口等灯的地方），不含出口与远处路段
+    - 「辆」= 排队长度 / 7.5 m（车长 5.0 + 车头间距 2.5），与车数成正比
+    - 平均值 = 逐秒合计车辆的算术平均（含 0 的秒），不是"有排队的那些秒"的均值
+    """
+    if not steps:
+        return {"available": False}
+    counts = [step["length_m"] / veh_spacing_m for step in steps]
+    lengths = [step["length_m"] for step in steps]
+    return {
+        "available": True,
+        "avg_queue_veh": _round(_mean(counts), 2),
+        "max_queue_veh": _round(max(counts), 2),
+        "avg_queue_len_m": _round(_mean(lengths), 1),
+        "max_queue_len_m": _round(max(lengths), 1),
+        "samples": len(steps),
+        "veh_spacing_m": veh_spacing_m,
+    }
 
 
 def _f(value: str | None) -> float:
@@ -233,6 +290,8 @@ def compute_result(
     meta: dict[str, Any] | None = None,
     duration_s: float | None = None,
     edgedata_path: str | None = None,
+    queue_path: str | None = None,
+    approach_edges: list[str] | None = None,
 ) -> dict[str, Any]:
     """组装最终 result.json（V1 三种输入 → 统一出口的格式）。"""
     trips = parse_tripinfo(tripinfo_path)
@@ -283,8 +342,23 @@ def compute_result(
             "tripinfo": os.path.abspath(tripinfo_path),
             "summary": os.path.abspath(summary_path) if summary_path else None,
             "edgedata": os.path.abspath(edgedata_path) if edgedata_path else None,
+            "queue": os.path.abspath(queue_path) if queue_path and os.path.isfile(queue_path) else None,
         },
     }
+
+    if queue_path and os.path.isfile(queue_path):
+        q = queue_stats(parse_queue(queue_path, approach_edges))
+        if q.get("available"):
+            result["metrics"]["avg_queue_veh"] = q["avg_queue_veh"]
+            result["metrics"]["max_queue_veh"] = q["max_queue_veh"]
+            result["diagnostics"]["queue"] = {
+                **q,
+                "approach_edges": list(approach_edges or []),
+                "note": (
+                    "排队只统计进口道；车辆数按 7.5 m/辆（车长 5.0 + 车头间距 2.5）"
+                    "从 SUMO 的 queueing_length 折算，与车队构型绑定。"
+                ),
+            }
 
     if summary_path:
         steps = parse_summary(summary_path)

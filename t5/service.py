@@ -10,9 +10,11 @@ V1 的验收要求是「三种输入 → 同一套仿真与展示流程 → 一�
 这一层只做三件事：
 
 1. 把 (场景 id, 流量, 时长, 种子, 策略) 翻译成 ``t5.run_case.run_one`` 的调用；
-2. 把产物固定落到**一个**目录（默认 ``runs/session_chat``，与对话链路同目录），
-   保证工作台导出区、顶部指标卡、地图面板读到的是同一份文件；
-3. 重跑前清掉上一次的产物，避免前端展示"新旧混合"的数。
+2. 把产物落到固定目录：
+   - 单次运行 → ``runs/session_chat``（与对话链路同目录，地图/主面板读这里）
+   - 双策略对比 → ``runs/compare``（**独立目录**，不被单次运行清掉，
+     两次运行的结果与回放要同时留着才能做对比）
+3. 单次运行前清掉上一次的产物，避免前端展示"新旧混合"的数。
 
 不做的事：不启动 LLM、不走 MCP、不计算指标（指标在 ``t5/metrics.py``）。
 
@@ -44,6 +46,11 @@ from t5.run_case import build_comparison, load_scene, run_one  # noqa: E402
 
 #: 与对话链路共用的"本次运行"目录。改这里等于改前端的默认读图位置。
 DEFAULT_OUT_DIR = ROOT / "runs" / "session_chat"
+
+#: 双策略对比的独立目录。**故意不放在 session_chat 下**：那里每次单跑都会清空，
+#: 一清两次运行的产物就没了，回放也断。对比目录里每个策略一个子目录，
+#: 全部产物（result/fcd/tls_states/tripinfo/summary/edgedata/sim.sumocfg）都留着。
+DEFAULT_COMPARE_DIR = ROOT / "runs" / "compare"
 
 #: 重跑前会被清掉的产物类型（都是本模块自己写出来的文件）
 _CLEAN_PATTERNS = ("*.xml", "*.sumocfg", "*.log", "*.json")
@@ -137,6 +144,7 @@ def list_outputs(out_dir: Path | None = None) -> dict[str, Path]:
         "逐车 tripinfo.xml": "tripinfo.xml",
         "逐秒 summary.xml": "summary.xml",
         "逐边 edgedata.xml": "edgedata.xml",
+        "排队 queue.xml": "queue.xml",
         "运行配置 sim.sumocfg": "sim.sumocfg",
         "路径 routes.rou.xml": "routes.rou.xml",
         "仿真日志 sumo.log": "sumo.log",
@@ -188,13 +196,23 @@ def run_compare(
     duration: float | None = None,
     seed: int | None = None,
     out_dir: Path | None = None,
+    mirror_to: Path | None = None,
 ) -> dict[str, Any]:
     """把场景声明的全部策略各跑一次并对比（V1「两种规则策略对比」验收项）。
 
-    产物布局：
-        runs/session_chat/compare/<strategy>/result.json
-        runs/session_chat/compare.json      ← 对比表
-        runs/session_chat/result.json       ← 第一个策略（基准）的结果，供主面板展示
+    产物布局（对宋的页面是**契约**，只增不改）::
+
+        runs/compare/compare.json          ← 对比表，页面只读这一个
+        runs/compare/<strategy>/           ← 每个策略一整套产物
+            result.json fcd.xml tls_states.xml tripinfo.xml
+            summary.xml edgedata.xml queue.xml sim.sumocfg
+
+    为什么不放在 ``runs/session_chat``（以前就是这样，是个坑）：
+    单次运行会清空那个目录，一清两次运行的产物就没了，回放断、对比表指空。
+
+    ``mirror_to``：把基准策略那一套复制到"直播目录"（工作台传
+    ``runs/session_chat``），地图回放与主面板仍然读得到东西。
+    对比产物本体仍在 ``runs/compare``，单次运行清不到它。
     """
     strategies = available_strategies(scene_id)
     if len(strategies) < 2:
@@ -203,10 +221,9 @@ def run_compare(
             "需要 scene.json 的 tls.strategies 至少两个。"
         )
 
-    base = Path(out_dir or DEFAULT_OUT_DIR)
+    base = Path(out_dir or DEFAULT_COMPARE_DIR).resolve()
     base.mkdir(parents=True, exist_ok=True)
-    reset_outputs(base)
-    sub = base / "compare"
+    _reset_compare_dir(base, strategies)
 
     runs: list[dict[str, Any]] = []
     for name in strategies:
@@ -217,7 +234,7 @@ def run_compare(
                 duration=duration,
                 seed=seed,
                 strategy=name,
-                out_dir=sub / name,
+                out_dir=base / name,
                 clean=True,
             )
         )
@@ -226,19 +243,52 @@ def run_compare(
     (base / "compare.json").write_text(
         json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    # 基准策略的结果提到根目录，主面板/导出区/顶部指标卡读同一份
+
     baseline = runs[0]
-    (base / "result.json").write_text(
-        json.dumps(baseline, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    for artifact in ("tripinfo.xml", "summary.xml", "edgedata.xml", "sim.sumocfg", "sumo.log"):
-        src = Path(baseline["_out_dir"]) / artifact
-        if src.is_file():
-            shutil.copy2(src, base / artifact)
+    if mirror_to is not None:
+        comparison["_mirrored_to"] = str(_mirror_baseline(baseline, Path(mirror_to)))
 
     comparison["_baseline_result"] = baseline
     comparison["_strategies"] = strategies
+    comparison["_compare_dir"] = str(base)
     return comparison
+
+
+def _reset_compare_dir(base: Path, strategies: list[str]) -> list[str]:
+    """只删自己写出来的东西：上一份 compare.json 和各策略子目录。
+
+    故意不做 ``rmtree(base)``：对比目录里可能还有别人放的东西（比如导出的
+    zip、图片），整体删风险太大，收益却只是"目录更干净"。
+    """
+    removed: list[str] = []
+    manifest = base / "compare.json"
+    if manifest.is_file():
+        try:
+            manifest.unlink()
+            removed.append("compare.json")
+        except OSError:
+            pass
+    for name in strategies:
+        sub = base / name
+        if sub.is_dir():
+            shutil.rmtree(sub, ignore_errors=True)
+            removed.append(f"{name}/")
+    return removed
+
+
+def _mirror_baseline(run: dict[str, Any], target: Path) -> Path:
+    """把基准策略的全套产物复制到直播目录，保证地图/主面板/导出区不掉线。"""
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    reset_outputs(target)
+    source = Path(run["_out_dir"])
+    for item in sorted(source.iterdir()):
+        if item.is_file():
+            try:
+                shutil.copy2(item, target / item.name)
+            except OSError:
+                continue
+    return target
 
 
 # --------------------------------------------------------------------------
@@ -296,7 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    parser = argparse.ArgumentParser(description="以工作台的方式跑一次 T5（产物落 runs/session_chat）")
+    parser = argparse.ArgumentParser(
+        description="以工作台的方式跑 T5（单跑落 runs/session_chat，对比落 runs/compare）"
+    )
     parser.add_argument("--scene", default="single_tls")
     parser.add_argument("--vph", type=float, default=None)
     parser.add_argument("--duration", type=float, default=None)
@@ -304,12 +356,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strategy", default=None)
     parser.add_argument("--compare", action="store_true", help="跑全部策略并对比")
     parser.add_argument("--out", default=None)
+    parser.add_argument(
+        "--mirror",
+        action="store_true",
+        help="对比跑完后把基准策略复制到 runs/session_chat（给地图/主面板看）",
+    )
     args = parser.parse_args(argv)
 
     try:
         if args.compare:
-            data = run_compare(args.scene, args.vph, args.duration, args.seed, args.out)
-            print(json.dumps(data, ensure_ascii=False, indent=2))
+            mirror = DEFAULT_OUT_DIR if args.mirror else None
+            data = run_compare(args.scene, args.vph, args.duration, args.seed, args.out, mirror)
+            print(json.dumps({k: v for k, v in data.items() if not k.startswith("_")},
+                             ensure_ascii=False, indent=2))
         else:
             data = run_once(
                 args.scene, args.vph, args.duration, args.seed, args.strategy, args.out

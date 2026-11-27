@@ -51,17 +51,27 @@ python t5/run_case.py --scene single_tls --compare --vph 600 --duration 600
 # 5. 导出成表
 python t5/export.py --scan runs --out runs/all_runs.csv
 
-# 6. 完全按工作台的方式跑（产物落 runs/session_chat，不打开网页）
+# 6. 完全按工作台的方式跑（单跑落 runs/session_chat，对比落 runs/compare）
 python -m t5.service --scene single_tls --vph 600 --duration 600
 python -m t5.service --scene single_tls --vph 600 --compare
 ```
 
 `run_case.py` 产物写在 `runs/t5_<场景>_<时间戳>/`；
-`service.py` 固定写 `runs/session_chat/`（对比模式多一个 `compare/<策略>/` 和 `compare.json`）。
-两种目录都产出 `trips.trips.xml`、`routes.rou.xml`、`sim.sumocfg`、`tripinfo.xml`、
-`summary.xml`、`edgedata.xml`、`result.json`、`sumo.log`。
+`service.py` 单跑固定写 `runs/session_chat/`；
+**对比**固定写 `runs/compare/`（独立目录，单跑清不到它）：
 
-**前端只需要读 `result.json`**，不用自己解析 XML。
+```
+runs/compare/
+  compare.json            ← 对比表，页面只读这一个（字段契约见 docs/接口约定_compare.md）
+  actuated/  result.json fcd.xml tls_states.xml tripinfo.xml summary.xml
+             edgedata.xml queue.xml sim.sumocfg
+  static/    同上
+```
+
+三种目录都产出 `trips.trips.xml`、`routes.rou.xml`、`sim.sumocfg`、`tripinfo.xml`、
+`summary.xml`、`edgedata.xml`、`queue.xml`、`fcd.xml`、`tls_states.xml`、`result.json`、`sumo.log`。
+
+**前端只需要读 `result.json`**，不用自己解析 XML。对比页面只读 `compare.json`。
 
 ## 平均速度有三种口径，不要混用
 

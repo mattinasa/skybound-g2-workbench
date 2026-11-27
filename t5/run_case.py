@@ -267,9 +267,10 @@ def write_cfg(
     不用第一组交付的 cfg，原因：他们的 cfg 只输出 summary，缺 tripinfo-output，
     而验收指标要从 tripinfo 算。
 
-    除指标外，这里还固定导出两项供地图回放（同源）：
+    除指标外，这里还固定导出三项供地图回放与排队分析（同源）：
         fcd.xml          每步每辆车的 x/y/angle/speed
         tls_states.xml   每步每个信号灯的 state
+        queue.xml        每步每条车道的排队长度
     它们都只是输出，不改变车辆运动，因此不会污染指标。
     """
     additional_names = [
@@ -295,6 +296,7 @@ def write_cfg(
         <summary-output value="summary.xml"/>
         <edgedata-output value="edgedata.xml"/>
         <fcd-output value="fcd.xml"/>
+        <queue-output value="queue.xml"/>
     </output>
     <processing>
         <time-to-teleport value="300"/>
@@ -393,11 +395,14 @@ def run_one(
     )
     # 4) 运行
     timing = run_sumo(sumo, cfg, duration, gui, timeout)
-    # 5) 指标
+    # 5) 指标（排队只算进口道：车在路口等灯才算排队，出口与远处路段不算）
+    queue_file = out_dir / "queue.xml"
     result = compute_result(
         tripinfo_path=str(out_dir / "tripinfo.xml"),
         summary_path=str(out_dir / "summary.xml") if (out_dir / "summary.xml").is_file() else None,
         edgedata_path=str(out_dir / "edgedata.xml") if (out_dir / "edgedata.xml").is_file() else None,
+        queue_path=str(queue_file) if queue_file.is_file() else None,
+        approach_edges=[src for src, _ in pairs],
         duration_s=duration,
         meta={
             "scene_id": scene_id,
@@ -488,14 +493,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"场景 {args.scene} 声明的策略少于 2 个，无法对比。", file=sys.stderr)
                 return 2
             runs: list[dict[str, Any]] = []
+            base = Path(args.out) if args.out else (ROOT / "runs" / "compare")
+            base.mkdir(parents=True, exist_ok=True)
             for name in strategies:
-                out = Path(args.out) / name if args.out else None
-                result = run_one(args.scene, args.vph, args.duration, args.seed, name, out, args.gui, args.timeout)
+                result = run_one(args.scene, args.vph, args.duration, args.seed, name, base / name, args.gui, args.timeout)
                 runs.append(result)
                 print_summary(result, f"策略 {name}")
             comparison = build_comparison(runs)
-            base = Path(args.out) if args.out else Path(runs[0]["_out_dir"]).parent
-            base.mkdir(parents=True, exist_ok=True)
             (base / "compare.json").write_text(
                 json.dumps(comparison, ensure_ascii=False, indent=2), encoding="utf-8"
             )
@@ -516,11 +520,35 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def repo_relative(path: str | Path) -> str:
+    """把产物路径写成**仓库相对路径**（正斜杠），换台机器也能对上号。
+
+    对比表要入库/发给别人看，里面写 ``C:\\Users\\13025\\...`` 就废了。
+    落在仓库外的（测试用的临时目录）才退回绝对路径。
+    """
+    resolved = Path(path).resolve()
+    try:
+        return resolved.relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(resolved)
+
+
 def build_comparison(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """把多次运行拉平成一张对比表（V1「两种规则策略对比」验收项）。"""
+    """把多次运行拉平成一张对比表（V1「两种规则策略对比」验收项）。
+
+    字段契约（只增不改，schema_version 固定 1）：
+        strategy / mean_speed_ms / avg_waiting_time_s / max_waiting_time_s /
+        avg_travel_time_s / avg_time_loss_s / vehicles_completed
+        delta_vs_first{mean_speed_ms_pct, avg_waiting_time_s_pct, avg_travel_time_s_pct}
+        avg_queue_veh / max_queue_veh / run_dir / result_json
+    ``result_json`` 与 ``run_dir`` 都是仓库相对路径；``run_dir`` 是本策略
+    全套产物的目录（result.json / fcd / tls_states / tripinfo / summary /
+    edgedata / sim.sumocfg 都在里面），页面要回放直接拼文件名即可。
+    """
     rows = []
     for run in runs:
         m = run["metrics"]
+        run_dir = Path(run["_out_dir"])
         rows.append(
             {
                 "strategy": run["meta"]["params"].get("strategy") or "default",
@@ -530,7 +558,12 @@ def build_comparison(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 "avg_travel_time_s": m["avg_travel_time_s"],
                 "avg_time_loss_s": m["avg_time_loss_s"],
                 "vehicles_completed": m["vehicles_completed"],
-                "result_json": str(Path(run["_out_dir"]) / "result.json"),
+                # 排队：来自 queue.xml，只统计进口道，车数按 7.5 m/辆折算。
+                # 老产物没有这一项时给 None，页面显示“—”即可，不能编 0。
+                "avg_queue_veh": m.get("avg_queue_veh"),
+                "max_queue_veh": m.get("max_queue_veh"),
+                "result_json": repo_relative(run_dir / "result.json"),
+                "run_dir": repo_relative(run_dir),
             }
         )
     baseline = rows[0]
@@ -540,9 +573,12 @@ def build_comparison(runs: list[dict[str, Any]]) -> dict[str, Any]:
             "avg_waiting_time_s_pct": _pct(row["avg_waiting_time_s"], baseline["avg_waiting_time_s"]),
             "avg_travel_time_s_pct": _pct(row["avg_travel_time_s"], baseline["avg_travel_time_s"]),
         }
+    params = dict(runs[0]["meta"].get("params") or {})
+    # 场景 id 让页面能显示"同一条件：场景 X × 600 veh/h × 600 s"，属于只增字段
+    params.setdefault("scene_id", runs[0]["meta"].get("scene_id"))
     return {
         "schema_version": 1,
-        "params": runs[0]["meta"]["params"],
+        "params": params,
         "baseline": baseline["strategy"],
         "rows": rows,
         "note": "百分比为相对第一个策略的变化；等待时间下降、速度上升即为改善。",
@@ -558,25 +594,28 @@ def _pct(value: float, base: float) -> float | None:
 def print_comparison(comparison: dict[str, Any]) -> None:
     rows = comparison["rows"]
     print()
-    print("=" * 78)
+    print("=" * 102)
     print("  策略对比（基准：%s）" % comparison["baseline"])
-    print("=" * 78)
-    head = f"  {'策略':<12}{'均速m/s':>10}{'平均等待s':>12}{'平均行程s':>12}{'时间损失s':>12}{'完成车辆':>10}"
+    print("=" * 102)
+    head = f"  {'策略':<12}{'均速m/s':>10}{'平均等待s':>12}{'平均行程s':>12}{'时间损失s':>12}{'完成车辆':>10}{'平均排队辆':>12}{'峰值排队辆':>12}"
     print(head)
-    print("-" * 78)
+    print("-" * 102)
     for row in rows:
+        queue_avg = "—" if row.get("avg_queue_veh") is None else f"{row['avg_queue_veh']:.2f}"
+        queue_max = "—" if row.get("max_queue_veh") is None else f"{row['max_queue_veh']:.2f}"
         print(
             f"  {row['strategy']:<12}{row['mean_speed_ms']:>10.3f}{row['avg_waiting_time_s']:>12.2f}"
             f"{row['avg_travel_time_s']:>12.2f}{row['avg_time_loss_s']:>12.2f}{row['vehicles_completed']:>10d}"
+            f"{queue_avg:>12}{queue_max:>12}"
         )
-    print("-" * 78)
+    print("-" * 102)
     for row in rows[1:]:
         delta = row.get("delta_vs_first", {})
         print(
             f"  {row['strategy']} 相对基准：速度 {delta['mean_speed_ms_pct']:+.2f}%  "
             f"等待 {delta['avg_waiting_time_s_pct']:+.2f}%  行程时间 {delta['avg_travel_time_s_pct']:+.2f}%"
         )
-    print("=" * 78)
+    print("=" * 102)
 
 
 if __name__ == "__main__":
