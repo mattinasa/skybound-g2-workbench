@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "params": {
+    "vph": 600.0,
+    "vph_per_approach": 150.0,
+    "approaches": 4,
+    "od_pairs": [
+      "right0A0->A0left0",
+      "top0A0->A0bottom0",
+      "bottom0A0->A0top0",
+      "left0A0->A0right0"
+    ],
+    "duration_s": 600.0,
+    "seed": 42,
+    "strategy": "actuated",
+    "scene_id": "single_tls"
+  },
+  "baseline": "actuated",
+  "rows": [
+    {
+      "strategy": "actuated",
+      "mean_speed_ms": 11.0946,
+      "avg_waiting_time_s": 1.49,
+      "max_waiting_time_s": 5.0,
+      "avg_travel_time_s": 35.59,
+      "avg_time_loss_s": 5.67,
+      "vehicles_completed": 96,
+      "avg_queue_veh": 0.2,
+      "max_queue_veh": 1.61,
+      "result_json": "demo/compare/actuated/result.json",
+      "run_dir": "demo/compare/actuated"
+    },
+    {
+      "strategy": "static",
+      "mean_speed_ms": 8.8763,
+      "avg_waiting_time_s": 10.34,
+      "max_waiting_time_s": 45.0,
+      "avg_travel_time_s": 44.49,
+      "avg_time_loss_s": 14.65,
+      "vehicles_completed": 92,
+      "avg_queue_veh": 1.43,
+      "max_queue_veh": 3.21,
+      "result_json": "demo/compare/static/result.json",
+      "run_dir": "demo/compare/static",
+      "delta_vs_first": {
+        "mean_speed_ms_pct": -19.99,
+        "avg_waiting_time_s_pct": 593.96,
+        "avg_travel_time_s_pct": 25.01
+      }
+    }
+  ],
+  "note": "百分比为相对第一个策略的变化；等待时间下降、速度上升即为改善。"
+}
