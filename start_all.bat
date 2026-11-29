@@ -5,9 +5,12 @@ cd /d "%~dp0"
 title SkyBound Workbench
 
 rem ============================================================
-rem One launcher for all three services:
+rem One launcher for all four services:
 rem   Workbench 8501  Streamlit workbench (main entry)
-rem   Replay   8765  replay server (reads runs\session_chat)
+rem   Replay   8765  replay server (default runs\session_chat)
+rem   Replay   8766  second replay server for the side-by-side comparison
+rem                  (starts on runs\compare\static; the left map switches
+rem                   its own 8765 source to runs\compare\actuated via URL)
 rem   Map      5180  map frontend (vehicles and signals)
 rem Only starts what is not already listening, so double-clicking
 rem twice will not spawn duplicates.
@@ -117,6 +120,15 @@ if errorlevel 1 (
     echo [skip]  8765 already running
 )
 
+call :port_busy 8766
+if errorlevel 1 (
+    echo [start] Replay 8766 for side-by-side comparison ...
+    start "Replay 8766" /D "%CD%" cmd /c "%PY% t3_replay_server.py --port 8766 --run-dir runs\compare\static > runs\_svc_8766.log 2>&1"
+    set "STARTED=1"
+) else (
+    echo [skip]  8766 already running
+)
+
 call :port_busy 5180
 if errorlevel 1 (
     echo [start] Map frontend 5180 ...
@@ -128,7 +140,7 @@ if errorlevel 1 (
 
 if "%STARTED%"=="0" (
     echo.
-    echo All three services are already up, opening the page.
+    echo All four services are already up, opening the page.
 )
 
 echo.
@@ -141,10 +153,11 @@ echo ===== Ready =====
 echo   Workbench   http://127.0.0.1:8501   ^(main entry: replay and map live inside^)
 echo   Map only    http://127.0.0.1:5180
 echo.
-echo Close the three console windows to stop the services.
+echo Close the four console windows to stop the services.
 echo Logs:
 echo   runs\_svc_8501.log
 echo   runs\_svc_8765.log
+echo   runs\_svc_8766.log
 echo   runs\_svc_5180.log
 echo.
 ping -n 11 127.0.0.1 >nul

@@ -4,7 +4,7 @@
 
 This repository is the shared team baseline, not the unmodified upstream project.
 Windows users should start with `setup_team_env.bat`, optional `local_env.bat`,
-then `start_all.bat` (one launcher for all three services).
+then `start_all.bat` (one launcher for all four services).
 
 For the T3 live vehicle and signal map, run `start_t3_map.bat` after setup. It
 opens the live SUMO data API and the React canvas at `http://127.0.0.1:5180`.
@@ -38,12 +38,12 @@ changing shared compatibility code.
 
 ```bat
 setup_team_env.bat                      :: 首次：建 venv + 装依赖
-start_all.bat                           :: 一次起全部：8501 + 8765 + 5180，自动开浏览器
+start_all.bat                           :: 一次起全部：8501 + 8765 + 8766 + 5180，自动开浏览器
 ```
 
 `start_all.bat` 会先自检（Python / SUMO / Node），再只启动**当前没在跑**的服务，
 所以重复双击不会起第二份；某个服务已经在跑就打印「跳过」。
-每个服务的输出落到 `runs\_svc_8501.log` / `_svc_8765.log` / `_svc_5180.log`。
+每个服务的输出落到 `runs\_svc_8501.log` / `_svc_8765.log` / `_svc_8766.log` / `_svc_5180.log`。
 
 只想单起某一项时用分脚本：
 
@@ -114,8 +114,9 @@ T5 跑完，主区出现四张卡 + 对比表：
 - **双地图并排**：对比数据齐全时，指标卡下方左右各一块回放地图——左边播基准策略、
   右边播对照策略（同一需求、同一种子，画面差异即策略差异）。要求：
   ① 两次运行的产物目录都有 `fcd.xml`（compare.json 的 `run_dir` 指向）；
-  ② 右侧对照策略的回放服务起在 **8766** 端口（左侧复用主回放 8765），示例：
-  `python t3_replay_server.py --port 8766 --run-dir runs/compare/actuated`
+  ② 右侧对照策略的回放服务起在 **8766** 端口（左侧复用主回放 8765）。
+  `start_all.bat` 已自动以 `runs/compare/static` 起好 8766；单独启动时用：
+  `python t3_replay_server.py --port 8766 --run-dir runs/compare/static`
   地图前端支持 URL 参数：`5180/?api=<后端地址>&run=<运行目录>`，不带参数时行为不变。
   任一条件不满足就只显示指标，不会放一块播错东西的地图
 - 下载：`result.json`、指标 CSV、`compare.json`、打包 zip

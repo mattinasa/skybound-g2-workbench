@@ -2044,5 +2044,17 @@ class TestDemoBootstrap(unittest.TestCase):
             self.assertEqual(mine.read_text(encoding="utf-8"), '{"schema_version": 1, "rows": []}')
 
 
+class TestLauncherContract(unittest.TestCase):
+    def test_start_all_brings_up_second_replay_server(self):
+        bat = ROOT / "start_all.bat"
+        raw = bat.read_bytes()
+        self.assertEqual(sum(byte > 127 for byte in raw), 0,
+                         "start_all.bat 必须保持纯 ASCII（cmd 会劈开多字节字符）")
+        text = raw.decode("ascii")
+        self.assertIn(":port_busy 8766", text)
+        self.assertIn("t3_replay_server.py --port 8766", text)
+        self.assertIn(r"--run-dir runs\compare\static", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
