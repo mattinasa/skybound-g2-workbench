@@ -34,6 +34,14 @@ changing shared compatibility code.
 > agent 当时怎么生成需求。现在默认走 T5，需求由 `scene.json` 的进出口边自动配对，
 > 同一场景 + 同一组参数，谁点都得到同一个 `result.json`。
 
+### Agent 决策轨迹（Agent 研发赛道的证据）
+
+对话链路每轮都会在与 `result.json` 同目录写一份 `agent_trace.json`，记录：
+用户原话、决策者（模型 / 规则回退及原因）、场景是谁认出来的、每步调用的工具与参数、
+决策理由、耗时，以及最终指向哪份结果。工作台结果区有「Agent 决策轨迹」折叠块可直接看/下载。
+无界面复现：`agent_loop_test.py "<一句话>"`（有 Key 走 DeepSeek，无 Key 明确标回退）。
+仓库内置脱敏样例 `demo/agent_trace.json`，`start_all.bat` 会在缺轨迹时补进 `runs/session_chat`。
+
 ### 启动顺序（Windows）
 
 ```bat

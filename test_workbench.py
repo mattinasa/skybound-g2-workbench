@@ -23,6 +23,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -2044,6 +2045,28 @@ class TestDemoBootstrap(unittest.TestCase):
             self.assertEqual(mine.read_text(encoding="utf-8"), '{"schema_version": 1, "rows": []}')
 
 
+class TestAgentTraceBootstrap(unittest.TestCase):
+    def test_bootstrap_agent_trace_keeps_real_trace(self):
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "agent_trace.json"
+        if not demo.is_file():
+            self.skipTest("仓库里没有 Agent 轨迹样例")
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "session_chat"
+            run_dir.mkdir()
+            did, _ = bd.bootstrap_agent_trace(run_dir, demo)
+            self.assertTrue(did)
+            dest = run_dir / "agent_trace.json"
+            self.assertTrue(dest.is_file())
+
+            dest.write_text('{"marker": "my_real_trace"}', encoding="utf-8")
+            did, msg = bd.bootstrap_agent_trace(run_dir, demo)
+            self.assertFalse(did)
+            self.assertIn("已有", msg)
+            self.assertIn("my_real_trace", dest.read_text(encoding="utf-8"))
+
+
 class TestLauncherContract(unittest.TestCase):
     def test_start_all_brings_up_second_replay_server(self):
         bat = ROOT / "start_all.bat"
@@ -2054,6 +2077,72 @@ class TestLauncherContract(unittest.TestCase):
         self.assertIn(":port_busy 8766", text)
         self.assertIn("t3_replay_server.py --port 8766", text)
         self.assertIn(r"--run-dir runs\compare\static", text)
+
+
+class TestAgentTrace(unittest.TestCase):
+    def _step(self, idx, action, params, thought, observation=None, kpi=None):
+        return SimpleNamespace(
+            idx=idx, action=action, params=params, thought=thought,
+            observation=observation, kpi=kpi,
+        )
+
+    def test_trace_records_planner_and_tool_chain(self):
+        from agent import trace as at
+
+        state = SimpleNamespace(
+            context={
+                "planner": "rule",
+                "planner_error": "Missing OPENAI_API_KEY",
+                "loaded_scene": "single_tls",
+                "strategy": "actuated",
+                "duration_s": 600,
+                "demand": {"vph": 300, "source": "用户原话"},
+            },
+            history=[
+                self._step(1, "LOAD_SCENE", {"scene_id": "single_tls"}, "认出单路口"),
+                self._step(2, "BUILD_ROUTES", {"vph": 300}, "按原话重建车流"),
+            ],
+        )
+        events = [
+            {"type": "action_end", "t_rel": 1.2, "planner": "llm",
+             "planner_model": "deepseek-chat", "planner_error": None},
+            {"type": "action_end", "t_rel": 5.6, "planner": "rule",
+             "planner_model": None, "planner_error": "Missing OPENAI_API_KEY"},
+        ]
+        trace = at.build_trace(
+            state, "单路口场景，300 辆/小时，跑 600 秒", events,
+            elapsed_s=9.5, result_json="runs/session_chat/result.json",
+        )
+        self.assertEqual(trace["schema_version"], 1)
+        self.assertEqual(trace["planner"]["mode"], "rule")
+        self.assertEqual(trace["scene"]["match_source"], "规则锚定兜底（L3）")
+        self.assertEqual(trace["demand"]["vph"], 300)
+        self.assertEqual(trace["tool_call_count"], 2)
+        # 每步的决策者来自那一步的事件，不能被最后一步的回退覆盖
+        self.assertEqual(trace["steps"][0]["planner"], "llm")
+        self.assertEqual(trace["steps"][0]["planner_model"], "deepseek-chat")
+        self.assertEqual(trace["steps"][1]["planner"], "rule")
+        self.assertEqual(trace["steps"][0]["elapsed_s"], 1.2)
+        self.assertEqual(trace["result_json"], "runs/session_chat/result.json")
+
+    def test_headless_idx_zero_gets_sequence_numbers(self):
+        from agent import trace as at
+
+        state = SimpleNamespace(
+            context={"planner": "llm", "planner_model": "deepseek-chat"},
+            history=[self._step(0, "LOAD_SCENE", {}, ""), self._step(0, "RUN", {}, "")],
+        )
+        trace = at.build_trace(state, "跑一下", [])
+        self.assertEqual([s["idx"] for s in trace["steps"]], [1, 2])
+
+    def test_write_read_roundtrip_and_missing(self):
+        from agent import trace as at
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(at.read_trace(tmp))
+            path = at.write_trace(tmp, {"schema_version": 1, "steps": []})
+            self.assertEqual(path.name, "agent_trace.json")
+            self.assertEqual(at.read_trace(tmp)["schema_version"], 1)
 
 
 if __name__ == "__main__":

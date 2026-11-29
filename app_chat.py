@@ -19,6 +19,8 @@ import compare_conditions
 # 统一出口：把本次对话真的跑出来的产物翻译成 result.json（不重跑仿真）
 from t5 import service as t5_service
 from t5 import unify as t5_unify
+# Agent 决策轨迹：与 result.json 同目录落盘，供评审/复盘直接看"谁决策、调了什么"
+from agent import trace as agent_trace
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
 
@@ -740,7 +742,14 @@ def _export_unified_run(state: AgentState) -> dict:
     }
 
 
-async def _finalize_chat_turn(uplink: MCPUplink, state: AgentState, user_text: str, status_slot) -> None:
+async def _finalize_chat_turn(
+    uplink: MCPUplink,
+    state: AgentState,
+    user_text: str,
+    status_slot,
+    tti_log: list[dict] | None = None,
+    t0: float | None = None,
+) -> None:
     if not st.session_state.get("last_run_failed", False):
         await _refresh_dashboard_metrics(uplink, state)
         # 先算指标（含 CO2），再用统一出口的数覆盖速度/行程时间/完成车辆，
@@ -750,6 +759,22 @@ async def _finalize_chat_turn(uplink: MCPUplink, state: AgentState, user_text: s
         if latest_snapshot:
             st.session_state["latest_scenario"] = latest_snapshot
         render_loading_status(status_slot, "Run complete", "Artifacts and KPIs are ready.", 1.0, tone="success")
+
+    # 决策轨迹：成功和失败都落盘。Agent 研发赛道要看的就是这段——
+    # 谁做的决策、调了哪些工具、参数从哪来、最终指向哪份 result.json。
+    try:
+        export_info = st.session_state.get("chat_export") or {}
+        trace = agent_trace.build_trace(
+            state,
+            user_text,
+            tti_log,
+            elapsed_s=(time.time() - t0) if t0 is not None else None,
+            result_json=export_info.get("result_path"),
+        )
+        agent_trace.write_trace(state.workspace, trace)
+        st.session_state["agent_trace"] = trace
+    except Exception:  # noqa: BLE001 - 轨迹写失败不该让一次成功运行报错
+        logging.exception("agent trace write failed")
 
 
 # ---- One complete turn: from user language to execution and reply ----
@@ -770,7 +795,7 @@ async def chat_turn(user_text: str, status_slot):
             _sync_selected_edge_to_state(state)
             agent = ChatSUMOAgentMCP(uplink, llm=_planner_llm())
             await _run_agent_steps(agent, state, status_slot, tti_log, t0)
-            await _finalize_chat_turn(uplink, state, user_text, status_slot)
+            await _finalize_chat_turn(uplink, state, user_text, status_slot, tti_log, t0)
     except Exception as e:
         logging.exception("chat_turn failed: %s", e)
         st.session_state["last_run_failed"] = True

@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import time
 
 from mcp import StdioServerParameters
 
+from agent import trace as agent_trace
 from agent.agent_mcp import ChatSUMOAgentMCP
 from agent.mcp_uplink import MCPUplink
 from agent.state import AgentState
@@ -38,9 +40,39 @@ PROVIDERS = [
 async def main(goal: str) -> None:
     os.makedirs(WS, exist_ok=True)
     state = AgentState.create(goal, WS)
+    # 与工作台对话页同一套 planner 配置：有 Key 就真调模型，没有就规则回退。
+    llm = None
+    if os.environ.get("OPENAI_API_KEY"):
+        llm = {
+            "base_url": os.environ.get("OPENAI_BASE_URL") or "https://api.deepseek.com",
+            "model": os.environ.get("OPENAI_MODEL") or "deepseek-chat",
+        }
+    t0 = time.time()
     async with MCPUplink([_stdio(p) for p in PROVIDERS]) as uplink:
-        agent = ChatSUMOAgentMCP(uplink, llm=None)
+        agent = ChatSUMOAgentMCP(uplink, llm=llm)
         await agent.run_until_done(state, max_steps=8)
+
+    # 决策轨迹与工作台对话链路同格式落盘，评审不用开浏览器也能看到
+    events = [
+        {
+            "type": "action_end",
+            "t_rel": rec.ts - t0,
+            "planner": state.context.get("planner"),
+            "planner_model": state.context.get("planner_model"),
+            "planner_error": state.context.get("planner_error"),
+        }
+        for rec in state.history
+    ]
+    result_path = os.path.join(WS, "result.json")
+    trace = agent_trace.build_trace(
+        state,
+        goal,
+        events,
+        elapsed_s=time.time() - t0,
+        result_json=result_path if os.path.isfile(result_path) else None,
+    )
+    trace_path = agent_trace.write_trace(WS, trace)
+    print(f"\n[trace] {trace_path}")
 
     print("\n===== STEP LOG =====")
     for i, rec in enumerate(state.history, 1):

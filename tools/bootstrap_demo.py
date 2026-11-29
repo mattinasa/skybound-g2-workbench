@@ -6,6 +6,7 @@
 
     demo/session_chat/ → runs/session_chat/     单跑结果（地图 + 主面板）
     demo/compare/      → runs/compare/          双策略对比（对比页面）
+    demo/agent_trace.json → runs/session_chat/  对话链路的决策轨迹（Agent 评审证据）
 
 只在**运行目录还没有 result.json / compare.json** 时动手，绝不覆盖别人刚跑出来的结果。
 复制后会把 result.json 里记录的绝对路径改成本机路径（那是生成它的那台机器的
@@ -29,6 +30,7 @@ DEMO_DIR = ROOT / "demo" / "session_chat"
 DEFAULT_RUN_DIR = ROOT / "runs" / "session_chat"
 DEMO_COMPARE_DIR = ROOT / "demo" / "compare"
 DEFAULT_COMPARE_DIR = ROOT / "runs" / "compare"
+DEMO_TRACE = ROOT / "demo" / "agent_trace.json"
 
 # result.json 的 artifacts 里记的是文件名，复制后按运行目录重写
 ARTIFACT_KEYS = ("tripinfo", "summary", "edgedata", "fcd", "tls_states", "queue", "net", "routes", "cfg")
@@ -128,6 +130,20 @@ def bootstrap_compare(compare_dir: Path = DEFAULT_COMPARE_DIR,
     return True, f"已放入对比演示数据（{copied} 个文件）：actuated vs static，600 veh/h × 600 s"
 
 
+def bootstrap_agent_trace(run_dir: Path = DEFAULT_RUN_DIR,
+                          demo_trace: Path = DEMO_TRACE,
+                          force: bool = False) -> tuple[bool, str]:
+    """Agent 决策轨迹样例：只在运行目录还没有时补，不覆盖真跑轨迹。"""
+    if not demo_trace.is_file():
+        return False, "没有内置 Agent 轨迹样例，跳过"
+    dest = run_dir / "agent_trace.json"
+    if dest.is_file() and not force:
+        return False, "运行目录已有 Agent 轨迹，保持不动"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(demo_trace, dest)
+    return True, "已放入 Agent 决策轨迹样例（模型 DeepSeek · 4 步工具链）"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="把内置演示运行产物复制到运行目录")
     parser.add_argument("--run-dir", default=str(DEFAULT_RUN_DIR))
@@ -145,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     did_c, msg_c = bootstrap_compare(Path(args.compare_dir), Path(args.compare_demo_dir), args.force)
     if did_c or not args.quiet:
         print(f"[demo] {msg_c}")
+
+    did_t, msg_t = bootstrap_agent_trace(Path(args.run_dir), DEMO_TRACE, args.force)
+    if did_t or not args.quiet:
+        print(f"[demo] {msg_t}")
     return 0
 
 

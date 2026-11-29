@@ -56,6 +56,12 @@ except Exception as _t5_exc:  # pragma: no cover - 环境缺 t5 时降级为纯�
 else:
     _T5_IMPORT_ERROR = ""
 
+# Agent 决策轨迹（只有对话链路会写；T5 直跑没有，面板自动隐藏）
+try:
+    from agent import trace as agent_trace
+except Exception:  # pragma: no cover - 轨迹模块缺失不该拖垮工作台
+    agent_trace = None
+
 # T4 标准文件导入：把外部 net/rou/csv 翻译成能被 T5 直接跑的 scene.json
 try:
     import scene_import
@@ -1041,6 +1047,57 @@ def render_comparison_block(comparison: dict[str, Any]) -> None:
         st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
 
 
+def _render_agent_trace_block(result: dict[str, Any] | None = None) -> None:
+    """展示本轮对话的决策轨迹；T5 直跑不显示旧对话的轨迹。"""
+    if agent_trace is None:
+        return
+    source = ((result or {}).get("meta") or {}).get("source")
+    if source and source != "chat":
+        return
+    trace = st.session_state.get("agent_trace") or agent_trace.read_trace(RUN_DIR)
+    if not trace:
+        return
+
+    planner = trace.get("planner") or {}
+    scene = trace.get("scene") or {}
+    mode = planner.get("mode") or "未记录"
+    model = planner.get("model")
+    who = f"模型 {model}" if mode == "llm" and model else (
+        "规则回退" if mode == "rule" else mode
+    )
+    with st.expander("Agent 决策轨迹（谁决策 · 调了什么工具）", expanded=False):
+        st.caption(
+            f"原话：{trace.get('user_text') or '—'}　决策：{who}　"
+            f"场景来源：{scene.get('match_source') or '—'}　"
+            f"工具调用：{trace.get('tool_call_count')} 步"
+        )
+        if planner.get("error"):
+            st.warning(f"模型规划未生效，原因：{planner['error']}")
+        rows = []
+        for step in trace.get("steps") or []:
+            params = step.get("params") or {}
+            params_text = ", ".join(f"{k}={v}" for k, v in params.items())
+            rows.append({
+                "步": step.get("idx"),
+                "决策者": "模型" if step.get("planner") == "llm" else (
+                    "规则" if step.get("planner") == "rule" else "—"
+                ),
+                "工具动作": step.get("action"),
+                "参数": params_text[:180],
+                "决策理由": str(step.get("thought") or "")[:180],
+                "耗时 s": step.get("elapsed_s"),
+            })
+        if rows:
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.download_button(
+            "下载 agent_trace.json",
+            data=json.dumps(trace, ensure_ascii=False, indent=2).encode("utf-8"),
+            file_name="agent_trace.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+
+
 def render_t5_result_panel() -> None:
     """主区结果面板：本次运行的指标、口径、对比表与下载。
 
@@ -1120,6 +1177,8 @@ def render_t5_result_panel() -> None:
         render_comparison_block(comparison)
         st.caption("两次运行的完整产物都在 `runs/compare/<策略>/`（含回放用的 fcd / tls_states），"
                    "单跑不会再清掉它们；对比表是 `runs/compare/compare.json`。")
+
+    _render_agent_trace_block(result)
 
     downloads = st.columns(4)
     downloads[0].download_button(
