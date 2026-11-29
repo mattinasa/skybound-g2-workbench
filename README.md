@@ -42,6 +42,19 @@ changing shared compatibility code.
 无界面复现：`agent_loop_test.py "<一句话>"`（有 Key 走 DeepSeek，无 Key 明确标回退）。
 仓库内置脱敏样例 `demo/agent_trace.json`，`start_all.bat` 会在缺轨迹时补进 `runs/session_chat`。
 
+#### 自然语言鲁棒性评测
+
+同一意图换十种说法（含口语「跑十分钟」、英文、建网请求、含糊指代），可重复量出命中率：
+
+```bat
+.venv\Scripts\python.exe tools\agent_benchmark.py         :: 离线兜底锚定 + 参数抽取
+.venv\Scripts\python.exe tools\agent_benchmark.py --llm   :: 真模型规划（要 Key）
+```
+
+用例在 `demo/agent_benchmark_cases.json`，两次真跑的入库报告在 `demo/agent_benchmark_offline.json`（10/10）和
+`demo/agent_benchmark_llm.json`（10/10，DeepSeek `deepseek-chat`，temperature=0）。
+评测暴露并已修掉三个问题：单路口被认成十字路口、生成路网被误判为加载预设、含糊「路口」乱猜场景。
+
 ### 启动顺序（Windows）
 
 ```bat

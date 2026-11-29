@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "mode": "offline",
+  "model": null,
+  "generated_at": "2026-11-29T15:33:56",
+  "total": 10,
+  "passed": 10,
+  "hit_rate": 1.0,
+  "results": [
+    {
+      "id": "single_basic",
+      "text": "单路口场景，300辆/小时，仿真600秒",
+      "actual": {
+        "scene": "single_tls",
+        "vph": 300,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": "single_tls",
+        "vph": 300,
+        "duration_s": 600
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "single_colloquial_minute",
+      "text": "用单路口信号控制那个预设，车流600 vph，跑10分钟",
+      "actual": {
+        "scene": "single_tls",
+        "vph": 600,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": "single_tls",
+        "vph": 600,
+        "duration_s": 600
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "single_per_hour_patience",
+      "text": "单路口，车流每小时500台，仿真时长8分钟",
+      "actual": {
+        "scene": "single_tls",
+        "vph": 500,
+        "duration_s": 480.0
+      },
+      "expected": {
+        "scene": "single_tls",
+        "vph": 500,
+        "duration_s": 480
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "grid3x3",
+      "text": "把3x3预设网格路口拿来跑，每小时400辆，仿真5分钟",
+      "actual": {
+        "scene": "preset_grid3x3",
+        "vph": 400,
+        "duration_s": 300.0
+      },
+      "expected": {
+        "scene": "preset_grid3x3",
+        "vph": 400,
+        "duration_s": 300
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "cross",
+      "text": "十字路口场景，车流300辆每小时，跑600秒",
+      "actual": {
+        "scene": "cross_test",
+        "vph": 300,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": "cross_test",
+        "vph": 300,
+        "duration_s": 600
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "twin",
+      "text": "双路口信号走廊，流量320 vph，仿真900秒",
+      "actual": {
+        "scene": "twin_junction",
+        "vph": 320,
+        "duration_s": 900.0
+      },
+      "expected": {
+        "scene": "twin_junction",
+        "vph": 320,
+        "duration_s": 900
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "grid2x2_with_hint",
+      "text": "2x2网格测试场景，600辆/小时，10分钟",
+      "actual": {
+        "scene": "single_test",
+        "vph": 600,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": "single_test",
+        "vph": 600,
+        "duration_s": 600
+      },
+      "checks": {
+        "scene": true,
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "build_not_preset",
+      "text": "帮我生成一个2x2网格路网，跑600秒",
+      "actual": {
+        "scene": null,
+        "vph": null,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": null,
+        "vph": null,
+        "duration_s": 600
+      },
+      "checks": {
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "too_vague",
+      "text": "路口跑一下，600秒",
+      "actual": {
+        "scene": null,
+        "vph": null,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": null,
+        "vph": null,
+        "duration_s": 600
+      },
+      "checks": {
+        "duration_s": true
+      },
+      "passed": true
+    },
+    {
+      "id": "english_phrase",
+      "text": "single intersection preset, 300 veh/h for 600 s",
+      "actual": {
+        "scene": null,
+        "vph": 300,
+        "duration_s": 600.0
+      },
+      "expected": {
+        "scene": null,
+        "vph": 300,
+        "duration_s": 600
+      },
+      "checks": {
+        "vph": true,
+        "duration_s": true
+      },
+      "passed": true
+    }
+  ]
+}

@@ -85,6 +85,14 @@ _DURATION_PATTERNS = (
     re.compile(r"(?:时长|持续|运行|仿真|simulate|run)\D{0,6}(\d+(?:\.\d+)?)", re.I),
 )
 
+# 口语里更常说「跑十分钟 / 5 min」，不认就会静默用默认 600 s，
+# 用户以为改了其实没改。分钟统一乘 60 换算成秒。
+_DURATION_MINUTE_PATTERNS = (
+    re.compile(r"(\d+(?:\.\d+)?)\s*(?:分钟|分)\b", re.I),
+    re.compile(r"(?:时长|持续|运行|仿真|跑|simulate|run)\D{0,6}(\d+(?:\.\d+)?)\s*(?:分钟|min(?:ute)?s?\b)", re.I),
+    re.compile(r"(\d+(?:\.\d+)?)\s*min(?:ute)?s?\b", re.I),
+)
+
 
 def duration_from_text(text: str) -> float | None:
     """从用户原话里抠出仿真时长（秒）；识别不到返回 None。
@@ -94,12 +102,20 @@ def duration_from_text(text: str) -> float | None:
     """
     if not text:
         return None
-    for pattern in _DURATION_PATTERNS:
+    # 顺序很重要：先认明确的「秒」，再认「分钟」，最后才是那种只有动词+数字的
+    # 宽松写法。否则「仿真10分钟」会被宽松写法抢走，变成 10 秒。
+    for pattern in _DURATION_PATTERNS[:1]:
         match = pattern.search(text)
-        if match:
-            value = float(match.group(1))
-            if value > 0:
-                return value
+        if match and float(match.group(1)) > 0:
+            return float(match.group(1))
+    for pattern in _DURATION_MINUTE_PATTERNS:
+        match = pattern.search(text)
+        if match and float(match.group(1)) > 0:
+            return float(match.group(1)) * 60
+    for pattern in _DURATION_PATTERNS[1:]:
+        match = pattern.search(text)
+        if match and float(match.group(1)) > 0:
+            return float(match.group(1))
     return None
 
 

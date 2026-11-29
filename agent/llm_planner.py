@@ -102,7 +102,7 @@ You are a planner for a SUMO traffic simulation agent.
 
 Return EXACTLY ONE JSON object with this schema, nothing else:
 {
-  "action": "BUILD_NET" | "BUILD_ROUTES" | "RUN" | "ANALYZE" |  "STOP" | "MODIFY",
+  "action": "BUILD_NET" | "LOAD_SCENE" | "BUILD_ROUTES" | "RUN" | "ANALYZE" | "STOP" | "MODIFY",
   "params": { ... },
   "reason": "one short sentence",
   "decision": { "summary": "one short sentence (<=80 chars)" }
@@ -112,10 +112,23 @@ Rules:
 - No code fences, no extra text. Output MUST be valid JSON only.
 
 - Choose the next best action given current artifacts:
-  * If the user names or describes a preset scene ("单路口", "单信号", "十字路口",
-    "2x2", "3x3", "双路口", ...) or mentions an id from "Available preset scenes":
-    choose LOAD_SCENE FIRST, even when no net exists yet. Match on the scene's
-    name and description, not just the id. Never answer such a request with BUILD_NET.
+  * Scene choice is semantic matching against the FULL names in "Available
+    preset scenes", not a keyword guess. Match the user's exact words to the
+    closest full name; do NOT map similar names onto each other.
+    "单路口信号控制场景" (single_tls) and "十字路口场景" (cross_test) are
+    DIFFERENT scenes: "单路口" means single_tls, "十字路口" means cross_test.
+  * HIGHEST PRIORITY: if the user asks to generate/build/create a NEW network
+    ("生成/新建/建一个/建/搭一个...路网", "build/generate/create a network"),
+    the action MUST be BUILD_NET. NEVER choose LOAD_SCENE for such a request,
+    even if "2x2"/"3x3" or a preset name appears in the sentence. Adding
+    "跑600秒" or other run params does not turn a build request into a preset
+    request. LOAD_SCENE is only for "加载/用/切到 <场景名或id>" or an explicit
+    "预设场景/场景" reference.
+  * If the user only says something vague like "路口跑一下" with no scene name,
+    qualifier or id, do NOT guess a preset; choose BUILD_NET.
+  * Else if the user names/describes a preset scene or mentions an available id:
+    choose LOAD_SCENE FIRST, even when no net exists yet. Never answer such a
+    request with BUILD_NET.
   * Else if no net: BUILD_NET
   * Else if no routes or cfg: BUILD_ROUTES
   * If the user asks to load/use an existing preset or imported scenario (or mentions
@@ -254,6 +267,10 @@ async def _openai_chat(messages: list[dict], config: Optional[Dict[str, Any]] = 
         model=model,
         messages=messages,
         response_format={"type": "json_object"},
+        # 规划是工具选择，不是创意写作：同一句需求应该稳定得到同一条工具链。
+        # 温度不锁住时 benchmark 里同一句「单路口」会在 single_tls / cross_test
+        # 之间漂移，演示就会变成"有时对有时错"。
+        temperature=0,
     )
     output_text = _strip_think((response.choices[0].message.content or "")) if response.choices else ""
     if output_text:

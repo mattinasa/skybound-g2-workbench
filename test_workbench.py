@@ -2045,6 +2045,27 @@ class TestDemoBootstrap(unittest.TestCase):
             self.assertEqual(mine.read_text(encoding="utf-8"), '{"schema_version": 1, "rows": []}')
 
 
+class TestAgentRobustness(unittest.TestCase):
+    def test_duration_from_text_handles_colloquial_minutes(self):
+        from agent.agent_mcp import duration_from_text
+
+        self.assertEqual(duration_from_text("仿真600秒"), 600)
+        self.assertEqual(duration_from_text("跑10分钟"), 600)
+        self.assertEqual(duration_from_text("仿真5分钟"), 300)
+        self.assertEqual(duration_from_text("simulate 2 min"), 120)
+        self.assertIsNone(duration_from_text("路口跑一下"))
+
+    def test_offline_benchmark_cases_all_pass(self):
+        import agent_benchmark as ab
+
+        cases = json.loads(
+            (ROOT / "demo" / "agent_benchmark_cases.json").read_text(encoding="utf-8")
+        )["cases"]
+        results = [ab.offline_case(case) for case in cases]
+        failed = [r["id"] for r in results if not r["passed"]]
+        self.assertEqual(failed, [], f"离线兜底没认出：{failed}")
+
+
 class TestAgentTraceBootstrap(unittest.TestCase):
     def test_bootstrap_agent_trace_keeps_real_trace(self):
         import bootstrap_demo as bd

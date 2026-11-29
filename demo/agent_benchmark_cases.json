@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "note": "同一意图的多种说法。expected_scene=null 表示这句话不该被当成预设场景（建网请求或过于含糊）。",
+  "cases": [
+    {
+      "id": "single_basic",
+      "text": "单路口场景，300辆/小时，仿真600秒",
+      "expected_scene": "single_tls",
+      "expected_vph": 300,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "single_colloquial_minute",
+      "text": "用单路口信号控制那个预设，车流600 vph，跑10分钟",
+      "expected_scene": "single_tls",
+      "expected_vph": 600,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "single_per_hour_patience",
+      "text": "单路口，车流每小时500台，仿真时长8分钟",
+      "expected_scene": "single_tls",
+      "expected_vph": 500,
+      "expected_duration_s": 480
+    },
+    {
+      "id": "grid3x3",
+      "text": "把3x3预设网格路口拿来跑，每小时400辆，仿真5分钟",
+      "expected_scene": "preset_grid3x3",
+      "expected_vph": 400,
+      "expected_duration_s": 300
+    },
+    {
+      "id": "cross",
+      "text": "十字路口场景，车流300辆每小时，跑600秒",
+      "expected_scene": "cross_test",
+      "expected_vph": 300,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "twin",
+      "text": "双路口信号走廊，流量320 vph，仿真900秒",
+      "expected_scene": "twin_junction",
+      "expected_vph": 320,
+      "expected_duration_s": 900
+    },
+    {
+      "id": "grid2x2_with_hint",
+      "text": "2x2网格测试场景，600辆/小时，10分钟",
+      "expected_scene": "single_test",
+      "expected_vph": 600,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "build_not_preset",
+      "text": "帮我生成一个2x2网格路网，跑600秒",
+      "expected_scene": null,
+      "expected_vph": null,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "too_vague",
+      "text": "路口跑一下，600秒",
+      "expected_scene": null,
+      "expected_vph": null,
+      "expected_duration_s": 600
+    },
+    {
+      "id": "english_phrase",
+      "text": "single intersection preset, 300 veh/h for 600 s",
+      "expected_scene": "single_tls",
+      "expected_vph": 300,
+      "expected_duration_s": 600,
+      "offline_expected_scene": null
+    }
+  ]
+}
