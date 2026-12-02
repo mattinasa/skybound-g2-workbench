@@ -1173,6 +1173,8 @@ def render_t5_result_panel() -> None:
             st.warning("偏差超过 2%：说明有相当比例车辆被信号显著拖慢，"
                        "报告里必须写清用的是哪个口径，否则两个人的数对不上。")
 
+    render_summary_block(result, comparison, meta.get("scene_id"))
+
     if comparison:
         render_comparison_block(comparison)
         st.caption("两次运行的完整产物都在 `runs/compare/<策略>/`（含回放用的 fcd / tls_states），"
@@ -1217,6 +1219,29 @@ def render_t5_result_panel() -> None:
         use_container_width=True,
         disabled=not artifacts,
     )
+
+
+def render_summary_block(result: dict[str, Any] | None,
+                         comparison: dict[str, Any] | None,
+                         scene_id: str | None = None) -> None:
+    """实验小结：读 result / comparison 拼一段 Markdown 并给下载（不调模型不联网）。"""
+    try:
+        from t5.summary import build_summary
+        summary_md = build_summary(result, comparison)
+    except Exception as exc:  # noqa: BLE001 - 小结是加分项，绝不能拖垮结果面板
+        st.caption(f"实验小结暂不可用：{type(exc).__name__}: {exc}")
+        return
+    if not summary_md:
+        return
+    with st.expander("📋 实验小结（可直接贴进组会材料）", expanded=False):
+        st.markdown(summary_md)
+        st.download_button(
+            "下载实验小结（Markdown）",
+            data=summary_md.encode("utf-8"),
+            file_name=f"实验小结_{scene_id or 'run'}.md",
+            mime="text/markdown",
+            use_container_width=True,
+        )
 
 
 # --------------------------------------------------------------------------

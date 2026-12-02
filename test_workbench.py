@@ -416,6 +416,128 @@ class TestComparisonView(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 4b'. 实验小结自动生成（t5/summary.py，纯文本拼装）
+# ---------------------------------------------------------------------------
+class TestSummary(unittest.TestCase):
+    """小结是纯函数：同一份 JSON 永远出同一段文字，不调模型不联网。"""
+
+    def setUp(self):
+        from t5.summary import build_summary
+
+        self.build = build_summary
+        self.result = {
+            "meta": {
+                "scene_id": "single_tls",
+                "params": {"vph": 600.0, "vph_per_approach": 150.0, "approaches": 4,
+                           "duration_s": 600.0, "seed": 42, "strategy": "actuated"},
+                "finished_at": "2026-12-02T10:00:00",
+            },
+            "metrics": {
+                "mean_speed_ms": {"value": 11.0946, "kmh": 39.94, "method": "distance_weighted"},
+                "avg_waiting_time_s": 1.49, "max_waiting_time_s": 5.0,
+                "avg_travel_time_s": 35.59, "avg_time_loss_s": 5.67,
+                "vehicles_completed": 96, "vehicles_inserted": 100,
+                "completion_rate": 0.96, "throughput_vph": 576.0,
+                "avg_queue_veh": 0.2, "max_queue_veh": 1.61,
+            },
+            "diagnostics": {"demand": {"vehicles_running_at_end": 4}},
+        }
+        self.comparison = {
+            "params": {"scene_id": "single_tls", "vph": 600.0, "duration_s": 600.0, "seed": 42},
+            "baseline": "actuated",
+            "rows": [
+                {"strategy": "actuated", "mean_speed_ms": 11.0946, "avg_waiting_time_s": 1.49,
+                 "avg_travel_time_s": 35.59, "avg_time_loss_s": 5.67, "vehicles_completed": 96,
+                 "avg_queue_veh": 0.2, "max_queue_veh": 1.61},
+                {"strategy": "static", "mean_speed_ms": 8.8763, "avg_waiting_time_s": 10.34,
+                 "avg_travel_time_s": 44.49, "avg_time_loss_s": 14.65, "vehicles_completed": 92,
+                 "avg_queue_veh": 1.43, "max_queue_veh": 3.21,
+                 "delta_vs_first": {"mean_speed_ms_pct": -19.99, "avg_waiting_time_s_pct": 593.96}},
+            ],
+        }
+
+    def test_empty_inputs_return_empty_string(self):
+        self.assertEqual(self.build(), "")
+        self.assertEqual(self.build(None, {}), "")
+
+    def test_single_run_has_condition_metrics_and_boundary(self):
+        text = self.build(self.result)
+        self.assertIn("场景 `single_tls`", text)
+        self.assertIn("| 平均速度 | 11.09 m/s |", text)
+        self.assertIn("| 完成车辆 | 96 辆 |", text)
+        self.assertIn("distance_weighted", text)
+        self.assertIn("7.5 m/辆", text)
+        self.assertIn("仍有 4 辆在途", text)
+
+    def test_comparison_has_two_columns_and_verdict(self):
+        text = self.build(self.result, self.comparison)
+        self.assertIn("| 指标 | actuated | static | 相对基准变化 |", text)
+        self.assertIn("+594.0%", text)
+        self.assertIn("**结论**", text)
+        # 基准 actuated 均速最高，判据写明"基准仍最快"
+        self.assertIn("基准 `actuated` 仍是最快的", text)
+        self.assertNotIn("| 平均速度 | 11.09 m/s |\n", text)  # 单次表头不应出现
+
+    def test_comparison_verdict_picks_best_when_challenger_wins(self):
+        comparison = json.loads(json.dumps(self.comparison))
+        comparison["rows"] = [comparison["rows"][1], comparison["rows"][0]]  # static 作基准
+        text = self.build(self.result, comparison)
+        self.assertIn("按平均速度判定 `actuated` 更优", text)
+        self.assertIn("均速 +25.0%", text)
+
+    def test_missing_fields_show_dash_not_zero(self):
+        result = json.loads(json.dumps(self.result))
+        result["metrics"] = {"mean_speed_ms": {"value": 11.09}, "avg_queue_veh": None}
+        text = self.build(result)
+        self.assertIn("| 平均排队 | — |", text)
+        self.assertNotIn("| 平均排队 | 0.00 辆 |", text)
+
+    def test_digits_zero_keeps_full_number(self):
+        result = json.loads(json.dumps(self.result))
+        result["metrics"]["vehicles_inserted"] = 100
+        text = self.build(result)
+        self.assertIn("| 投放车辆 | 100 辆 |", text)
+        self.assertNotIn("| 投放车辆 | 1 辆 |", text)
+
+    def test_real_demo_data_produces_same_numbers_as_page(self):
+        """用真实 runs/compare 数据：小结数字必须与数据源一致（动态取数，重跑不失效）。"""
+        cmp_path = ROOT / "runs" / "compare" / "compare.json"
+        res_path = ROOT / "runs" / "compare" / "actuated" / "result.json"
+        if not cmp_path.is_file() or not res_path.is_file():
+            self.skipTest("本机没有 runs/compare 产物（demo 引导后再跑）")
+        comparison = json.loads(cmp_path.read_text(encoding="utf-8"))
+        result = json.loads(res_path.read_text(encoding="utf-8"))
+        text = self.build(result, comparison)
+        # 数字从 compare.json 现场取：小结显示的就是数据源里的原值（含单位与保留位数），
+        # 而不是写死的具体值——runs/compare 重跑后本用例依然有效。
+        checked = 0
+        for row in comparison.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            for key, unit in (("mean_speed_ms", "m/s"), ("avg_queue_veh", "辆")):
+                v = row.get(key)
+                if isinstance(v, (int, float)):
+                    self.assertIn(f"{v:,.2f} {unit}", text)
+                    checked += 1
+        self.assertGreaterEqual(checked, 2, "compare.json 可校验的数字过少")
+
+    def test_summary_block_renders_download_button(self):
+        """AppTest：小结折叠区与下载按钮渲染正常（只测这一块，不打包 runs 产物）。"""
+        script = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+import ui_workbench as wb
+wb.render_summary_block({json.dumps(self.result, ensure_ascii=False)},
+                        {json.dumps(self.comparison, ensure_ascii=False)}, "single_tls")
+"""
+        at = AppTest.from_string(script).run()
+        self.assertEqual(at.exception, [], [str(e) for e in at.exception])
+        labels = [b.label for b in at.get("download_button")]
+        self.assertTrue(any("实验小结" in label for label in labels), labels)
+        self.assertTrue(any("实验小结" in e.label for e in at.expander))
+
+
+# ---------------------------------------------------------------------------
 # 4c. 回放运行选择器（replay_candidates）
 # ---------------------------------------------------------------------------
 class TestDualMapView(unittest.TestCase):
