@@ -526,6 +526,20 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
                 )
             params["scene_id"] = resolved
 
+        # PLAN_SERIES 同样不能让模型编场景：编错就会静默跑错场景，比失败更糟。
+        # 但 scene_id 为空时不判失败——交给 agent_mcp 按用户原话锚定兜底。
+        if action == "PLAN_SERIES":
+            wanted = str(params.get("scene_id") or "").strip()
+            if wanted:
+                resolved = _resolve_scene_id(wanted)
+                if resolved is None:
+                    available = ", ".join(sorted(_known_scene_ids())) or "none"
+                    return _rule_fallback(
+                        state,
+                        f'PLAN_SERIES scene_id "{wanted}" not in scene index (available: {available})',
+                    )
+                params["scene_id"] = resolved
+
         return {
             "raw": raw,
             "action": action,

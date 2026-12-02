@@ -8,6 +8,9 @@
 - 每次多轮实验一个根目录：`runs/series_<scene_id>_<时间戳>/`（`runs/**` 不入库）。
 - 根目录下：
   - `series.json` ← 本契约的汇总文件，页面/实验小结只读它
+  - `series_chart.svg` ← 旁路导出的静态折线图（答辩素材，零依赖 SVG：
+    上=平均等待 s、下=平均排队辆，共用 vph 横轴，两张图独立量程）。
+    **不写进 series.json**，契约保持只增不改；`--no-chart` 可关闭
   - `vph_<整数>/` ← 每个流量点一整套 T5 产物（result.json / fcd.xml /
     tls_states.xml / tripinfo.xml / summary.xml / edgedata.xml / queue.xml /
     sim.sumocfg / sumo.log）
@@ -98,5 +101,7 @@
 - 只读 `series.json`，`rows[].run_dir` 拼 `fcd.xml` / `tls_states.xml` 即可回放单点。
 - 结论区直接显示 `conclusion.finding` + `conclusion.boundary`，不需要自己算。
 - `avg_queue_veh` / `max_queue_veh` / `completion_rate` 可能为 `null`，按"—"处理。
+- `series_chart.svg` 是我这边导出的**静态答辩素材**，不是页面组件：交互曲线仍由你
+  在 `ui_workbench.py` 里做，两者互不影响，别把 SVG 当成接口依赖。
 - 缺数据联调：本地跑一遍第 1 节的 CLI 即可生成全套产物；若要把样例放进
   `demo/`，按文件改动边界先群里说一声（`demo/**` 是对外演示契约）。

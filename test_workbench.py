@@ -2386,8 +2386,32 @@ class TestExperimentSeries(unittest.TestCase):
                 self.assertIn("finding", data["conclusion"])
                 self.assertIn("boundary", data["conclusion"])
                 self.assertEqual(data["series_json"], doc["series_json"])
+                chart = Path(tmp) / "series" / "series_chart.svg"
+                self.assertTrue(chart.is_file(), "应生成答辩曲线 SVG")
+                svg = chart.read_text(encoding="utf-8")
+                self.assertIn("<svg", svg)
+                self.assertIn("300", svg)
+                self.assertIn("600", svg)
+                self.assertIn("结论", svg)
         finally:
             es.run_one = real_run_one
+
+    def test_render_series_svg_handles_null_queue(self):
+        from agent.experiment_series import render_series_svg
+
+        rows = self._rows([8.74, 10.34, 10.75], [9.23, 8.88, 8.77])
+        rows[1]["avg_queue_veh"] = None  # 老产物缺排队字段，不能编 0 也不能崩
+        doc = {
+            "params": {"scene_id": "single_tls", "strategy": None,
+                        "duration_s": 600.0, "seed": 42},
+            "rows": rows,
+            "conclusion": {"finding": "渐变，未见明确拐点", "boundary": "仅本条件成立"},
+        }
+        svg = render_series_svg(doc)
+        self.assertIn("<svg", svg)
+        self.assertIn("</svg>", svg)
+        self.assertIn("—", svg)
+        self.assertIn("seed42", svg)
 
     def test_planner_schema_contains_plan_series(self):
         from agent.llm_planner import ALLOWED_ACTIONS
@@ -2395,6 +2419,92 @@ class TestExperimentSeries(unittest.TestCase):
         schema = ALLOWED_ACTIONS["PLAN_SERIES"]
         self.assertEqual(set(schema["required"]), {"scene_id", "vph_list"})
         self.assertIn("strategy", schema["properties"])
+
+    def test_step_dispatches_plan_series_and_records_trace(self):
+        """对话链路真的能接多轮任务：step() 分发 + obs 带结论 + 轨迹记到该动作。"""
+        import asyncio
+        from unittest.mock import patch
+
+        from agent.agent_mcp import ChatSUMOAgentMCP
+        from agent.state import AgentState
+        from agent.trace import build_trace
+
+        plan = {
+            "action": "PLAN_SERIES",
+            "params": {"scene_id": "single_tls", "vph_list": [300, 600]},
+            "reason": "sweep requested",
+            "decision": {"summary": "sweep"},
+            "planner": "llm",
+            "planner_model": "deepseek-chat",
+        }
+        fake_doc = {
+            "series_json": "runs/series_test/series.json",
+            "rows": [
+                {"vph": 300.0, "mean_speed_ms": 9.0, "avg_waiting_time_s": 8.0,
+                 "avg_travel_time_s": 40.0, "vehicles_completed": 46},
+                {"vph": 600.0, "mean_speed_ms": 8.8, "avg_waiting_time_s": 10.0,
+                 "avg_travel_time_s": 44.0, "vehicles_completed": 92},
+            ],
+            "conclusion": {"finding": "渐变", "boundary": "仅本条件成立"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create("试 300/600 两个流量", tmp)
+            agent = ChatSUMOAgentMCP(None, llm=None)
+            with patch("agent.agent_mcp.decide_next_action", return_value=plan), patch(
+                "agent.experiment_series.run_series", return_value=fake_doc
+            ) as run_mock:
+                asyncio.run(agent.step(state))
+            rec = state.history[-1]
+            self.assertEqual(rec.action, "PLAN_SERIES")
+            self.assertEqual(rec.observation["status"], "ok")
+            self.assertEqual(rec.observation["finding"], "渐变")
+            self.assertEqual(len(rec.observation["rows_summary"]), 2)
+            self.assertEqual(state.context["planner"], "llm")
+            self.assertEqual(run_mock.call_args[0][0]["values"], [300.0, 600.0])
+            trace = build_trace(state, "试 300/600 两个流量")
+            self.assertIn("PLAN_SERIES", [s["action"] for s in trace["steps"]])
+            self.assertEqual(trace["steps"][0]["planner"], "llm")
+
+    def test_planner_rejects_invented_scene_for_plan_series(self):
+        """PLAN_SERIES 与 LOAD_SCENE 一样：模型编的 scene_id 必须被代码拦下。"""
+        import asyncio
+        import os
+        from unittest.mock import patch
+
+        from agent.llm_planner import decide_next_action
+        from agent.state import AgentState
+
+        raw = json.dumps({
+            "action": "PLAN_SERIES",
+            "params": {"scene_id": "invented_scene", "vph_list": [300, 600]},
+            "reason": "sweep",
+            "decision": {"summary": "sweep"},
+        })
+
+        async def fake_chat(messages, config=None):
+            return raw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = AgentState.create("试 300/600 两个流量", tmp)
+            with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}), patch(
+                "agent.llm_planner._openai_chat", new=fake_chat
+            ):
+                plan = asyncio.run(decide_next_action(None, state))
+            self.assertEqual(plan["planner"], "rule")
+            self.assertIn("not in scene index", plan["planner_error"])
+
+    def test_chat_planner_config_has_gateway_fallback(self):
+        """local_env.bat 只带 KEY 时，对话链路仍必须显式带上 base_url/model。"""
+        import os
+        from unittest.mock import patch
+
+        import app_chat
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=False):
+            cfg = app_chat._planner_llm()
+        self.assertIsNotNone(cfg)
+        self.assertIn("deepseek", cfg["base_url"])
+        self.assertEqual(cfg["model"], "deepseek-chat")
 
 
 class TestAgentTraceBootstrap(unittest.TestCase):

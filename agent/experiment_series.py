@@ -16,6 +16,9 @@
     conclusion: finding（趋势与突增点）/ boundary（适用边界）/ metrics_note
     series_json: 本文件的仓库相对路径
 
+旁路产物：同目录 ``series_chart.svg``（零依赖静态折线图，答辩素材）。
+它是导出文件，不写进 series.json，契约保持「只增不改」。
+
 结论文案由纯代码规则生成（不调模型、不依赖网络），因此结论本身也可复现：
 - 突增拐点需同时满足：相邻等待增量 ≥1.0 s、相对前一点增幅 ≥30%、
   且增量是「加速」（出现在末采样点，或 ≥2× 其他增量）。只满足「最大增量」
@@ -165,6 +168,7 @@ def run_series(
     *,
     timeout: int = 600,
     progress_cb: Callable[[int, int, dict[str, Any]], None] | None = None,
+    make_chart: bool = True,
 ) -> dict[str, Any]:
     """按规格逐点执行并汇总。每轮独立目录，失败立即抛出、不产出半截结论。"""
     scene_id = spec["scene_id"]
@@ -195,6 +199,10 @@ def run_series(
     doc = build_series_document(spec, results, out_base)
     path = out_base / "series.json"
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # 曲线是旁路产物（答辩素材），不写进 series.json 契约，契约保持只增不改
+    if make_chart:
+        chart = write_series_chart(doc, out_base / "series_chart.svg")
+        doc["_chart_path"] = str(chart)
     doc["_out_base"] = str(out_base)
     return doc
 
@@ -318,6 +326,117 @@ def build_conclusion(spec: dict[str, Any], rows: list[dict[str, Any]]) -> dict[s
 
 
 # --------------------------------------------------------------------------
+# 曲线导出（零依赖 SVG，答辩素材；不改 series.json 契约）
+# --------------------------------------------------------------------------
+def render_series_svg(doc: dict[str, Any]) -> str:
+    """把 rows 画成上下两张折线图（平均等待 s / 平均排队辆），共用 vph 横轴。
+
+    用两张独立量程的图而不是把两条曲线塞进一张——指标量纲不同，硬归一化
+    会让评委误以为两者可直接比较。纯字符串拼装，不需要 matplotlib。
+    """
+    rows = doc["rows"]
+    p = doc["params"]
+    W, H = 760, 460
+    left, right, top = 76, 34, 78
+    plot_w = W - left - right
+    panel_h, gap = 132, 58
+    x0, x1 = left, left + plot_w
+    y1_top, y1_bot = top, top + panel_h
+    y2_top, y2_bot = top + panel_h + gap, top + 2 * panel_h + gap
+
+    vphs = [r["vph"] for r in rows]
+    vmin, vmax = min(vphs), max(vphs)
+    span = (vmax - vmin) or 1.0
+
+    def xs(v: float) -> float:
+        return x0 + (v - vmin) / span * plot_w
+
+    def ys(val: float, vmax_val: float, ytop: float, ybot: float) -> float:
+        top_val = (vmax_val or 1.0) * 1.2
+        return ybot - min(val, top_val) / top_val * (ybot - ytop)
+
+    def panel(ytop: float, ybot: float, key: str, title: str, color: str, unit: str):
+        vals = [r.get(key) for r in rows]
+        valid = [v for v in vals if v is not None]
+        peak = max(valid) if valid else 1.0
+        out = [
+            f'<text x="{left}" y="{ytop - 12}" font-size="13" fill="#374151" '
+            f'font-family="sans-serif">{title}（{unit}）</text>',
+            f'<line x1="{x0}" y1="{ybot}" x2="{x1}" y2="{ybot}" stroke="#9ca3af" stroke-width="1"/>',
+            f'<line x1="{x0}" y1="{ytop}" x2="{x0}" y2="{ybot}" stroke="#9ca3af" stroke-width="1"/>',
+            f'<text x="{x0 - 8}" y="{ybot + 4}" text-anchor="end" font-size="11" fill="#6b7280">0</text>',
+            f'<text x="{x0 - 8}" y="{ytop + 4}" text-anchor="end" font-size="11" fill="#6b7280">{peak * 1.2:.1f}</text>',
+        ]
+        pts = []
+        for r, v in zip(rows, vals):
+            if v is None:
+                continue
+            px, py = xs(r["vph"]), ys(v, peak, ytop, ybot)
+            pts.append(f"{px:.1f},{py:.1f}")
+        if len(pts) >= 2:
+            out.append(
+                f'<polyline points="{" ".join(pts)}" fill="none" stroke="{color}" stroke-width="2.5"/>'
+            )
+        for r, v in zip(rows, vals):
+            px = xs(r["vph"])
+            out.append(
+                f'<text x="{px:.1f}" y="{ybot + 20}" text-anchor="middle" font-size="11" '
+                f'fill="#6b7280" font-family="sans-serif">{r["vph"]:g}</text>'
+            )
+            if v is None:
+                out.append(
+                    f'<text x="{px:.1f}" y="{(ytop + ybot) / 2:.1f}" text-anchor="middle" '
+                    f'font-size="11" fill="#9ca3af">—</text>'
+                )
+                continue
+            py = ys(v, peak, ytop, ybot)
+            out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4" fill="{color}"/>')
+            out.append(
+                f'<text x="{px:.1f}" y="{py - 10:.1f}" text-anchor="middle" font-size="11" '
+                f'fill="#111827" font-family="sans-serif">{v:.2f}</text>'
+            )
+        return out
+
+    strategy = p.get("strategy") or "默认配时"
+    title = f"多轮流量实验 · {p['scene_id']} × {strategy} × {p['duration_s']:g}s × seed{p['seed']}"
+    finding = str(doc.get("conclusion", {}).get("finding") or "")
+    # 结论文案可能很长，按 42 字折行，最多 3 行，避免撑出画布
+    lines = [finding[i : i + 42] for i in range(0, len(finding), 42)][:3]
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">',
+        f'<rect width="{W}" height="{H}" fill="#ffffff"/>',
+        f'<text x="{left}" y="34" font-size="17" font-weight="bold" fill="#111827" '
+        f'font-family="sans-serif">{title}</text>',
+        f'<text x="{left}" y="54" font-size="12" fill="#6b7280" font-family="sans-serif">'
+        f'横轴：全网流量 veh/h　｜　每张图独立量程，只比趋势不比数值</text>',
+    ]
+    parts += panel(y1_top, y1_bot, "avg_waiting_time_s", "平均等待时间", "#2563eb", "s")
+    parts += panel(y2_top, y2_bot, "avg_queue_veh", "平均排队", "#dc2626", "辆")
+    parts.append(
+        f'<text x="{left}" y="{H - 78}" font-size="12" fill="#374151" font-family="sans-serif">'
+        f'结论：{lines[0] if lines else ""}</text>'
+    )
+    for i, extra in enumerate(lines[1:], start=1):
+        parts.append(
+            f'<text x="{left}" y="{H - 78 + 18 * i}" font-size="12" '
+            f'fill="#374151" font-family="sans-serif">　　　{extra}</text>'
+        )
+    boundary = str(doc.get("conclusion", {}).get("boundary") or "")
+    parts.append(
+        f'<text x="{left}" y="{H - 16}" font-size="10" fill="#9ca3af" font-family="sans-serif">'
+        f'{boundary[:96]}</text>'
+    )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def write_series_chart(doc: dict[str, Any], path: Path) -> Path:
+    path = Path(path)
+    path.write_text(render_series_svg(doc), encoding="utf-8")
+    return path
+
+
+# --------------------------------------------------------------------------
 # 展示与入口
 # --------------------------------------------------------------------------
 def print_series(doc: dict[str, Any]) -> None:
@@ -344,6 +463,8 @@ def print_series(doc: dict[str, Any]) -> None:
     print(f"  结论  {c['finding']}")
     print(f"  边界  {c['boundary']}")
     print(f"  文件  {doc.get('series_json', '')}")
+    if doc.get("_chart_path"):
+        print(f"  曲线  {repo_relative(doc['_chart_path'])}")
     print("=" * 88)
 
 
@@ -358,6 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strategy", default=None, help="信号策略 id（static / actuated）")
     parser.add_argument("--goal", default="", help="用户原话（可选，用于解析流量点/策略/时长）")
     parser.add_argument("--out", default=None, help="输出根目录（默认 runs/series_<scene>_<时间戳>）")
+    parser.add_argument("--no-chart", action="store_true", help="不生成 series_chart.svg")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
 
@@ -372,7 +494,10 @@ def main(argv: list[str] | None = None) -> int:
             },
             args.goal,
         )
-        doc = run_series(spec, Path(args.out) if args.out else None, timeout=args.timeout)
+        doc = run_series(
+            spec, Path(args.out) if args.out else None,
+            timeout=args.timeout, make_chart=not args.no_chart,
+        )
         print_series(doc)
         return 0
     except (RuntimeError, FileNotFoundError) as exc:
