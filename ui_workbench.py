@@ -459,6 +459,44 @@ def execute_t5_run(scene_id: str, scene: dict[str, Any], params: dict[str, Any],
     st.rerun()
 
 
+def execute_series_run(scene_id: str, params: dict[str, Any], strategy: str | None) -> None:
+    """多轮流量扫描：侧边栏点按钮后逐点跑 T5 并汇总 series.json。
+
+    失败只写 st.session_state["series_error"]，不抛异常；跑完 rerun 后
+    主区多轮实验面板按时间倒序自动选中最新系列。
+    """
+    from agent.experiment_series import normalize_spec, run_series
+    from t5.series_view import parse_vph_input
+
+    raw = st.session_state.get("wb_series_vph_list", "")
+    values = parse_vph_input(raw)
+    if not values:
+        st.session_state["series_error"] = ("流量点请给至少两个不同的数值（空格分隔），"
+                                            "例如 `300 600 900`；只扫一个点构不成趋势。")
+        st.rerun()
+        return
+    spec = normalize_spec(
+        {
+            "scene_id": scene_id,
+            "vph_list": values,
+            "strategy": strategy or None,
+            "seed": params.get("seed"),
+            "duration_s": params.get("duration_s"),
+        },
+        "",
+    )
+    try:
+        with st.spinner(f"正在逐点运行 SUMO（{len(spec['values'])} 个流量点）…"):
+            doc = run_series(spec)
+    except Exception as exc:  # noqa: BLE001 - 统一转成面板上的中文提示
+        st.session_state["series_error"] = f"多轮实验失败：{exc}"
+        st.rerun()
+        return
+    st.session_state["series_error"] = None
+    st.session_state["series_doc"] = doc
+    st.rerun()
+
+
 def _publish_t5_result(result: dict[str, Any], comparison: dict[str, Any] | None,
                        settings: dict[str, Any], note: str) -> None:
     """把一次运行的结果写进 session_state（主区、顶部指标、导出区都读这里）。"""
@@ -1244,6 +1282,59 @@ def render_summary_block(result: dict[str, Any] | None,
         )
 
 
+def render_series_panel() -> None:
+    """主区多轮实验面板：读 runs/series_*/series.json 展示曲线、逐点表与结论。
+
+    数据契约见 docs/接口约定_series.md（夏/T5）；本面板只读不算，
+    conclusion.finding / boundary 原样透传，缺字段一律「—」。
+    runs 里没有多轮数据时整块不渲染，不占页面。
+    """
+    try:
+        from t5.series_view import (chart_dataframe, conclusion_lines, series_candidates,
+                                    series_table_rows)
+    except Exception as exc:  # noqa: BLE001 - 展示区是加分项，不能拖垮主区
+        st.caption(f"多轮实验面板暂不可用：{type(exc).__name__}: {exc}")
+        return
+
+    cands = series_candidates()
+    if not cands:
+        return
+
+    st.markdown("### 多轮实验")
+    if st.session_state.get("series_error"):
+        st.error(st.session_state["series_error"])
+
+    labels = [c["label"] for c in cands]
+    pick = st.selectbox("数据源", labels, key="series_pick",
+                        help="按生成时间倒序；刚跑完的系列会自动排在最前")
+    doc = cands[labels.index(pick)]["doc"]
+    run_dir = cands[labels.index(pick)]["dir"]
+
+    import pandas as pd
+
+    series_df = chart_dataframe(doc)
+    st.line_chart(series_df, height=280)
+    st.caption("曲线是 series.json 里的原始点连线，点之间没有插值；缺数的点会断线。")
+
+    rows = series_table_rows(doc)
+    st.dataframe(pd.DataFrame(rows[1:], columns=rows[0]),
+                 hide_index=True, use_container_width=True)
+
+    for line in conclusion_lines(doc):
+        st.markdown(line)
+
+    series_json = run_dir / "series.json"
+    st.download_button(
+        "下载 series.json",
+        data=series_json.read_bytes(),
+        file_name=series_json.name,
+        mime="application/json",
+        use_container_width=True,
+        key=f"wb_series_dl_{run_dir.name}",
+    )
+    st.caption(f"产物目录：`{run_dir}`（含每个流量点一整套 T5 产物，可逐点回放）")
+
+
 # --------------------------------------------------------------------------
 # 导出的内容
 # --------------------------------------------------------------------------
@@ -1671,6 +1762,18 @@ def _render_workbench_sidebar() -> None:
                           else "该场景声明的策略少于 2 个，无法对比"):
             execute_t5_run(scene_id, scene, params, strategy, compare=True)
         st.caption("结果出现在主区「本次运行结果」，与顶部指标卡、导出区共用同一份 result.json。")
+
+        st.divider()
+        st.markdown("**多轮流量扫描**")
+        st.text_input("流量点（空格分隔，至少两个）", value="300 600 900",
+                      key="wb_series_vph_list")
+        if st.button("▶ 多轮流量扫描", use_container_width=True,
+                     key=f"wb_series_run_{scene_id}",
+                     help="逐点跑 T5（同需求、同时长、同种子），汇总为 series.json；"
+                          "趋势结论由规则生成，不调模型"):
+            execute_series_run(scene_id, params, strategy)
+        st.caption("结果出现在主区「多轮实验」面板；曲线与结论读 series.json，"
+                   "逐点产物在 runs/series_*/ 下可逐点回放。")
     else:
         # ---- 生成指令（对话链路）----
         st.markdown("**⑤ 生成指令**")

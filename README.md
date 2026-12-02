@@ -161,6 +161,11 @@ T5 跑完，主区出现四张卡 + 对比表：
   指标口径与适用边界；点「下载实验小结（Markdown）」即可贴进组会材料。
   纯文本拼装，不调模型、不联网，同一份 JSON 永远出同一段文字（可复现）。
   逻辑在 `t5/summary.py`，字段缺失显示「—」不会显示 0
+- **多轮实验展示**：侧边栏「多轮流量扫描」填流量点（如 `300 600 900`）逐点跑 T5，
+  汇总为 `runs/series_*/series.json`；主区「多轮实验」面板读它展示折线（平均等待 /
+  平均排队随流量）、逐点指标表与规则生成的趋势结论（含适用边界）。数据契约见
+  `docs/接口约定_series.md`（夏/T5）；面板只读不算，结论原样透传，缺字段显示「—」。
+  历史系列按时间倒序下拉选择；逐点产物在 `runs/series_*/` 下，可拼 fcd 回放单点
 - 下载：`result.json`、指标 CSV、`compare.json`、打包 zip
 - 侧边栏 ⑥ 的「历史运行对比导出」会扫 `runs/**/result.json`（含 `compare/` 子目录），
   按结束时间倒序列成总表，一键导出一份 CSV（列与 `t5/export.py` 一致，带 BOM，Excel 双击不乱码）。
@@ -227,7 +232,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 179 个用例，约 20 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 186 个用例，约 20 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账
@@ -237,6 +242,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 并排对比视图（两栏结构 / 差值补算 / 颜色方向 / 结论文案 / 缺项容错）、
 双地图并排（帧拼装纯逻辑：api/run 参数编码、缺产物即整块不渲染）、
 实验小结（单次/对比两版、真实数据数字对齐、缺项显示—、下载按钮 AppTest）、
+多轮实验展示（候选扫描倒序、坏数据跳过、缺项—、结论透传、真实数据对齐、AppTest 渲染）、
 回放数据源下拉（只认 result+fcd / 标签拼装 / 重名去重 / 时间倒序 / 隐藏测试目录）、
 侧边栏交互（AppTest，含"切场景参数串台"回归）、T5 直跑（含真启动 SUMO 的端到端用例）、
 标准文件导入（解析 / 方位归一 / OD 去重 / 登记与回滚 / duarouter 试算 / 与预设结果一致）、

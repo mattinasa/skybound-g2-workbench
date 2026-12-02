@@ -538,7 +538,160 @@ wb.render_summary_block({json.dumps(self.result, ensure_ascii=False)},
 
 
 # ---------------------------------------------------------------------------
-# 4c. 回放运行选择器（replay_candidates）
+# 4b''. 多轮实验展示（t5/series_view.py，纯函数拼装）
+# ---------------------------------------------------------------------------
+class TestSeriesView(unittest.TestCase):
+    """series 展示只读 series.json：缺项「—」，结论原样透传，不自己算数。"""
+
+    def setUp(self):
+        from t5.series_view import (chart_frame, conclusion_lines, parse_vph_input,
+                                    series_candidates, series_table_rows)
+        self.candidates = series_candidates
+        self.chart_frame = chart_frame
+        self.table_rows = series_table_rows
+        self.conclusion_lines = conclusion_lines
+        self.parse_vph_input = parse_vph_input
+
+    def test_parse_vph_input_accepts_plain_numbers(self):
+        """侧边栏输入框是纯数字：300 600 900 必须解析成三个流量点。"""
+        self.assertEqual(self.parse_vph_input("300 600 900"), [300.0, 600.0, 900.0])
+        self.assertEqual(self.parse_vph_input("300,600,900"), [300.0, 600.0, 900.0])
+        self.assertEqual(self.parse_vph_input("900 300 600 300"), [300.0, 600.0, 900.0])
+
+    def test_parse_vph_input_rejects_single_and_out_of_range(self):
+        """只给一个点、或全超出范围，返回 None（触发页面上的中文提示）。"""
+        self.assertIsNone(self.parse_vph_input("300"))
+        self.assertIsNone(self.parse_vph_input(""))
+        self.assertIsNone(self.parse_vph_input("1 2"))
+
+    def _doc(self):
+        return {
+            "schema_version": 1,
+            "params": {"scene_id": "single_tls", "strategy": None,
+                       "duration_s": 600.0, "seed": 42, "sweep_var": "vph",
+                       "values": [300.0, 600.0]},
+            "rows": [
+                {"vph": 600.0, "strategy": "default", "mean_speed_ms": 8.876,
+                 "avg_waiting_time_s": 10.34, "avg_travel_time_s": 44.49,
+                 "vehicles_completed": 92, "avg_queue_veh": 1.43, "max_queue_veh": 3.21},
+                {"vph": 300.0, "strategy": "default", "mean_speed_ms": 9.230,
+                 "avg_waiting_time_s": 8.74, "avg_travel_time_s": 42.78,
+                 "vehicles_completed": 46, "avg_queue_veh": None, "max_queue_veh": None},
+            ],
+            "conclusion": {"finding": "等待随流量上升，未观察到饱和拐点",
+                           "boundary": "仅 single_tls × 600s × 种子42 成立",
+                           "metrics_note": "排队按 7.5 m/辆折算"},
+        }
+
+    def _make_runs(self, payload_by_dir):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name) / "runs"
+        base.mkdir()
+        for name, payload in payload_by_dir.items():
+            d = base / name
+            d.mkdir()
+            if payload is not None:
+                text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+                (d / "series.json").write_text(text, encoding="utf-8")
+        return base
+
+    def test_candidates_sorted_desc_with_label(self):
+        base = self._make_runs({
+            "series_single_tls_20261202_100000": self._doc(),
+            "series_single_tls_20261202_120000": self._doc(),
+        })
+        cands = self.candidates(base)
+        self.assertEqual(len(cands), 2)
+        self.assertIn("120000", cands[0]["dir"].name)  # 时间戳倒序，新的在前
+        self.assertIn("默认配时", cands[0]["label"])   # strategy=None 显示默认配时
+        self.assertIn("300/600", cands[0]["label"])
+        self.assertIn("12:00:00", cands[0]["label"])
+
+    def test_candidates_skip_broken_and_empty(self):
+        base = self._make_runs({
+            "series_bad_20261202_100000": "{not json",
+            "series_empty_20261202_100000": {"schema_version": 1, "rows": []},
+            "series_nojson_20261202_100000": None,
+            "series_ok_20261202_100000": self._doc(),
+        })
+        cands = self.candidates(base)
+        self.assertEqual([c["dir"].name for c in cands], ["series_ok_20261202_100000"])
+
+    def test_chart_frame_sorts_by_vph_and_keeps_none(self):
+        frame = self.chart_frame(self._doc())
+        self.assertEqual(frame["流量 (veh/h)"], [300.0, 600.0])  # rows 输入乱序，按 vph 升序
+        self.assertEqual(frame["平均等待 (s)"], [8.74, 10.34])
+        self.assertIsNone(frame["平均排队 (辆)"][0])  # None 保持 None，不编 0
+        self.assertEqual(frame["平均排队 (辆)"][1], 1.43)
+
+    def test_chart_dataframe_keeps_values_not_nan(self):
+        """折线数据必须按流量索引对齐：有值的点不能变成 NaN（否则线空白）。"""
+        import pandas as pd
+        from t5.series_view import chart_dataframe
+        df = chart_dataframe(self._doc())
+        self.assertEqual(list(df.index), [300.0, 600.0])
+        self.assertEqual(df.loc[300.0, "平均等待 (s)"], 8.74)
+        self.assertTrue(pd.isna(df.loc[300.0, "平均排队 (辆)"]))  # 缺数保持 NaN → 断线
+        self.assertEqual(df.loc[600.0, "平均排队 (辆)"], 1.43)
+        self.assertEqual(df.loc[600.0, "平均等待 (s)"], 10.34)
+
+    def test_table_rows_dash_and_units(self):
+        table = self.table_rows(self._doc())
+        self.assertEqual(table[0],
+                         ["流量", "均速", "平均等待", "平均行程", "完成车辆",
+                          "平均排队", "峰值排队"])
+        row300 = table[1]
+        self.assertIn("300 veh/h", row300[0])
+        self.assertIn("9.23 m/s", row300[1])
+        self.assertEqual(row300[5], "—")  # 缺 avg_queue_veh → 「—」
+        row600 = table[2]
+        self.assertIn("1.43 辆", row600[5])
+
+    def test_conclusion_lines_pass_through(self):
+        lines = self.conclusion_lines(self._doc())
+        joined = "\n".join(lines)
+        self.assertIn("等待随流量上升，未观察到饱和拐点", joined)
+        self.assertIn("仅 single_tls × 600s × 种子42 成立", joined)
+        self.assertIn("排队按 7.5 m/辆折算", joined)
+
+    def test_real_series_matches_source(self):
+        """用真实 runs/series 数据：面板数字与 series.json 一致（动态取数，重跑不失效）。"""
+        from t5.series_view import ROOT
+        base = ROOT / "runs"
+        real = self.candidates(base)
+        if not real:
+            self.skipTest("本机没有 runs/series_* 产物（多轮扫描跑一次后自动生效）")
+        doc = real[0]["doc"]
+        table = self.table_rows(doc)
+        checked = 0
+        for row in doc.get("rows") or []:
+            v = row.get("avg_waiting_time_s")
+            if isinstance(v, (int, float)):
+                self.assertIn(f"{v:,.2f} s", [cell for trow in table[1:] for cell in trow])
+                checked += 1
+        self.assertGreaterEqual(checked, 1)
+
+    def test_series_panel_renders_app(self):
+        """AppTest：面板渲染正常——曲线/表格/结论/下载都在，无异常。"""
+        runs_parent = self._make_runs({"series_single_tls_20261202_120000": self._doc()}).parent
+        script = f"""
+import sys
+sys.path.insert(0, {str(ROOT)!r})
+from pathlib import Path
+import t5.series_view as sv
+sv.ROOT = Path({str(runs_parent)!r})
+import ui_workbench as wb
+wb.render_series_panel()
+"""
+        at = AppTest.from_string(script).run()
+        self.assertEqual(at.exception, [], [str(e) for e in at.exception])
+        self.assertTrue(any("多轮实验" in (e.value or "") for e in at.markdown))
+        self.assertTrue(any("等待随流量上升" in (e.value or "") for e in at.markdown))
+        self.assertTrue(any("series.json" in b.label for b in at.get("download_button")))
+        self.assertTrue(at.selectbox)
+
+
 # ---------------------------------------------------------------------------
 class TestDualMapView(unittest.TestCase):
     """双地图并排：只测帧拼装纯逻辑，不起 iframe、不连服务。"""

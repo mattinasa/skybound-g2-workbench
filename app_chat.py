@@ -1310,6 +1310,9 @@ ui_workbench.render_live_map_panel()
 # T5 直跑的结果面板：与顶部指标卡、导出区共用 runs/session_chat/result.json
 ui_workbench.render_t5_result_panel()
 
+# 多轮实验面板：读 runs/series_*/series.json（曲线、逐点表、规则结论）
+ui_workbench.render_series_panel()
+
 # Replay chat history
 if "history" not in st.session_state:
     st.session_state.history = []
