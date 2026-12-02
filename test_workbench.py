@@ -18,10 +18,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1585,6 +1590,165 @@ class TestReplaySource(unittest.TestCase):
         self.assertEqual(frame["scene_id"], info["scene_id"])
         for veh in frame["vehicles"]:
             self.assertEqual(set(veh), {"id", "x", "y", "speed_ms", "angle_deg"})
+
+
+class TestReplayMultiMount(unittest.TestCase):
+    """同端口多数据源（云端部署前置）：前缀路由 + 挂载点数据源锁定。
+
+    部署环境通常只给一个端口，并排对比的两路回放必须改成
+    「同端口不同路径」（--mount /left=... --mount /right=...）。
+    这组用例守两条线：前缀路由互不串台、挂载点的数据源不许被请求换掉。
+    """
+
+    FCD = TestReplaySource.FCD
+    TLS = TestReplaySource.TLS
+
+    def setUp(self):
+        import argparse
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self._results = {}
+        self._workers = {}
+        self.args = argparse.Namespace(
+            run_dir="runs/session_chat", frame_interval=0.001, loop=True
+        )
+        for prefix, strategy, speed in (
+            ("/left", "actuated", 11.0946),
+            ("/right", "static", 8.8763),
+        ):
+            run_dir = base / strategy
+            run_dir.mkdir()
+            shutil_copy_net = ROOT / "scenes" / TLS_SCENE / "net.net.xml"
+            (run_dir / "net.net.xml").write_bytes(shutil_copy_net.read_bytes())
+            (run_dir / "fcd.xml").write_text(self.FCD, encoding="utf-8")
+            (run_dir / "tls_states.xml").write_text(self.TLS, encoding="utf-8")
+            result = {
+                "meta": {"scene_id": strategy, "params": {"strategy": strategy}},
+                "metrics": {"mean_speed_ms": {"value": speed}, "vehicles_inserted": 100},
+            }
+            (run_dir / "result.json").write_text(
+                json.dumps(result, ensure_ascii=False), encoding="utf-8"
+            )
+            self._results[prefix] = (strategy, speed)
+
+        import t3_replay_server as rp
+
+        self.rp = rp
+        routes: dict[str, rp.ReplayWorker] = {}
+        for prefix, (strategy, _speed) in self._results.items():
+            worker = rp.ReplayWorker(self.args, locked=True)
+            worker.load(base / strategy)
+            routes[prefix] = worker
+        self.routes = routes
+
+        from http.server import ThreadingHTTPServer
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), rp.build_handler(routes))
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        self.addCleanup(self._server.server_close)
+        self.port = self._server.server_address[1]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _get(self, path: str) -> tuple[int, dict]:
+        import urllib.request
+
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def test_prefix_routes_to_separate_strategies(self):
+        """/left、/right 各自命中自己的策略与指标，互不串台。"""
+        for prefix, (strategy, speed) in self._results.items():
+            status, data = self._get(f"{prefix}/api/health")
+            self.assertEqual(status, 200)
+            self.assertEqual(data["replay"]["scene_id"], strategy)
+            self.assertEqual(data["replay"]["metrics_mean_speed_ms"], speed)
+
+    def test_mounted_worker_locks_run_dir(self):
+        """挂载点的数据源锁定：带 run_dir 的换源请求必须 403。"""
+        status, data = self._get(
+            "/left/api/replay?run_dir=" + urllib.parse.quote(str(self.routes["/right"].run_dir))
+        )
+        self.assertEqual(status, 403)
+        self.assertFalse(data["ok"])
+        # 锁定失败后左路数据源不能被换掉
+        _, data = self._get("/left/api/health")
+        self.assertEqual(data["replay"]["scene_id"], "actuated")
+
+    def test_bare_health_summarizes_mounts(self):
+        """裸 /api/health 在挂载模式下汇总各路状态，供演示页探测。"""
+        status, data = self._get("/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(set(data["mounts"]), {"/left", "/right"})
+        self.assertEqual(data["mounts"]["/right"]["scene_id"], "static")
+
+    def test_normalize_prefix(self):
+        self.assertEqual(self.rp._normalize_prefix("left"), "/left")
+        self.assertEqual(self.rp._normalize_prefix("/left/"), "/left")
+        self.assertEqual(self.rp._normalize_prefix("/"), "/")
+
+
+class TestServeDemoAssembly(unittest.TestCase):
+    """A 版演示装配（serve_demo.py）：数据目录发现、挂载计划、下载安全。"""
+
+    def _build_data_dir(self) -> Path:
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        for strategy in ("actuated", "static"):
+            run_dir = base / strategy
+            run_dir.mkdir()
+            (run_dir / "fcd.xml").write_text(TestReplaySource.FCD, encoding="utf-8")
+            (run_dir / "result.json").write_text("{}", encoding="utf-8")
+        (base / "compare.json").write_text(
+            json.dumps({"schema_version": 1, "rows": []}), encoding="utf-8"
+        )
+        return base
+
+    def test_discover_mounts_prefers_contract_names(self):
+        import serve_demo as sd
+
+        data = self._build_data_dir()
+        mounts = sd.discover_mounts(data)
+        by_prefix = dict(mounts)
+        self.assertEqual(by_prefix["/left"].name, "actuated")
+        self.assertEqual(by_prefix["/right"].name, "static")
+
+    def test_resolve_data_dir_falls_back_to_snapshot(self):
+        import serve_demo as sd
+
+        data = self._build_data_dir()
+        resolved, note = sd.resolve_data_dir(data)
+        self.assertEqual(resolved, data)
+        self.assertEqual(note, "")
+        # 真跑产物缺失时回退仓库内置快照（把默认真跑目录指向不存在的路径）
+        saved = sd.DEFAULT_DATA_DIR
+        sd.DEFAULT_DATA_DIR = Path("runs/_definitely_missing_compare")
+        try:
+            resolved, note = sd.resolve_data_dir(Path("runs/_definitely_missing_compare"))
+            self.assertEqual(resolved, sd.FALLBACK_DATA_DIR)
+            self.assertIn("快照", note)
+        finally:
+            sd.DEFAULT_DATA_DIR = saved
+
+    def test_data_download_blocks_traversal_and_binary(self):
+        import serve_demo as sd
+
+        data = self._build_data_dir()
+        site = sd.DemoSite(data, None, [(" /left", data / "actuated")])
+        self.assertIsNotNone(site.safe_data_file("compare.json"))
+        self.assertIsNotNone(site.safe_data_file("actuated/result.json"))
+        self.assertIsNone(site.safe_data_file("../local_env.bat"), "路径穿越必须被拒")
+        self.assertIsNone(site.safe_data_file("actuated/fcd.exe"), "非白名单后缀必须被拒")
 
 
 class TestDemandGuard(unittest.TestCase):

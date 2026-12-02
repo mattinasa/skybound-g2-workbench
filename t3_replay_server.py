@@ -26,6 +26,14 @@ HTTP 契约与 t3_live_server.py 完全一致（/api/health、/api/scene、
 
     # 3) 双击 start_t3_map.bat 打开地图
 
+同端口多数据源（云端部署用，本地并排对比也可以省掉 8766）
+    python t3_replay_server.py --port 8765 \
+        --mount /left=runs/compare/actuated --mount /right=runs/compare/static
+
+之后前端把 `?api=` 指到 `http://host:8765/left`、`http://host:8765/right`，
+两个地图实例共用一个端口。挂载点的数据源是锁定的：/api/replay 不允许换目录，
+保证演示页左侧永远是 actuated、右侧永远是 static。
+
 前端轮询的是 /api/state，进度由本服务的时间轴推进，与真实仿真耗时无关。
 """
 
@@ -173,8 +181,10 @@ def load_tls(tls_file: Path) -> dict[float, list[dict]]:
 # 回放
 # --------------------------------------------------------------------------
 class ReplayWorker:
-    def __init__(self, args: argparse.Namespace) -> None:
+    def __init__(self, args: argparse.Namespace, locked: bool = False) -> None:
         self.args = args
+        # 挂载模式下数据源锁定：/api/replay 不能再换目录（演示页左右两路必须各归各的策略）
+        self.locked = locked
         self.run_dir = Path(args.run_dir).resolve()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -384,7 +394,106 @@ class ReplayWorker:
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
-def build_handler(worker: ReplayWorker):
+def match_mount(
+    routes: dict[str, ReplayWorker], path: str
+) -> tuple[str, ReplayWorker, str]:
+    """按最长前缀选挂载点，返回 (前缀, worker, 去掉前缀后的子路径)。
+
+    ``routes`` 的键是路径前缀（如 "/left"），空字符串表示默认数据源（单源模式）。
+    """
+    best = ""
+    for prefix in routes:
+        if not prefix:
+            continue
+        if (path == prefix or path.startswith(prefix + "/")) and len(prefix) > len(best):
+            best = prefix
+    if best in routes:
+        worker = routes[best]
+    else:
+        # 未命中任何挂载前缀：优先落到默认数据源，挂载模式下落到第一个挂载点
+        best = ""
+        worker = routes.get("") or next(iter(routes.values()))
+    sub = path[len(best):] or "/"
+    return best, worker, sub
+
+
+def dispatch_api(
+    handler, worker: ReplayWorker, sub: str, query: dict, routes: dict[str, ReplayWorker] | None = None
+) -> None:
+    """处理 ``/api/*`` 的 JSON 路由（sub 已去掉挂载前缀）。
+
+    抽成模块级函数是为了复用：serve_demo.py 的 handler 也调它，
+    避免复制第二份 API 契约。handler 只需提供 ``_json`` 方法。
+    """
+    if sub == "/api/health":
+        if handler.mount_prefix:
+            handler._json(
+                {"ok": True, "state": worker.snapshot(), "replay": worker.summary()}
+            )
+        else:
+            # 单源模式保持原契约；多挂载模式下裸 /api/health 汇总各路状态
+            mounts = {p: w.summary() for p, w in (routes or {}).items() if p}
+            payload = {"ok": True, "state": worker.snapshot(), "replay": worker.summary()}
+            if mounts:
+                payload["mounts"] = mounts
+            handler._json(payload)
+        return
+    if sub == "/api/scene":
+        # 回放模式下场景由 run-dir 决定，忽略 ?scene= 切换请求
+        handler._json(
+            {
+                "ok": True,
+                "scene_id": worker.current_scene_id(),
+                "scene": worker.scene(),
+            }
+        )
+        return
+    if sub == "/api/replay":
+        # 工作台「切场景」用：把回放切到另一个运行目录，无需重启进程
+        requested = query.get("run_dir", [""])[0].strip()
+        if not requested:
+            handler._json({"ok": True, "replay": worker.summary()})
+            return
+        if worker.locked:
+            handler._json(
+                {"ok": False,
+                 "error": "该挂载点的数据源已锁定（演示页左右两路各归各的策略）"},
+                status=403,
+            )
+            return
+        try:
+            target = safe_run_dir(requested)
+            info = worker.reload(target)
+        except (ValueError, FileNotFoundError, ET.ParseError) as exc:
+            handler._json({"ok": False, "error": str(exc)}, status=400)
+            return
+        except OSError as exc:
+            handler._json({"ok": False, "error": f"读文件失败：{exc}"}, status=500)
+            return
+        handler._json({"ok": True, "replay": info, "state": worker.snapshot()})
+        return
+    if sub == "/api/state":
+        handler._json({"ok": True, "state": worker.snapshot()})
+        return
+    if sub == "/api/control":
+        action = query.get("action", [""])[0]
+        if action == "seek":
+            try:
+                seconds = float(query.get("t", ["0"])[0])
+            except ValueError:
+                handler._json({"ok": False, "error": "t 必须是数字"}, status=400)
+                return
+            handler._json({"ok": True, "state": worker.seek(seconds)})
+            return
+        try:
+            handler._json({"ok": True, "state": worker.control(action)})
+        except ValueError as exc:
+            handler._json({"ok": False, "error": str(exc)}, status=400)
+        return
+    handler._json({"ok": False, "error": "Not found"}, status=404)
+
+
+def build_handler(routes: dict[str, ReplayWorker]):
     class Handler(BaseHTTPRequestHandler):
         def _headers(self, status: int = 200, content_type: str = "application/json") -> None:
             self.send_response(status)
@@ -407,55 +516,9 @@ def build_handler(worker: ReplayWorker):
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
             query = parse_qs(parsed.query)
-            if parsed.path == "/api/health":
-                self._json({"ok": True, "state": worker.snapshot(), "replay": worker.summary()})
-                return
-            if parsed.path == "/api/scene":
-                # 回放模式下场景由 run-dir 决定，忽略 ?scene= 切换请求
-                self._json(
-                    {
-                        "ok": True,
-                        "scene_id": worker.current_scene_id(),
-                        "scene": worker.scene(),
-                    }
-                )
-                return
-            if parsed.path == "/api/replay":
-                # 工作台「切场景」用：把回放切到另一个运行目录，无需重启进程
-                requested = query.get("run_dir", [""])[0].strip()
-                if not requested:
-                    self._json({"ok": True, "replay": worker.summary()})
-                    return
-                try:
-                    target = safe_run_dir(requested)
-                    info = worker.reload(target)
-                except (ValueError, FileNotFoundError, ET.ParseError) as exc:
-                    self._json({"ok": False, "error": str(exc)}, status=400)
-                    return
-                except OSError as exc:
-                    self._json({"ok": False, "error": f"读文件失败：{exc}"}, status=500)
-                    return
-                self._json({"ok": True, "replay": info, "state": worker.snapshot()})
-                return
-            if parsed.path == "/api/state":
-                self._json({"ok": True, "state": worker.snapshot()})
-                return
-            if parsed.path == "/api/control":
-                action = query.get("action", [""])[0]
-                if action == "seek":
-                    try:
-                        seconds = float(query.get("t", ["0"])[0])
-                    except ValueError:
-                        self._json({"ok": False, "error": "t 必须是数字"}, status=400)
-                        return
-                    self._json({"ok": True, "state": worker.seek(seconds)})
-                    return
-                try:
-                    self._json({"ok": True, "state": worker.control(action)})
-                except ValueError as exc:
-                    self._json({"ok": False, "error": str(exc)}, status=400)
-                return
-            self._json({"ok": False, "error": "Not found"}, status=404)
+            prefix, worker, sub = match_mount(routes, parsed.path)
+            self.mount_prefix = prefix
+            dispatch_api(self, worker, sub, query, routes)
 
         def log_message(self, fmt: str, *args) -> None:
             print(f"[t3-replay] {fmt % args}")
@@ -472,6 +535,16 @@ def parse_args() -> argparse.Namespace:
         default=str(DEFAULT_RUN_DIR),
         help="T5 的运行产物目录（需含 fcd.xml / net.net.xml，默认 runs/session_chat）",
     )
+    parser.add_argument(
+        "--mount",
+        action="append",
+        default=[],
+        metavar="PREFIX=RUN_DIR",
+        help=(
+            "同端口挂载多个数据源，如 --mount /left=runs/compare/actuated（可重复）。"
+            "挂载后各前缀下的 API 各自独立，数据源锁定不可切换"
+        ),
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
@@ -485,34 +558,73 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _normalize_prefix(text: str) -> str:
+    """把用户写的 mount 前缀规范成 "/xxx" 形式。"""
+    text = text.strip()
+    if not text.startswith("/"):
+        text = "/" + text
+    return text.rstrip("/") or "/"
+
+
 def main() -> int:
     args = parse_args()
-    worker = ReplayWorker(args)
-    try:
-        worker.load()
-    except (FileNotFoundError, ValueError, ET.ParseError) as exc:
-        print(f"ERROR: {exc}")
-        return 2
+    routes: dict[str, ReplayWorker] = {}
 
-    info = worker.summary()
-    print(f"[t3-replay] 数据源 {info['run_dir']}")
-    print(
-        f"[t3-replay] 场景 {info['scene_id']} · {info['frames']} 帧 · "
-        f"{info['duration_s']:.0f} s · 信号灯 {'有' if info['has_traffic_lights'] else '无'}"
-    )
-    print(f"[t3-replay] 同源指标 平均速度 {info['metrics_mean_speed_ms']} m/s")
+    for spec in args.mount:
+        prefix_text, _, run_dir_text = spec.partition("=")
+        prefix = _normalize_prefix(prefix_text)
+        if not run_dir_text.strip():
+            print(f"ERROR: --mount 需要 PREFIX=RUN_DIR 形式，收到 {spec!r}")
+            return 2
+        if prefix in routes:
+            print(f"ERROR: 挂载前缀重复：{prefix}")
+            return 2
+        worker = ReplayWorker(args, locked=True)
+        try:
+            worker.load(run_dir_text.strip())
+        except (FileNotFoundError, ValueError, ET.ParseError) as exc:
+            print(f"ERROR: 挂载 {prefix} <- {run_dir_text}: {exc}")
+            return 2
+        routes[prefix] = worker
+
+    single_worker: ReplayWorker | None = None
+    if not routes:
+        single_worker = ReplayWorker(args)
+        try:
+            single_worker.load()
+        except (FileNotFoundError, ValueError, ET.ParseError) as exc:
+            print(f"ERROR: {exc}")
+            return 2
+        routes[""] = single_worker
+        info = single_worker.summary()
+        print(f"[t3-replay] 数据源 {info['run_dir']}")
+        print(
+            f"[t3-replay] 场景 {info['scene_id']} · {info['frames']} 帧 · "
+            f"{info['duration_s']:.0f} s · 信号灯 {'有' if info['has_traffic_lights'] else '无'}"
+        )
+        print(f"[t3-replay] 同源指标 平均速度 {info['metrics_mean_speed_ms']} m/s")
+    else:
+        for prefix, worker in routes.items():
+            info = worker.summary()
+            print(
+                f"[t3-replay] 挂载 {prefix} <- {info['run_dir']}"
+                f" · {info['scene_id']} · {info['frames']} 帧"
+                f" · 平均速度 {info['metrics_mean_speed_ms']} m/s"
+            )
     print(f"[t3-replay] 监听 http://{args.host}:{args.port}  （Ctrl+C 退出）")
 
-    worker.start()
-    worker.control("start")
+    for worker in routes.values():
+        worker.start()
+        worker.control("start")
 
-    server = ThreadingHTTPServer((args.host, args.port), build_handler(worker))
+    server = ThreadingHTTPServer((args.host, args.port), build_handler(routes))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n[t3-replay] 收到中断，正在退出")
     finally:
-        worker.stop()
+        for worker in routes.values():
+            worker.stop()
         server.server_close()
     return 0
 

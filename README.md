@@ -75,6 +75,21 @@ start_t3_replay.bat                     :: ② 同源回放服务（8765）+ ③
 
 ②③ 只影响"实时车辆与信号"面板，不启动也能正常跑仿真和指标。
 
+### 在线演示版（单端口 A 版）
+
+把「一次对比实验的完整结果」并成一个端口对外，用于上线只读演示链接：
+
+```bat
+.venv\Scripts\python.exe tools\bootstrap_demo.py        :: ① 缺数据时把 demo/compare 引导到 runs/compare
+cd frontend\t3-map && npm install && npm run build      :: ② 打包地图前端（dist/）
+.venv\Scripts\python.exe serve_demo.py --port 8080      :: ③ 起演示服务，浏览器开 127.0.0.1:8080
+```
+
+单端口路由：`/` 演示首页（双地图并排 + 对比表 + 下载）、`/left/api/*` 与
+`/right/api/*` 两路回放（数据源锁定为 actuated / static）、`/data/*` 产物下载。
+页面标注「预计算结果回放」，不开放真跑；完整交互演示仍走本地 `start_all.bat`。
+部署细节与 B 版（云端真跑）待办见 `docs/上线演示_A版.md`。
+
 **克隆后为什么页面就有数**：`runs/` 被 `.gitignore` 忽略，新克隆本来是空的。
 `start_all.bat` 会调 `tools/bootstrap_demo.py`，把仓库里的 `demo/session_chat/`
 （600 veh/h × 600 s、actuated 的一份完整产物）复制到 `runs/session_chat/`。
