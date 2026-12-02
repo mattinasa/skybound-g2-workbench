@@ -2483,6 +2483,111 @@ class TestDemoBootstrap(unittest.TestCase):
             self.assertIn("已有结果", msg)
             self.assertEqual(mine.read_text(encoding="utf-8"), '{"schema_version": 1, "rows": []}')
 
+    # --- 多轮实验汇总快照：新克隆 / 清空 runs/ 后，展示面板不能整块消失 ---
+    SNAPSHOT_NAME = "series_single_tls_20261202_182609"
+
+    def test_bootstraps_series_snapshot(self):
+        """干净 runs/ 要能被展示端扫到，否则「多轮实验」面板整块不渲染。"""
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "series"
+        if not (demo / self.SNAPSHOT_NAME / "series.json").is_file():
+            self.skipTest("仓库里没有多轮实验快照")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            did, msg = bd.bootstrap_series(runs, demo)
+            self.assertTrue(did, msg)
+            self.assertIn("非现场运行产物", msg)
+
+            dest = runs / self.SNAPSHOT_NAME
+            self.assertTrue((dest / "series.json").is_file())
+            self.assertTrue((dest / "series_chart.svg").is_file())
+            data = json.loads((dest / "series.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["schema_version"], 1)
+            self.assertEqual([r["vph"] for r in data["rows"]], [300.0, 600.0, 900.0])
+            self.assertIn("渐变", data["conclusion"]["finding"])
+            # 快照里的路径与目录名自洽，bootstrap 后不需要重写
+            for row in data["rows"]:
+                self.assertTrue(row["run_dir"].startswith(f"runs/{self.SNAPSHOT_NAME}/"),
+                                row["run_dir"])
+
+            # 这条才是真正要守的：展示端能扫描、能出表、能出结论
+            from t5.series_view import conclusion_lines, series_candidates, series_table_rows
+            cands = series_candidates(runs)
+            self.assertEqual(len(cands), 1)
+            self.assertEqual(len(series_table_rows(cands[0]["doc"])), 4)  # 表头 + 3 行
+            self.assertTrue(conclusion_lines(cands[0]["doc"]))
+
+    def test_series_bootstrap_keeps_real_runs(self):
+        """只要有一次现场真跑，就整体跳过，绝不覆盖别人的结果。"""
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "series"
+        if not demo.is_dir():
+            self.skipTest("仓库里没有多轮实验快照")
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            mine = runs / "series_my_own_20261203_101500"
+            mine.mkdir()
+            marker = '{"schema_version": 1, "rows": [{"vph": 123}], "marker": "mine"}'
+            (mine / "series.json").write_text(marker, encoding="utf-8")
+
+            did, msg = bd.bootstrap_series(runs, demo)
+            self.assertFalse(did)
+            self.assertIn("已有", msg)
+            self.assertIn("mine", (mine / "series.json").read_text(encoding="utf-8"))
+            self.assertFalse((runs / self.SNAPSHOT_NAME).exists())
+
+    def test_series_bootstrap_force_overwrites_snapshot_files(self):
+        import bootstrap_demo as bd
+
+        demo = ROOT / "demo" / "series"
+        if not demo.is_dir():
+            self.skipTest("仓库里没有多轮实验快照")
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            dest = runs / self.SNAPSHOT_NAME
+            dest.mkdir()
+            (dest / "series.json").write_text('{"marker": "old"}', encoding="utf-8")
+
+            did, msg = bd.bootstrap_series(runs, demo, force=True)
+            self.assertTrue(did, msg)
+            self.assertNotIn("marker", (dest / "series.json").read_text(encoding="utf-8"))
+            self.assertTrue((dest / "series_chart.svg").is_file())
+
+    def test_series_bootstrap_missing_snapshot_is_noop(self):
+        """快照缺失/不完整时安静跳过，不能让启动脚本崩。"""
+        import bootstrap_demo as bd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            empty_demo = Path(tmp) / "no_such_demo"
+            did, msg = bd.bootstrap_series(runs, empty_demo)
+            self.assertFalse(did)
+            self.assertIn("没有", msg)
+            empty_demo.mkdir()
+            did, msg = bd.bootstrap_series(runs, empty_demo)
+            self.assertFalse(did)
+            self.assertIn("不完整", msg)
+            self.assertFalse(runs.exists())
+
+    def test_main_wires_series_bootstrap(self):
+        """main() 必须真的调用 bootstrap_series，否则 start_all.bat 引导不到。"""
+        import bootstrap_demo as bd
+        from unittest.mock import patch
+
+        if not (ROOT / "demo" / "series" / self.SNAPSHOT_NAME / "series.json").is_file():
+            self.skipTest("仓库里没有多轮实验快照")
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp)
+            with patch.object(bd, "bootstrap", return_value=(False, "skip")), \
+                    patch.object(bd, "bootstrap_compare", return_value=(False, "skip")), \
+                    patch.object(bd, "bootstrap_agent_trace", return_value=(False, "skip")):
+                rc = bd.main(["--series-dir", str(runs), "--quiet"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((runs / self.SNAPSHOT_NAME / "series.json").is_file())
+
 
 class TestAgentRobustness(unittest.TestCase):
     def test_duration_from_text_handles_colloquial_minutes(self):

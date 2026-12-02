@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" width="760" height="460">
+<rect width="760" height="460" fill="#ffffff"/>
+<text x="76" y="34" font-size="17" font-weight="bold" fill="#111827" font-family="sans-serif">多轮流量实验 · single_tls × 默认配时 × 600s × seed42</text>
+<text x="76" y="54" font-size="12" fill="#6b7280" font-family="sans-serif">横轴：全网流量 veh/h　｜　每张图独立量程，只比趋势不比数值</text>
+<text x="76" y="66" font-size="13" fill="#374151" font-family="sans-serif">平均等待时间（s）</text>
+<line x1="76" y1="210" x2="726" y2="210" stroke="#9ca3af" stroke-width="1"/>
+<line x1="76" y1="78" x2="76" y2="210" stroke="#9ca3af" stroke-width="1"/>
+<text x="68" y="214" text-anchor="end" font-size="11" fill="#6b7280">0</text>
+<text x="68" y="82" text-anchor="end" font-size="11" fill="#6b7280">12.9</text>
+<polyline points="76.0,120.6 401.0,104.2 726.0,100.0" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+<text x="76.0" y="230" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">300</text>
+<circle cx="76.0" cy="120.6" r="4" fill="#2563eb"/>
+<text x="76.0" y="110.6" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">8.74</text>
+<text x="401.0" y="230" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">600</text>
+<circle cx="401.0" cy="104.2" r="4" fill="#2563eb"/>
+<text x="401.0" y="94.2" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">10.34</text>
+<text x="726.0" y="230" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">900</text>
+<circle cx="726.0" cy="100.0" r="4" fill="#2563eb"/>
+<text x="726.0" y="90.0" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">10.75</text>
+<text x="76" y="256" font-size="13" fill="#374151" font-family="sans-serif">平均排队（辆）</text>
+<line x1="76" y1="400" x2="726" y2="400" stroke="#9ca3af" stroke-width="1"/>
+<line x1="76" y1="268" x2="76" y2="400" stroke="#9ca3af" stroke-width="1"/>
+<text x="68" y="404" text-anchor="end" font-size="11" fill="#6b7280">0</text>
+<text x="68" y="272" text-anchor="end" font-size="11" fill="#6b7280">2.7</text>
+<polyline points="76.0,368.4 401.0,330.4 726.0,290.0" fill="none" stroke="#dc2626" stroke-width="2.5"/>
+<text x="76.0" y="420" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">300</text>
+<circle cx="76.0" cy="368.4" r="4" fill="#dc2626"/>
+<text x="76.0" y="358.4" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">0.65</text>
+<text x="401.0" y="420" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">600</text>
+<circle cx="401.0" cy="330.4" r="4" fill="#dc2626"/>
+<text x="401.0" y="320.4" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">1.43</text>
+<text x="726.0" y="420" text-anchor="middle" font-size="11" fill="#6b7280" font-family="sans-serif">900</text>
+<circle cx="726.0" cy="290.0" r="4" fill="#dc2626"/>
+<text x="726.0" y="280.0" text-anchor="middle" font-size="11" fill="#111827" font-family="sans-serif">2.26</text>
+<text x="76" y="382" font-size="12" fill="#374151" font-family="sans-serif">结论：平均等待随流量由 8.74 升至 10.75 s，最大单点增幅 +1.60 s 出现</text>
+<text x="76" y="400" font-size="12" fill="#374151" font-family="sans-serif">　　　在 vph=600 附近（相对前一点 +18%），但后续增量收窄至 +0.41 s（</text>
+<text x="76" y="418" font-size="12" fill="#374151" font-family="sans-serif">　　　增量递减），未观察到持续加速的饱和拐点；本组实验更接近「渐变」而非「突增」，若要看拥</text>
+<text x="76" y="444" font-size="10" fill="#9ca3af" font-family="sans-serif">以上结论基于：场景 single_tls × 场景默认配时 × 时长 600 s × 固定种子 42，仅在这些条件下成立；换策略、换路网或换种子需重跑；流量采样点之间未插值，最高点之外的趋势未</text>
+</svg>

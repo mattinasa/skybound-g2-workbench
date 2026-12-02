@@ -103,5 +103,28 @@
 - `avg_queue_veh` / `max_queue_veh` / `completion_rate` 可能为 `null`，按"—"处理。
 - `series_chart.svg` 是我这边导出的**静态答辩素材**，不是页面组件：交互曲线仍由你
   在 `ui_workbench.py` 里做，两者互不影响，别把 SVG 当成接口依赖。
-- 缺数据联调：本地跑一遍第 1 节的 CLI 即可生成全套产物；若要把样例放进
-  `demo/`，按文件改动边界先群里说一声（`demo/**` 是对外演示契约）。
+- 缺数据联调：本地跑一遍第 1 节的 CLI 即可生成全套产物；仓库已内置
+  `demo/series/` 快照，干净 `runs/` 时 bootstrap 会自动引导（见第 6 节）。
+
+## 6. 新克隆 / 清空 runs/ 时的处理（bootstrap）
+
+`runs/**` 不入库，展示端 `series_candidates()` 只扫 `runs/series_*/series.json`，
+扫不到就整块不渲染。为了让第一次打开（或换台机器联调）也能看到多轮实验：
+
+- 仓库内置快照 `demo/series/series_single_tls_20261202_182609/`，含
+  `series.json`（与 12-02 真跑产物**逐字节一致**）+ `series_chart.svg`；
+  来源与限制见 `demo/series/README.md`。
+- `start_all.bat` / `start_chatsumo.bat` 调用的 `tools/bootstrap_demo.py`
+  会执行 `bootstrap_series()`：`runs/` 下**没有任何** `series_*/series.json`
+  时才把快照复制成 `runs/series_single_tls_20261202_182609/`，目录名原样保留
+  （展示端按目录名倒序并从名字解析时间戳做下拉标签，改名会让标签变样）。
+- 只要有一次现场真跑就整体跳过，**绝不覆盖**；`--force` 才覆盖同名快照文件。
+  单独跑：`.venv\Scripts\python.exe tools\bootstrap_demo.py --series-dir <目录>`。
+- **快照不含 `vph_*/` 逐点产物**（三点 `fcd.xml` 合计约 2.1 MB，不宜进共享仓库）。
+  `rows[].run_dir` / `result_json` 仍指向真跑会生成的位置；需要逐点回放请现场
+  跑第 1 节 CLI 或点侧边栏「多轮流量扫描」。展示面板本身只读 `series.json`。
+- 快照是**内置演示数据，不是本机现场运行产物**。答辩建议现场跑一次：页面按
+  时间倒序，新跑的自动排在最前，也更经得起追问。
+
+> `demo/**` 是对外演示契约，按《参赛工作安排_优化版》第五节，改动前需在群里
+> 说一声；新增 `demo/series/` 时请同步一句「改了哪些文件 / 影响谁 / 要不要重跑」。

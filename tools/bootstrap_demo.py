@@ -2,13 +2,15 @@
 
 为什么需要：``runs/`` 被 .gitignore 忽略（每次仿真都在写，不能入库）。
 结果就是组员 clone 下来双击启动，工作台能开，但结果面板、地图回放全是空的，
-看起来像"跑不起来"。这里把两套演示数据复制到运行目录，让第一次打开就有数可看：
+看起来像"跑不起来"。这里把仓库内置的演示数据复制到运行目录，让第一次打开就有数可看：
 
     demo/session_chat/ → runs/session_chat/     单跑结果（地图 + 主面板）
     demo/compare/      → runs/compare/          双策略对比（对比页面）
+    demo/series/series_*/ → runs/series_*/      多轮实验汇总（曲线 + 逐点表 + 结论）
     demo/agent_trace.json → runs/session_chat/  对话链路的决策轨迹（Agent 评审证据）
 
-只在**运行目录还没有 result.json / compare.json** 时动手，绝不覆盖别人刚跑出来的结果。
+每一类都只在**运行目录还没有对应结果**时动手，绝不覆盖别人刚跑出来的结果；
+多轮实验的判断是"runs/ 下没有任何 series_*/series.json"，有一次真跑就整体跳过。
 复制后会把 result.json 里记录的绝对路径改成本机路径（那是生成它的那台机器的
 路径，拿到别人电脑上会失效）。
 
@@ -31,6 +33,8 @@ DEFAULT_RUN_DIR = ROOT / "runs" / "session_chat"
 DEMO_COMPARE_DIR = ROOT / "demo" / "compare"
 DEFAULT_COMPARE_DIR = ROOT / "runs" / "compare"
 DEMO_TRACE = ROOT / "demo" / "agent_trace.json"
+DEMO_SERIES_DIR = ROOT / "demo" / "series"
+DEFAULT_SERIES_DIR = ROOT / "runs"      # 多轮实验产物直接落在 runs/series_*
 
 # result.json 的 artifacts 里记的是文件名，复制后按运行目录重写
 ARTIFACT_KEYS = ("tripinfo", "summary", "edgedata", "fcd", "tls_states", "queue", "net", "routes", "cfg")
@@ -144,12 +148,51 @@ def bootstrap_agent_trace(run_dir: Path = DEFAULT_RUN_DIR,
     return True, "已放入 Agent 决策轨迹样例（模型 DeepSeek · 4 步工具链）"
 
 
+def bootstrap_series(runs_dir: Path = DEFAULT_SERIES_DIR,
+                     demo_dir: Path = DEMO_SERIES_DIR,
+                     force: bool = False) -> tuple[bool, str]:
+    """多轮实验汇总快照：demo/series/series_* → runs/series_*。
+
+    展示端 series_candidates() 只扫 runs/series_*/series.json，没有就整块不渲染。
+    目录名必须原样保留（带生成时间戳）：展示端按目录名倒序并从名字解析时间做
+    下拉标签；snapshot 里的 run_dir / result_json 写的也是同一个目录名，改了就对不上。
+
+    只在 runs/ 下没有任何 series_*/series.json 时动手，绝不覆盖现场真跑结果。
+    """
+    if not demo_dir.is_dir():
+        return False, "没有内置多轮实验快照，跳过"
+
+    snapshots = sorted(
+        d for d in demo_dir.iterdir()
+        if d.is_dir() and d.name.startswith("series_") and (d / "series.json").is_file()
+    )
+    if not snapshots:
+        return False, "内置多轮实验快照不完整（缺 series_*/series.json），跳过"
+
+    if not force and any(p.is_file() for p in runs_dir.glob("series_*/series.json")):
+        return False, "已有现场多轮实验结果，保持不动"
+
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for src_dir in snapshots:
+        dest = runs_dir / src_dir.name
+        dest.mkdir(parents=True, exist_ok=True)
+        for src in src_dir.iterdir():
+            if src.is_file():
+                shutil.copy2(src, dest / src.name)
+                copied += 1
+    names = "、".join(d.name for d in snapshots)
+    return True, f"已放入多轮实验演示汇总（{copied} 个文件）：{names}；非现场运行产物"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="把内置演示运行产物复制到运行目录")
     parser.add_argument("--run-dir", default=str(DEFAULT_RUN_DIR))
     parser.add_argument("--demo-dir", default=str(DEMO_DIR))
     parser.add_argument("--compare-dir", default=str(DEFAULT_COMPARE_DIR))
     parser.add_argument("--compare-demo-dir", default=str(DEMO_COMPARE_DIR))
+    parser.add_argument("--series-dir", default=str(DEFAULT_SERIES_DIR))
+    parser.add_argument("--series-demo-dir", default=str(DEMO_SERIES_DIR))
     parser.add_argument("--force", action="store_true", help="运行目录已有结果也覆盖")
     parser.add_argument("--quiet", action="store_true", help="没有动作时不打印")
     args = parser.parse_args(argv)
@@ -165,6 +208,10 @@ def main(argv: list[str] | None = None) -> int:
     did_t, msg_t = bootstrap_agent_trace(Path(args.run_dir), DEMO_TRACE, args.force)
     if did_t or not args.quiet:
         print(f"[demo] {msg_t}")
+
+    did_s, msg_s = bootstrap_series(Path(args.series_dir), Path(args.series_demo_dir), args.force)
+    if did_s or not args.quiet:
+        print(f"[demo] {msg_s}")
     return 0
 
 

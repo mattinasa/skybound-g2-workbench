@@ -80,7 +80,7 @@ start_t3_replay.bat                     :: ② 同源回放服务（8765）+ ③
 把「一次对比实验的完整结果」并成一个端口对外，用于上线只读演示链接：
 
 ```bat
-.venv\Scripts\python.exe tools\bootstrap_demo.py        :: ① 缺数据时把 demo/compare 引导到 runs/compare
+.venv\Scripts\python.exe tools\bootstrap_demo.py        :: ① 缺数据时把 demo/compare、demo/series 引导到 runs/
 cd frontend\t3-map && npm install && npm run build      :: ② 打包地图前端（dist/）
 .venv\Scripts\python.exe serve_demo.py --port 8080      :: ③ 起演示服务，浏览器开 127.0.0.1:8080
 ```
@@ -94,6 +94,9 @@ cd frontend\t3-map && npm install && npm run build      :: ② 打包地图前�
 `start_all.bat` 会调 `tools/bootstrap_demo.py`，把仓库里的 `demo/session_chat/`
 （600 veh/h × 600 s、actuated 的一份完整产物）复制到 `runs/session_chat/`。
 **只在你还没有结果时复制**，不会覆盖自己跑出来的数。想要空目录就从 `runs/session_chat/` 删掉重来。
+同一脚本还会引导 `demo/compare/`（双策略对比）和 `demo/series/`（多轮实验汇总）：
+**只要 `runs/` 下已有任意 `series_*/series.json` 就跳过**，不会盖掉自己现场跑的多轮实验。
+需要逐点回放产物（`vph_*/`）时点侧边栏「多轮流量扫描」现场跑一次，演示快照只保留汇总与曲线。
 
 ### 工作台六步
 
@@ -232,7 +235,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 186 个用例，约 20 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 189 个用例，约 25 秒
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账

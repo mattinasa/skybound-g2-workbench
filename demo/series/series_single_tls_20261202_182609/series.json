@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "params": {
+    "scene_id": "single_tls",
+    "strategy": null,
+    "duration_s": 600.0,
+    "seed": 42,
+    "sweep_var": "vph",
+    "values": [
+      300.0,
+      600.0,
+      900.0
+    ]
+  },
+  "rows": [
+    {
+      "vph": 300.0,
+      "strategy": "default",
+      "mean_speed_ms": 9.2304,
+      "avg_waiting_time_s": 8.74,
+      "max_waiting_time_s": 44.0,
+      "avg_travel_time_s": 42.78,
+      "avg_time_loss_s": 12.87,
+      "vehicles_completed": 46,
+      "completion_rate": 0.8846,
+      "avg_queue_veh": 0.65,
+      "max_queue_veh": 1.61,
+      "result_json": "runs/series_single_tls_20261202_182609/vph_300/result.json",
+      "run_dir": "runs/series_single_tls_20261202_182609/vph_300"
+    },
+    {
+      "vph": 600.0,
+      "strategy": "default",
+      "mean_speed_ms": 8.8763,
+      "avg_waiting_time_s": 10.34,
+      "max_waiting_time_s": 45.0,
+      "avg_travel_time_s": 44.49,
+      "avg_time_loss_s": 14.65,
+      "vehicles_completed": 92,
+      "completion_rate": 0.92,
+      "avg_queue_veh": 1.43,
+      "max_queue_veh": 3.21,
+      "result_json": "runs/series_single_tls_20261202_182609/vph_600/result.json",
+      "run_dir": "runs/series_single_tls_20261202_182609/vph_600"
+    },
+    {
+      "vph": 900.0,
+      "strategy": "default",
+      "mean_speed_ms": 8.7671,
+      "avg_waiting_time_s": 10.75,
+      "max_waiting_time_s": 46.0,
+      "avg_travel_time_s": 45.04,
+      "avg_time_loss_s": 15.21,
+      "vehicles_completed": 138,
+      "completion_rate": 0.9079,
+      "avg_queue_veh": 2.26,
+      "max_queue_veh": 5.21,
+      "result_json": "runs/series_single_tls_20261202_182609/vph_900/result.json",
+      "run_dir": "runs/series_single_tls_20261202_182609/vph_900"
+    }
+  ],
+  "conclusion": {
+    "finding": "平均等待随流量由 8.74 升至 10.75 s，最大单点增幅 +1.60 s 出现在 vph=600 附近（相对前一点 +18%），但后续增量收窄至 +0.41 s（增量递减），未观察到持续加速的饱和拐点；本组实验更接近「渐变」而非「突增」，若要看拥堵 onset 需向更高流量或更密采样延伸。",
+    "jump_vph": null,
+    "jump_delta_s": null,
+    "speed_trend": "下降",
+    "boundary": "以上结论基于：场景 single_tls × 场景默认配时 × 时长 600 s × 固定种子 42，仅在这些条件下成立；换策略、换路网或换种子需重跑；流量采样点之间未插值，最高点之外的趋势未验证。",
+    "metrics_note": "指标口径与 result.json/compare.json 一致：平均速度=ΣrouteLength/Σduration；排队=进口道 queue.xml 按 7.5 m/辆折算。"
+  },
+  "series_json": "runs/series_single_tls_20261202_182609/series.json",
+  "note": "每行是一轮独立 T5 运行（固定种子、同口径）；突增点判据见模块文档，结论由规则生成、可复现。"
+}
