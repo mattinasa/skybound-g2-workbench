@@ -2230,6 +2230,173 @@ class TestAgentRobustness(unittest.TestCase):
         self.assertEqual(failed, [], f"离线兜底没认出：{failed}")
 
 
+class TestExperimentSeries(unittest.TestCase):
+    """多轮实验内核：解析 / 规格 / 结论 / 汇总契约（不真跑 SUMO）。"""
+
+    # ---------- 原话解析 ----------
+    def test_parse_sweep_values_extracts_explicit_list(self):
+        from agent.experiment_series import parse_sweep_values
+
+        self.assertEqual(parse_sweep_values("试 300/600/900 三个流量，看等待哪里突增"),
+                         [300.0, 600.0, 900.0])
+        self.assertEqual(parse_sweep_values("流量 200 400 800 veh/h"), [200.0, 400.0, 800.0])
+        self.assertEqual(parse_sweep_values("每轮600秒，流量900"), [900.0])
+        # 裸数字不带流量语境不能误吃：600 是秒不是 vph
+        self.assertIsNone(parse_sweep_values("跑600秒"))
+        self.assertIsNone(parse_sweep_values(""))
+
+    def test_parse_sweep_values_filters_out_of_range(self):
+        from agent.experiment_series import parse_sweep_values
+
+        self.assertEqual(parse_sweep_values("流量 10 300 600 99999"), [300.0, 600.0])
+
+    def test_parse_strategy_and_duration(self):
+        from agent.experiment_series import parse_duration, parse_strategy
+
+        self.assertEqual(parse_strategy("用感应控制扫一遍"), "actuated")
+        self.assertEqual(parse_strategy("固定配时下的流量扫描"), "static")
+        self.assertIsNone(parse_strategy("随便跑跑"))
+        self.assertEqual(parse_duration("每轮跑10分钟"), 600.0)
+        self.assertEqual(parse_duration("600秒"), 600.0)
+        self.assertIsNone(parse_duration("没有时长的句子"))
+
+    # ---------- 规格归一 ----------
+    def test_normalize_spec_params_win_over_text(self):
+        from agent.experiment_series import normalize_spec
+
+        spec = normalize_spec(
+            {"scene_id": "single_tls", "vph_list": [500, 1000], "strategy": "static", "seed": 7},
+            "试 300 600 900 流量，用感应控制，每轮10分钟",
+        )
+        self.assertEqual(spec["values"], [500.0, 1000.0])
+        self.assertEqual(spec["strategy"], "static")
+        self.assertEqual(spec["seed"], 7)
+        self.assertEqual(spec["sweep_var"], "vph")
+
+    def test_normalize_spec_falls_back_to_text_then_default(self):
+        from agent.experiment_series import DEFAULT_SWEEP, normalize_spec
+
+        spec = normalize_spec({"scene_id": "single_tls"}, "试 250 500 流量")
+        self.assertEqual(spec["values"], [250.0, 500.0])
+        spec2 = normalize_spec({"scene_id": "single_tls"}, "")
+        self.assertEqual(spec2["values"], list(DEFAULT_SWEEP))
+        self.assertEqual(spec2["duration_s"], 600.0)
+        self.assertEqual(spec2["seed"], 42)
+
+    def test_normalize_spec_rejects_unknown_scene_and_single_point(self):
+        from agent.experiment_series import normalize_spec
+
+        with self.assertRaises(RuntimeError):
+            normalize_spec({"scene_id": "no_such_scene"}, "")
+        with self.assertRaises(RuntimeError):
+            normalize_spec({"scene_id": "single_tls", "vph_list": [600]}, "")
+
+    # ---------- 结论生成 ----------
+    @staticmethod
+    def _rows(waiting, speeds, vphs=(300, 600, 900)):
+        return [
+            {
+                "vph": float(v), "strategy": "actuated",
+                "mean_speed_ms": s, "avg_waiting_time_s": w,
+                "avg_travel_time_s": 30.0, "avg_time_loss_s": 4.0,
+                "vehicles_completed": 90, "completion_rate": 0.95,
+                "avg_queue_veh": 0.2, "max_queue_veh": 1.6,
+                "result_json": "runs/x/result.json", "run_dir": "runs/x",
+            }
+            for v, w, s in zip(vphs, waiting, speeds)
+        ]
+
+    def test_conclusion_detects_jump_point(self):
+        from agent.experiment_series import build_conclusion
+
+        spec = {"scene_id": "single_tls", "strategy": "actuated", "duration_s": 600.0, "seed": 42}
+        c = build_conclusion(spec, self._rows([1.0, 2.0, 15.0], [11.0, 10.0, 7.0]))
+        self.assertEqual(c["jump_vph"], 900.0)
+        self.assertEqual(c["jump_delta_s"], 13.0)
+        self.assertEqual(c["speed_trend"], "下降")
+        self.assertIn("900", c["finding"])
+        self.assertIn("固定种子 42", c["boundary"])
+
+    def test_conclusion_flat_and_nonmonotonic_speed(self):
+        from agent.experiment_series import build_conclusion
+
+        spec = {"scene_id": "single_tls", "strategy": None, "duration_s": 600.0, "seed": 42}
+        c = build_conclusion(spec, self._rows([0.1, 0.15, 0.2], [11.0, 11.5, 11.2]))
+        self.assertIsNone(c["jump_vph"])
+        self.assertIn("未逼近饱和", c["finding"])
+        self.assertEqual(c["speed_trend"], "非单调")
+        self.assertIn("非单调", c["finding"])
+
+    def test_conclusion_does_not_overclaim_gradual_rise_as_jump(self):
+        # 真跑数据：等待 8.74→10.34→10.75，增量 1.60→0.41 递减、相对增幅仅 18%，
+        # 是渐变不是突增。以前「最大增量点=突增点」会误报「进入拥堵区」。
+        from agent.experiment_series import build_conclusion
+
+        spec = {"scene_id": "single_tls", "strategy": None, "duration_s": 600.0, "seed": 42}
+        c = build_conclusion(spec, self._rows([8.74, 10.34, 10.75], [9.23, 8.88, 8.77]))
+        self.assertIsNone(c["jump_vph"])
+        self.assertIn("渐变", c["finding"])
+        self.assertNotIn("加速跳变", c["finding"])
+        self.assertIn("增量递减", c["finding"])
+
+    # ---------- 汇总契约（monkeypatch run_one，不真跑 SUMO） ----------
+    def test_run_series_writes_contract_and_dirs(self):
+        import agent.experiment_series as es
+
+        calls = []
+
+        def fake_run_one(scene_id, vph, duration, seed, strategy, out_dir, gui, timeout):
+            calls.append(vph)
+            out_dir = Path(out_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return {
+                "metrics": {
+                    "mean_speed_ms": {"value": 10.0},
+                    "avg_waiting_time_s": 1.5,
+                    "max_waiting_time_s": 5.0,
+                    "avg_travel_time_s": 30.0,
+                    "avg_time_loss_s": 4.0,
+                    "vehicles_completed": 90,
+                    "completion_rate": 0.95,
+                    "avg_queue_veh": 0.2,
+                    "max_queue_veh": 1.6,
+                },
+                "meta": {"params": {"strategy": strategy}, "scene_id": scene_id},
+                "_out_dir": str(out_dir),
+            }
+
+        real_run_one = es.run_one
+        es.run_one = fake_run_one
+        try:
+            with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+                spec = es.normalize_spec(
+                    {"scene_id": "single_tls", "vph_list": [300, 600]}, ""
+                )
+                doc = es.run_series(spec, Path(tmp) / "series")
+                path = Path(tmp) / "series" / "series.json"
+                self.assertTrue(path.is_file())
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(data["schema_version"], 1)
+                self.assertEqual(len(data["rows"]), 2)
+                self.assertEqual(calls, [300.0, 600.0])
+                for row, vph in zip(data["rows"], (300.0, 600.0)):
+                    self.assertEqual(row["vph"], vph)
+                    self.assertIn("result_json", row)
+                    self.assertIn("run_dir", row)
+                self.assertIn("finding", data["conclusion"])
+                self.assertIn("boundary", data["conclusion"])
+                self.assertEqual(data["series_json"], doc["series_json"])
+        finally:
+            es.run_one = real_run_one
+
+    def test_planner_schema_contains_plan_series(self):
+        from agent.llm_planner import ALLOWED_ACTIONS
+
+        schema = ALLOWED_ACTIONS["PLAN_SERIES"]
+        self.assertEqual(set(schema["required"]), {"scene_id", "vph_list"})
+        self.assertIn("strategy", schema["properties"])
+
+
 class TestAgentTraceBootstrap(unittest.TestCase):
     def test_bootstrap_agent_trace_keeps_real_trace(self):
         import bootstrap_demo as bd

@@ -95,6 +95,23 @@ ALLOWED_ACTIONS = {
         },
     },
     "STOP": {"type": "object", "required": [], "properties": {}},
+    "PLAN_SERIES": {
+        "type": "object",
+        "required": ["scene_id", "vph_list"],
+        "properties": {
+            "scene_id": {"type": "string"},
+            "vph_list": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": (
+                    "用户点名的流量值原样照抄并升序；没给具体值才用默认 [300, 600, 900]。"
+                ),
+            },
+            "duration_s": {"type": "integer", "default": 600},
+            "strategy": {"enum": ["static", "actuated"]},
+            "seed": {"type": "integer", "default": 42},
+        },
+    },
 }
 
 SYSTEM_PROMPT = """
@@ -102,7 +119,7 @@ You are a planner for a SUMO traffic simulation agent.
 
 Return EXACTLY ONE JSON object with this schema, nothing else:
 {
-  "action": "BUILD_NET" | "LOAD_SCENE" | "BUILD_ROUTES" | "RUN" | "ANALYZE" | "STOP" | "MODIFY",
+  "action": "BUILD_NET" | "LOAD_SCENE" | "BUILD_ROUTES" | "RUN" | "ANALYZE" | "STOP" | "MODIFY" | "PLAN_SERIES",
   "params": { ... },
   "reason": "one short sentence",
   "decision": { "summary": "one short sentence (<=80 chars)" }
@@ -111,7 +128,11 @@ Return EXACTLY ONE JSON object with this schema, nothing else:
 Rules:
 - No code fences, no extra text. Output MUST be valid JSON only.
 
-- Choose the next best action given current artifacts:
+  * If the user asks to TEST or SWEEP MULTIPLE traffic/demand levels
+    ("试 300/600/900 三个流量", "扫一遍流量看哪里开始堵", "compare several
+    vph values"), choose PLAN_SERIES. Copy the user's traffic values into
+    vph_list EXACTLY (ascending); do not invent extra values.
+  * Choose the next best action given current artifacts:
   * Scene choice is semantic matching against the FULL names in "Available
     preset scenes", not a keyword guess. Match the user's exact words to the
     closest full name; do NOT map similar names onto each other.
@@ -192,6 +213,15 @@ Action-specific PARAMS contract (REQUIRED keys):
 
 - When "action" = "STOP":
   params MUST be {}
+
+- When "action" = "PLAN_SERIES":
+  params MUST include { "scene_id": <string>, "vph_list": <integer[]> }.
+  scene_id comes from the "Available preset scenes" list; strategy only if
+  the user named one (actuated/感应 → "actuated", 固定配时/static → "static").
+  The series module runs every round deterministically and writes its own
+  aggregated conclusion. After a PLAN_SERIES step whose observation has
+  status "ok" OR "error", the next action MUST be STOP — never re-RUN or
+  re-ANALYZE the series.
 
 Context you can assume:
 - The user's preferred city (if provided by user message) SHOULD be used as "city_name".

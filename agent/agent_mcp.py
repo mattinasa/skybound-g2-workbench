@@ -233,6 +233,12 @@ class ChatSUMOAgentMCP:
                 print(f"[agent] MODIFY with params={params}")
                 modification = await self._action_modify(params, state)
                 obs = modification
+
+            elif action == "PLAN_SERIES":
+                # 多轮实验：agent 只设计（哪些流量点），执行走 T5 确定性路径，
+                # 不碰对话链路的 randomTrips 口径，保住「同参数可复现」。
+                print(f"[agent] PLAN_SERIES with params={params}")
+                obs = await self._action_plan_series(params, state)
             
             if kpi:
                 state.last_kpi = kpi
@@ -845,6 +851,43 @@ class ChatSUMOAgentMCP:
         if val is None:
             raise RuntimeError(f"ANALYZE failed: {res}")
         return float(val)
+
+    async def _action_plan_series(self, params: Dict[str, Any], state: AgentState) -> Dict[str, Any]:
+        """执行多轮流量实验（P1 内核）。全跑完才返回，obs 里带结论与边界。"""
+        import asyncio
+
+        from agent.experiment_series import normalize_spec, run_series
+
+        try:
+            # planner 漏了 scene_id 时先按用户原话锚定，实在没有才落默认场景
+            if not str((params or {}).get("scene_id") or "").strip():
+                hit = match_scene(state.goal)
+                if hit:
+                    params = dict(params or {})
+                    params["scene_id"] = hit[0]
+            spec = normalize_spec(params, state.goal)
+            doc = await asyncio.to_thread(run_series, spec)
+        except Exception as exc:  # 未知场景 / 需求配对失败等都归为 error obs
+            return {"status": "error", "error": str(exc)[:500]}
+        conclusion = doc.get("conclusion", {})
+        rows = doc.get("rows", [])
+        return {
+            "status": "ok",
+            "series_json": doc.get("series_json"),
+            "values": spec["values"],
+            "rows_summary": [
+                {
+                    "vph": r["vph"],
+                    "mean_speed_ms": r["mean_speed_ms"],
+                    "avg_waiting_time_s": r["avg_waiting_time_s"],
+                    "avg_travel_time_s": r["avg_travel_time_s"],
+                    "vehicles_completed": r["vehicles_completed"],
+                }
+                for r in rows
+            ],
+            "finding": conclusion.get("finding"),
+            "boundary": conclusion.get("boundary"),
+        }
 
     async def _action_modify(self, params: Dict[str, Any], state: AgentState) -> str:
         """
