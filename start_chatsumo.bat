@@ -52,5 +52,9 @@ if defined OPENAI_API_KEY (
     echo [INFO] 未设置模型 Key。V1 仿真、显示和规则回退仍可运行。
 )
 
-".venv\Scripts\python.exe" -m streamlit run app_chat.py
+rem Keep in sync with start_all.bat: without an explicit port Streamlit
+rem silently drifts to 8502 when 8501 is taken, but every doc and the
+rem launcher itself point at 8501. If 8501 is occupied, close the old
+rem console window instead of chasing a drifting address.
+".venv\Scripts\python.exe" -m streamlit run app_chat.py --server.port 8501 --server.address 127.0.0.1
 pause
