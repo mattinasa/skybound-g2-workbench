@@ -731,6 +731,7 @@ class TestDualMapView(unittest.TestCase):
         self.assertIn("api=http%3A%2F%2F127.0.0.1%3A8765", frames[0]["src"])
         self.assertIn("api=http%3A%2F%2F127.0.0.1%3A8766", frames[1]["src"])
         self.assertIn("run=", frames[0]["src"])
+        self.assertIn("view=map", frames[0]["src"])
         self.assertTrue(frames[0]["src"].startswith("http://127.0.0.1:5180/?"))
 
     def test_missing_run_dir_returns_empty(self):

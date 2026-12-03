@@ -943,9 +943,10 @@ def dual_map_frames(
 ) -> list[dict[str, str]]:
     """双地图并排的帧数据：左右各一块 iframe 的标题与 src（纯逻辑，可单测）。
 
-    左块指基准策略、右块指对照策略。iframe 的 src 自带两个查询参数：
-    ``?api=`` 让同一份地图前端连不同后端端口，``?run=`` 让它加载时调
-    ``GET /api/replay?run_dir=`` 把数据源切到对应策略的产物目录。
+    左块指基准策略、右块指对照策略。iframe 的 src 自带三个查询参数：
+    ``api=`` 让同一份地图前端连不同后端端口，``run=`` 让它加载时调
+    ``GET /api/replay?run_dir=`` 把数据源切到对应策略的产物目录，
+    ``view=map`` 只留大地图，与 A 版演示页保持同一套清爽布局。
 
     宁可整块不渲染，也不放一块播错东西的地图：任一行缺 ``run_dir``、
     或该目录里没有 ``fcd.xml``（画面无从播起），一律返回空列表。
@@ -972,7 +973,7 @@ def dual_map_frames(
             parts.append("基准")
         if isinstance(speed, (int, float)):
             parts.append(f"{speed:.2f} m/s")
-        src = f"{map_url}/?api={quote(api, safe='')}&run={quote(run_dir, safe='')}"
+        src = f"{map_url}/?api={quote(api, safe='')}&run={quote(run_dir, safe='')}&view=map"
         frames.append({"title": " · ".join(parts), "src": src, "run_dir": run_dir})
     return frames
 
