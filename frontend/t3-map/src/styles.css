@@ -386,3 +386,74 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* 演示页 iframe（?view=map）：浅色底 + 只留大地图，与方案讨论稿的观感一致 */
+.demo-mode {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  padding: 0;
+  background: #eef3ee;
+}
+
+.demo-mode .workspace {
+  display: block;
+}
+
+.demo-mode .map-card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.demo-mode .map-header {
+  padding: 8px 16px;
+  background: #fff;
+  border-bottom: 1px solid #dbe4e3;
+}
+
+.demo-mode .map-header h2 {
+  color: #192d31;
+  font-size: 15px;
+}
+
+.demo-mode .section-label {
+  color: #146b60;
+}
+
+.demo-mode .map-meta {
+  color: #5d7275;
+}
+
+.demo-mode .status-pill {
+  color: #146b60;
+  background: #f2f8f4;
+  border-color: #b9cfc6;
+}
+
+.demo-mode .status-pill.running {
+  color: #146b60;
+  border-color: #8fbfae;
+}
+
+.demo-mode .status-pill.error {
+  color: #b35c2c;
+  border-color: #d8a98c;
+}
+
+.demo-mode .canvas-wrap {
+  height: calc(100vh - 54px);
+  min-height: 320px;
+  border-top: 0;
+}
+
+.demo-mode .offline-overlay {
+  background: rgba(238, 243, 238, 0.94);
+  border-color: #a9c2b5;
+  color: #3f5b52;
+}
+
+.demo-mode .offline-overlay strong {
+  color: #192d31;
+}

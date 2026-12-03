@@ -11,7 +11,23 @@ interface Props {
 interface Transform {
   x: (value: number) => number;
   y: (value: number) => number;
+  scale: number;
 }
+
+/** 浅色城市底图：配色对齐方案讨论稿的交互示意，保证车流与路面在小尺寸 iframe 里也看得清。 */
+const COLORS = {
+  ground: "#eaf1eb",
+  block: "#dce8dd",
+  blockTop: "#e8f0e8",
+  curb: "#b6c8bd",
+  asphalt: "#6f817a",
+  laneMark: "#e3ece1",
+  crosswalk: "#f7faf5",
+  signalBox: "#f4f7f1",
+  signalBorder: "#3d5a52",
+};
+
+const CAR_COLORS = ["#e0a15c", "#eef1e8", "#7f9fb0", "#6f9a86", "#d9a06a"];
 
 function createTransform(
   scene: SceneGeometry,
@@ -31,16 +47,16 @@ function createTransform(
   return {
     x: (value: number) => offsetX + (value - bounds.min_x) * scale,
     y: (value: number) => height - (offsetY + (value - bounds.min_y) * scale),
+    scale,
   };
 }
 
-function vehicleColor(speed: number): string {
-  const ratio = Math.max(0, Math.min(1, speed / 14));
-  const hue = 8 + ratio * 145;
-  return `hsl(${hue} 82% 58%)`;
+/** 标准车道 3.2 m，按显示比例适度放大；小画布里也要能分辨车身与斑马线。 */
+function lanePixelWidth(scale: number): number {
+  return Math.max(8, Math.min(18, 3.2 * scale * 4));
 }
 
-function drawLane(
+function tracePath(
   context: CanvasRenderingContext2D,
   shape: Point[],
   transform: Transform,
@@ -51,16 +67,99 @@ function drawLane(
     if (index === 0) context.moveTo(transform.x(x), transform.y(y));
     else context.lineTo(transform.x(x), transform.y(y));
   });
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  context.strokeStyle = "#1a263a";
-  context.lineWidth = 10;
-  context.stroke();
-  context.strokeStyle = "#34445f";
-  context.lineWidth = 1.2;
-  context.stroke();
 }
 
+/** 街区底纹：先铺地面色块，随后道路会压在上面，形成「路在街区之间」的观感。 */
+function drawBlocks(context: CanvasRenderingContext2D, w: number, h: number) {
+  for (let x = 18; x < w - 20; x += 78) {
+    for (let y = 16; y < h - 18; y += 70) {
+      const variant = (Math.floor(x / 78) + Math.floor(y / 70)) % 3;
+      const bw = 34 + variant * 3;
+      const bh = 26 + (variant % 2) * 4;
+      context.fillStyle = COLORS.block;
+      context.fillRect(x, y, bw, bh);
+      context.fillStyle = COLORS.blockTop;
+      context.fillRect(x + 5, y + 5, bw - 15, bh - 14);
+    }
+  }
+}
+
+/** 一个进口道的斑马线：白色短条沿车流方向排开，末端补一条停止线。 */
+function drawCrosswalk(
+  context: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+  lanePx: number,
+) {
+  const nx = -dy;
+  const ny = dx;
+  const arm = lanePx * 1.35;
+  const half = lanePx * 0.85;
+  const baseX = cx + dx * arm;
+  const baseY = cy + dy * arm;
+  context.save();
+  context.lineCap = "butt";
+  context.strokeStyle = COLORS.crosswalk;
+  context.lineWidth = 2.3;
+  for (let i = 0; i < 5; i += 1) {
+    const off = i * 3.6;
+    context.beginPath();
+    context.moveTo(baseX + dx * off - nx * half, baseY + dy * off - ny * half);
+    context.lineTo(baseX + dx * off + nx * half, baseY + dy * off + ny * half);
+    context.stroke();
+  }
+  const stop = 5 * 3.6 + 3;
+  context.strokeStyle = "rgba(247, 250, 245, 0.85)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(baseX + dx * stop - nx * half, baseY + dy * stop - ny * half);
+  context.lineTo(baseX + dx * stop + nx * half, baseY + dy * stop + ny * half);
+  context.stroke();
+  context.restore();
+}
+
+function signalColor(state: string): string {
+  const first = state.charAt(0);
+  if (first === "G" || first === "g") return "#54b383";
+  if (first === "y" || first === "Y") return "#e6b94a";
+  if (first === "r" || first === "R") return "#cc7166";
+  return "#8aa89b";
+}
+
+function drawSignal(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+) {
+  context.save();
+  context.fillStyle = COLORS.signalBox;
+  context.strokeStyle = COLORS.signalBorder;
+  context.lineWidth = 1;
+  context.beginPath();
+  context.roundRect(x - 6, y - 6, 12, 12, 2.5);
+  context.fill();
+  context.stroke();
+  context.shadowColor = color;
+  context.shadowBlur = 8;
+  context.fillStyle = color;
+  context.beginPath();
+  context.arc(x, y, 3.1, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
+function bodyColor(vehicle: Vehicle): string {
+  // 缓行 / 排队车辆统一用暖红，方便一眼看出拥堵位置
+  if (vehicle.speed_ms < 1.5) return "#d9735f";
+  let hash = 0;
+  for (const ch of vehicle.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return CAR_COLORS[hash % CAR_COLORS.length];
+}
+
+/** 俯视小汽车：车身 + 前后风挡 + 车灯，比原来一个色块更像车。 */
 function drawVehicle(
   context: CanvasRenderingContext2D,
   vehicle: Vehicle,
@@ -69,40 +168,65 @@ function drawVehicle(
 ) {
   const x = transform.x(vehicle.x);
   const y = transform.y(vehicle.y);
+  const length = 15;
+  const width = 8;
   context.save();
   context.translate(x, y);
   context.rotate((-vehicle.angle_deg * Math.PI) / 180);
-  context.shadowColor = selected ? "#fff7b2" : vehicleColor(vehicle.speed_ms);
-  context.shadowBlur = selected ? 18 : 7;
-  context.fillStyle = selected ? "#fff7b2" : vehicleColor(vehicle.speed_ms);
+
+  context.shadowColor = "rgba(24, 48, 38, 0.35)";
+  context.shadowBlur = 4;
+  context.shadowOffsetY = 1;
+  context.fillStyle = selected ? "#f6c14b" : bodyColor(vehicle);
   context.beginPath();
-  context.roundRect(-5, -3, 10, 6, 2);
+  context.roundRect(-length / 2, -width / 2, length, width, 2.2);
   context.fill();
+  context.shadowBlur = 0;
+  context.shadowOffsetY = 0;
+
+  // 前 / 后风挡
+  context.fillStyle = "rgba(32, 58, 52, 0.72)";
+  context.beginPath();
+  context.roundRect(length * 0.03, -width * 0.34, length * 0.25, width * 0.68, 1);
+  context.fill();
+  context.beginPath();
+  context.roundRect(-length * 0.29, -width * 0.34, length * 0.25, width * 0.68, 1);
+  context.fill();
+
+  // 车头灯 / 尾灯
+  context.fillStyle = "#fff3c4";
+  context.fillRect(length / 2 - 1.4, -width / 2 + 0.8, 1.4, 1.6);
+  context.fillRect(length / 2 - 1.4, width / 2 - 2.4, 1.4, 1.6);
+  context.fillStyle = "#c6534a";
+  context.fillRect(-length / 2, -width / 2 + 0.8, 1.2, 1.6);
+  context.fillRect(-length / 2, width / 2 - 2.4, 1.2, 1.6);
+
   if (selected) {
     context.strokeStyle = "#ffffff";
-    context.lineWidth = 1.5;
+    context.lineWidth = 1.6;
+    context.beginPath();
+    context.roundRect(-length / 2 - 1, -width / 2 - 1, length + 2, width + 2, 2.6);
     context.stroke();
   }
   context.restore();
 }
 
-function signalGroupColor(value: string): string {
-  if (value === "G") return "#40e884";
-  if (value === "g") return "#26a965";
-  if (value === "y" || value === "Y") return "#f5c84b";
-  if (value === "r" || value === "R") return "#ff5f6d";
-  return "#738096";
-}
-
-function signalGroups(state: string): Array<{ value: string; count: number }> {
-  if (!state) return [];
-  const groups: Array<{ value: string; count: number }> = [];
-  for (const value of state) {
-    const previous = groups.at(-1);
-    if (previous?.value === value) previous.count += 1;
-    else groups.push({ value, count: 1 });
-  }
-  return groups;
+/** 只取路网内部的路口：边界节点不画斑马线，避免四周出现半截条纹。 */
+function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
+  const b = scene.bounds;
+  const spanX = Math.max(1, b.max_x - b.min_x);
+  const spanY = Math.max(1, b.max_y - b.min_y);
+  const inner = (scene.junctions ?? []).filter(
+    (j) =>
+      j.x > b.min_x + spanX * 0.12 &&
+      j.x < b.max_x - spanX * 0.12 &&
+      j.y > b.min_y + spanY * 0.12 &&
+      j.y < b.max_y - spanY * 0.12,
+  );
+  if (inner.length) return inner;
+  return [
+    { x: (b.min_x + b.max_x) / 2, y: (b.min_y + b.max_y) / 2 },
+  ];
 }
 
 export default function TrafficCanvas({
@@ -140,58 +264,65 @@ export default function TrafficCanvas({
     canvas.style.height = `${size.height}px`;
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, size.width, size.height);
+    context.lineCap = "round";
+    context.lineJoin = "round";
 
-    const background = context.createLinearGradient(0, 0, size.width, size.height);
-    background.addColorStop(0, "#07101f");
-    background.addColorStop(1, "#0a1728");
-    context.fillStyle = background;
+    context.fillStyle = COLORS.ground;
     context.fillRect(0, 0, size.width, size.height);
-
-    context.strokeStyle = "rgba(91, 126, 168, 0.07)";
-    context.lineWidth = 1;
-    for (let x = 0; x < size.width; x += 36) {
-      context.beginPath();
-      context.moveTo(x, 0);
-      context.lineTo(x, size.height);
-      context.stroke();
-    }
-    for (let y = 0; y < size.height; y += 36) {
-      context.beginPath();
-      context.moveTo(0, y);
-      context.lineTo(size.width, y);
-      context.stroke();
-    }
+    drawBlocks(context, size.width, size.height);
 
     const transform = createTransform(scene, size.width, size.height);
     frameRef.current.transform = transform;
-    for (const lane of Object.values(scene.lanes)) {
-      drawLane(context, lane.shape, transform);
+    const lanePx = lanePixelWidth(transform.scale);
+    const allLanes = Object.entries(scene.lanes);
+    const outerLanes = allLanes.filter(([id]) => !id.startsWith(":"));
+
+    // 1) 路缘：所有车道外扩一圈，相邻车道合并成连续路面
+    context.strokeStyle = COLORS.curb;
+    context.lineWidth = lanePx + 5;
+    for (const [, lane] of allLanes) {
+      tracePath(context, lane.shape, transform);
+      context.stroke();
+    }
+    // 2) 沥青
+    context.strokeStyle = COLORS.asphalt;
+    context.lineWidth = lanePx;
+    for (const [, lane] of allLanes) {
+      tracePath(context, lane.shape, transform);
+      context.stroke();
+    }
+    // 3) 车道分隔虚线
+    context.strokeStyle = COLORS.laneMark;
+    context.lineWidth = 1.1;
+    context.setLineDash([8, 8]);
+    for (const [, lane] of outerLanes) {
+      tracePath(context, lane.shape, transform);
+      context.stroke();
+    }
+    context.setLineDash([]);
+
+    // 4) 路口斑马线 + 停止线
+    const centers = innerJunctions(scene).slice(0, 16);
+    for (const j of centers) {
+      const cx = transform.x(j.x);
+      const cy = transform.y(j.y);
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        drawCrosswalk(context, cx, cy, dx, dy, lanePx);
+      }
     }
 
-    const centerX = transform.x((scene.bounds.min_x + scene.bounds.max_x) / 2);
-    const centerY = transform.y((scene.bounds.min_y + scene.bounds.max_y) / 2);
-    const signal = state.traffic_lights[0];
-    if (signal) {
-      const groups = signalGroups(signal.state);
-      const spacing = 14;
-      const rowWidth = Math.max(0, (groups.length - 1) * spacing);
-      groups.forEach((group, index) => {
-        context.beginPath();
-        context.arc(
-          centerX - rowWidth / 2 + index * spacing,
-          centerY,
-          4.2,
-          0,
-          Math.PI * 2,
-        );
-        context.fillStyle = signalGroupColor(group.value);
-        context.shadowColor = signalGroupColor(group.value);
-        context.shadowBlur = 9;
-        context.fill();
-      });
-      context.shadowBlur = 0;
+    // 5) 信号灯：当前相位取第一组，色点带光晕
+    const lightColor = signalColor(state.traffic_lights[0]?.state ?? "");
+    for (const j of centers) {
+      drawSignal(context, transform.x(j.x), transform.y(j.y), lightColor);
     }
 
+    // 6) 车辆
     for (const vehicle of state.vehicles) {
       drawVehicle(
         context,
@@ -211,7 +342,7 @@ export default function TrafficCanvas({
     const px = event.clientX - rect.left;
     const py = event.clientY - rect.top;
     let nearest: Vehicle | null = null;
-    let nearestDistance = 14;
+    let nearestDistance = 16;
     for (const vehicle of state.vehicles) {
       const distance = Math.hypot(
         transform.x(vehicle.x) - px,

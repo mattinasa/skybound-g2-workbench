@@ -8,6 +8,8 @@ const urlParams = new URLSearchParams(window.location.search);
 const API_BASE =
   urlParams.get("api") ?? import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
 const INITIAL_RUN_DIR = urlParams.get("run") ?? "";
+// 演示页 iframe 用 ?view=map：只留大地图，隐去侧栏与指标行，小尺寸下也看得清
+const DEMO_MODE = urlParams.get("view") === "map";
 
 const EMPTY_STATE: SimulationState = {
   status: "starting",
@@ -176,45 +178,49 @@ export default function App() {
         : state.scene_id;
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">SKYBOUND TRAFFIC LAB</p>
-          <h1>SUMO 实时监管</h1>
-        </div>
-        <div className={`connection ${backendOnline ? "online" : "offline"}`}>
-          <span />
-          {backendOnline ? "实时通道已连接" : "实时通道未连接"}
-        </div>
-      </header>
+    <main className={`app-shell${DEMO_MODE ? " demo-mode" : ""}`}>
+      {!DEMO_MODE && (
+        <>
+          <header className="topbar">
+            <div>
+              <p className="eyebrow">TEAM SKYBOUND · 交通仿真实验室</p>
+              <h1>路口车流回放</h1>
+            </div>
+            <div className={`connection ${backendOnline ? "online" : "offline"}`}>
+              <span />
+              {backendOnline ? "实时通道已连接" : "实时通道未连接"}
+            </div>
+          </header>
 
-      <section className="metric-row">
-        <article>
-          <span>仿真时间</span>
-          <strong>{state.time_s.toFixed(0)}<small> s</small></strong>
-        </article>
-        <article>
-          <span>在途车辆</span>
-          <strong>{state.vehicle_count}<small> 辆</small></strong>
-        </article>
-        <article>
-          <span>瞬时均速</span>
-          <strong>
-            {(state.current_mean_speed_ms * 3.6).toFixed(1)}
-            <small> km/h</small>
-          </strong>
-        </article>
-        <article>
-          <span>信号周期</span>
-          <strong>{signal ? `#${signal.phase}` : "—"}</strong>
-        </article>
-      </section>
+          <section className="metric-row">
+            <article>
+              <span>仿真时间</span>
+              <strong>{state.time_s.toFixed(0)}<small> s</small></strong>
+            </article>
+            <article>
+              <span>在途车辆</span>
+              <strong>{state.vehicle_count}<small> 辆</small></strong>
+            </article>
+            <article>
+              <span>瞬时均速</span>
+              <strong>
+                {(state.current_mean_speed_ms * 3.6).toFixed(1)}
+                <small> km/h</small>
+              </strong>
+            </article>
+            <article>
+              <span>信号相位</span>
+              <strong>{signal ? `#${signal.phase}` : "—"}</strong>
+            </article>
+          </section>
+        </>
+      )}
 
       <section className="workspace">
         <div className="map-card">
           <div className="map-header">
             <div>
-              <p className="section-label">LIVE NETWORK</p>
+              <p className="section-label">路网回放</p>
               <h2>{sceneTitle}</h2>
             </div>
             <div className="map-meta">
@@ -235,15 +241,16 @@ export default function App() {
               <div className="offline-overlay">
                 <strong>实时数据服务未连接</strong>
                 <p>{message}</p>
-                <code>.venv\Scripts\python.exe t3_live_server.py</code>
+                <p>请启动本地回放服务后刷新页面</p>
               </div>
             )}
           </div>
         </div>
 
+        {!DEMO_MODE && (
         <aside className="side-panel">
           <section className="control-card">
-            <p className="section-label">SIMULATION CONTROL</p>
+            <p className="section-label">运行控制</p>
             <div className="button-row">
               <select
                 value={state.scene_id}
@@ -283,7 +290,7 @@ export default function App() {
           </section>
 
           <section className="signal-card">
-            <p className="section-label">SIGNAL STATE</p>
+            <p className="section-label">信号状态</p>
             <div className="signal-title">
               <strong>{signal?.id ?? "—"}</strong>
               <span>{signal ? `相位 ${signal.phase}` : "等待信号"}</span>
@@ -302,7 +309,7 @@ export default function App() {
           </section>
 
           <section className="vehicle-card">
-            <p className="section-label">SELECTED VEHICLE</p>
+            <p className="section-label">车辆详情</p>
             {selectedVehicle ? (
               <>
                 <h3>{selectedVehicle.id}</h3>
@@ -329,6 +336,7 @@ export default function App() {
             )}
           </section>
         </aside>
+        )}
       </section>
     </main>
   );

@@ -991,12 +991,11 @@ def render_dual_map(comparison: dict[str, Any]) -> None:
     """对比跑完后在指标卡片下方并排两块回放地图（左基准 / 右对照）。"""
     frames = dual_map_frames(comparison)
     if not frames:
-        st.caption("地图并排（可选）：需要两次对比运行都带轨迹产物（run_dir + fcd.xml），"
-                   "且对照策略的回放服务已起在 8766 端口。缺任一项就只显示上面的指标。")
+        st.caption("并排地图需要两次对比运行都带轨迹产物，且对照策略的回放服务已启动；"
+                   "缺少任一条件时仅显示上方指标。")
         return
     if not _map_reachable():
-        st.caption(f"地图前端未启动（{MAP_URL} 无响应），并排画面暂不可见；"
-                   "指标对比不受影响。")
+        st.caption("地图前端尚未启动，并排画面暂不可见；指标对比不受影响。")
         return
     left, right = st.columns(2)
     for col, frame, role in zip((left, right), frames, ("基准策略", "对照策略")):
@@ -1004,12 +1003,10 @@ def render_dual_map(comparison: dict[str, Any]) -> None:
             st.markdown(f"**{frame['title']}**　`{role}`")
             iframe(frame["src"], height=430)
             st.link_button("⛶ 全屏观看这块地图", frame["src"], use_container_width=True,
-                           help="在新标签页打开这块地图独占整页，按 F11 铺满屏幕；"
-                                "回放由服务端驱动，切走再切回来画面不中断")
+                           help="在新标签页全屏观看，回放由服务端驱动，切回页面不会中断")
 
     # 同步控制：两个回放服务是独立进程，各播各的；这里一次点击同时管两边。
-    st.caption("两个回放服务互不隶属——上面主面板的暂停只管 8765，管不到 8766。"
-               "要两块画面一起动，用下面这排按钮。")
+    st.caption("下面这排按钮同时控制两路回放，保证并排画面对齐。")
     b_pause, b_resume, b_restart, b_align = st.columns(4)
     if b_pause.button("⏸ 两边同时暂停", key="dual_pause"):
         results = [_replay_api_call(api, "/api/control?action=pause")
@@ -1038,7 +1035,7 @@ def render_dual_map(comparison: dict[str, Any]) -> None:
         ok, msg, data = _replay_api_call(LIVE_BASE, "/api/state")
         t = ((data or {}).get("state") or {}).get("time_s") if ok else None
         if not isinstance(t, (int, float)):
-            st.warning(f"读不到基准（{LIVE_BASE}）的当前时刻：{msg or '响应里没有 time_s'}")
+            st.warning(f"无法读取基准回放的当前时刻：{msg or '响应里没有 time_s'}")
         else:
             ok2, msg2, _ = _replay_api_call(
                 COMPARE_API_SECOND, f"/api/control?action=seek&t={t:g}")
@@ -1050,7 +1047,7 @@ def render_dual_map(comparison: dict[str, Any]) -> None:
 def render_comparison_block(comparison: dict[str, Any]) -> None:
     """双策略并排：左基准、右对照，每格带相对变化；完整明细表收在下面。"""
     view = comparison_view(comparison)
-    st.markdown("**策略对比（同一需求、同一时长、同一随机种子）**")
+    st.markdown("**策略对比 · 同一需求 / 同一时长 / 同一随机种子**")
     if view["condition"]:
         st.caption(view["condition"])
     if view["verdict"]:
@@ -1081,7 +1078,7 @@ def render_comparison_block(comparison: dict[str, Any]) -> None:
     st.caption("变化百分比相对基准策略；绿色为改善、红色为变差。"
                "速度与完成车辆越高越好，等待 / 行程 / 时间损失越低越好。")
     render_dual_map(comparison)
-    with st.expander("完整对比明细（可直接抄进报告）"):
+    with st.expander("完整对比明细"):
         st.dataframe(_comparison_rows(comparison), use_container_width=True, hide_index=True)
 
 
@@ -1103,7 +1100,7 @@ def _render_agent_trace_block(result: dict[str, Any] | None = None) -> None:
     who = f"模型 {model}" if mode == "llm" and model else (
         "规则回退" if mode == "rule" else mode
     )
-    with st.expander("Agent 决策轨迹（谁决策 · 调了什么工具）", expanded=False):
+    with st.expander("Agent 决策轨迹", expanded=False):
         st.caption(
             f"原话：{trace.get('user_text') or '—'}　决策：{who}　"
             f"场景来源：{scene.get('match_source') or '—'}　"
@@ -1160,11 +1157,11 @@ def render_t5_result_panel() -> None:
     diagnostics = result.get("diagnostics") or {}
     comparison = st.session_state.get("t5_comparison")
 
-    title = "本次运行结果（对话）" if meta.get("source") == "chat" else "本次运行结果（直接运行）"
+    title = "本次运行结果 · 对话链路" if meta.get("source") == "chat" else "本次运行结果 · 直接运行"
     st.markdown(f"### {title}")
     # 条件按"有就写、没有就不写"拼：对话链路拿不到种子/每进口流量时，
     # 不要印一串 None 出来（那会让人以为参数丢了）。
-    bits = [f"场景 `{meta.get('scene_id') or '（未绑定场景）'}`"]
+    bits = [f"场景 `{meta.get('scene_id') or '未绑定场景'}`"]
     if params.get("strategy"):
         bits.append(f"策略 `{params['strategy']}`")
     if params.get("vph") is not None:
@@ -1183,12 +1180,12 @@ def render_t5_result_panel() -> None:
 
     current_scene = _selected_scene_id()
     if current_scene and meta.get("scene_id") and meta["scene_id"] != current_scene:
-        st.warning(f"下面这组数字来自 `{meta['scene_id']}`，你当前在侧边栏选的是 `{current_scene}`——"
-                   "切场景不会自动重跑。要更新，点侧边栏「▶ 运行并出指标」，"
-                   "或点上方的「切到 xxx（重跑 + 重载回放）」一次把数字和画面都切过去。")
+        st.warning(f"下面这组数字来自 `{meta['scene_id']}`，当前选择的是 `{current_scene}`。"
+                   "切换场景不会自动重跑。可点击侧边栏「▶ 运行并出指标」，"
+                   "或使用上方「切到该场景」按钮，一次更新数字与画面。")
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("平均速度（验收口径）", f"{speed.get('value')} m/s", f"{speed.get('kmh')} km/h")
+    c1.metric("平均速度", f"{speed.get('value')} m/s", f"{speed.get('kmh')} km/h")
     c2.metric("平均等待", f"{metrics.get('avg_waiting_time_s')} s",
               f"最长 {metrics.get('max_waiting_time_s')} s")
     rate = metrics.get("completion_rate")
@@ -1198,25 +1195,25 @@ def render_t5_result_panel() -> None:
 
     spread = (diagnostics.get("speed_method_spread") or {}).get("spread_pct")
     alt = speed.get("alternatives") or {}
-    with st.expander("指标口径（验收前必须和一组钉死这一条）", expanded=False):
+    with st.expander("指标计算说明", expanded=False):
         st.markdown(
-            f"- **采用口径**：`{speed.get('method')}` = ΣrouteLength / Σduration"
+            f"- **采用算法**：`{speed.get('method')}` = ΣrouteLength / Σduration"
             f" → **{speed.get('value')} m/s**\n"
             f"- 对照 1 `mean_of_ratios` = {alt.get('mean_of_ratios')} m/s\n"
             f"- 对照 2 `summary 最后一行` = {alt.get('summary_last_row')} m/s"
-            "（一组 README 的算法，是结束瞬间仍在场车辆的值，**不得用于验收**）\n"
-            f"- 两口径相对偏差：**{spread}%**"
+            "，为结束瞬间仍在场车辆的瞬时均值，不用于结果对比\n"
+            f"- 两种算法相对偏差：**{spread}%**"
         )
         if isinstance(spread, (int, float)) and spread >= 2:
-            st.warning("偏差超过 2%：说明有相当比例车辆被信号显著拖慢，"
-                       "报告里必须写清用的是哪个口径，否则两个人的数对不上。")
+            st.warning("偏差超过 2%：相当比例的车辆被信号显著拖慢，"
+                       "建议在报告中注明所采用的算法。")
 
     render_summary_block(result, comparison, meta.get("scene_id"))
 
     if comparison:
         render_comparison_block(comparison)
-        st.caption("两次运行的完整产物都在 `runs/compare/<策略>/`（含回放用的 fcd / tls_states），"
-                   "单跑不会再清掉它们；对比表是 `runs/compare/compare.json`。")
+        st.caption("两次运行的完整产物分别保存在 `runs/compare/<策略>/`，单跑不会覆盖；"
+                   "对比汇总见 `runs/compare/compare.json`。")
 
     _render_agent_trace_block(result)
 
@@ -1267,14 +1264,14 @@ def render_summary_block(result: dict[str, Any] | None,
         from t5.summary import build_summary
         summary_md = build_summary(result, comparison)
     except Exception as exc:  # noqa: BLE001 - 小结是加分项，绝不能拖垮结果面板
-        st.caption(f"实验小结暂不可用：{type(exc).__name__}: {exc}")
+        st.caption("实验小结暂不可用，请稍后重试。")
         return
     if not summary_md:
         return
-    with st.expander("📋 实验小结（可直接贴进组会材料）", expanded=False):
+    with st.expander("实验小结", expanded=False):
         st.markdown(summary_md)
         st.download_button(
-            "下载实验小结（Markdown）",
+            "下载实验小结 · Markdown",
             data=summary_md.encode("utf-8"),
             file_name=f"实验小结_{scene_id or 'run'}.md",
             mime="text/markdown",
@@ -1293,7 +1290,7 @@ def render_series_panel() -> None:
         from t5.series_view import (chart_dataframe, conclusion_lines, series_candidates,
                                     series_table_rows)
     except Exception as exc:  # noqa: BLE001 - 展示区是加分项，不能拖垮主区
-        st.caption(f"多轮实验面板暂不可用：{type(exc).__name__}: {exc}")
+        st.caption("多轮实验面板暂不可用，请稍后重试。")
         return
 
     cands = series_candidates()
@@ -1332,7 +1329,7 @@ def render_series_panel() -> None:
         use_container_width=True,
         key=f"wb_series_dl_{run_dir.name}",
     )
-    st.caption(f"产物目录：`{run_dir}`（含每个流量点一整套 T5 产物，可逐点回放）")
+    st.caption(f"产物目录：`{run_dir}`；每个流量点均可单独回放。")
 
 
 # --------------------------------------------------------------------------
@@ -1422,29 +1419,29 @@ def render_import_panel() -> None:
     """「从文件导入」页签：解析 → 预演 OD 配对 → 登记场景 → 立刻可跑。"""
     st.markdown("**从文件导入**")
     if scene_import is None:
-        st.error(f"导入模块不可用：{_IMPORT_MODULE_ERROR}")
+        st.error("导入功能暂不可用，请刷新页面重试。")
         return
 
     st.caption(
-        "支持三种输入：① `.net.xml` + `.rou.xml`（可选 `.sumocfg`）　"
-        "② 只有 `.net.xml`（进出口按几何推断）　"
-        "③ 一份 CSV 需求表（`from_edge,to_edge,vehs_per_hour` 或 `from_edge,to_edge,vph`）"
+        "支持三种输入：① `.net.xml` + `.rou.xml`，可选 `.sumocfg`；"
+        "② 只有 `.net.xml`，进出口按几何推断；"
+        "③ 一份 CSV 需求表，字段为 `from_edge,to_edge,vehs_per_hour` 或 `from_edge,to_edge,vph`"
     )
     files = st.file_uploader(
         "选择文件", type=["xml", "csv", "tsv", "sumocfg"],
         accept_multiple_files=True, key="wb_import_files",
     )
     if not files:
-        st.info("上传后会先解析、再用 duarouter 试算 OD 连通性；通过才允许登记为场景。")
+        st.info("上传后会先解析并校验需求连通性，通过后才登记为场景。")
         return
 
     upload_dir, by_kind = _stash_uploads(files)
-    st.caption(f"已落盘：`{upload_dir.relative_to(PROJECT_ROOT).as_posix()}`")
+    st.caption(f"文件已保存：`{upload_dir.relative_to(PROJECT_ROOT).as_posix()}`")
 
     nets = by_kind.get("net") or []
     if len(nets) != 1:
-        st.error("必须上传且只上传一个 `.net.xml` 路网文件"
-                 + (f"（收到 {len(nets)} 个）" if nets else "（没收到）"))
+        st.error("必须且只能上传一个 `.net.xml` 路网文件"
+                 + (f"，当前收到 {len(nets)} 个" if nets else "，当前未收到"))
         return
     net = nets[0]
     routes = (by_kind.get("routes") or [None])[0]
@@ -1524,7 +1521,7 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
         return
 
     try:
-        with st.spinner("正在试算实际会走的需求路径…（大路网可能要等一两分钟）"):
+        with st.spinner("正在试算需求路径，大路网可能需要一两分钟…"):
             ok, pairs, msg = scene_import.verify_od_pairs(net, built["scene"], vph, duration, 42)
     except Exception as exc:  # 兜底：任何意外都不能留下一个登记了却跑不动的场景
         scene_import.unregister(scene_id)
@@ -1532,7 +1529,7 @@ def _run_import(net, routes, csv_file, cfg_file, upload_dir, info, name, vph, du
         return
     if not ok:
         scene_import.unregister(scene_id)
-        st.error("duarouter 试算失败，已撤销登记（这个场景跑不起来，不能留在列表里）。"
+        st.error("路径试算失败，已撤销该场景的登记。"
                  "\n\n" + msg[:1200])
         return
 
@@ -1558,8 +1555,8 @@ def render_workbench_sidebar() -> None:
         if type(exc).__name__ in {"RerunException", "StopException"}:
             raise
         traceback.print_exc()
-        st.error(f"工作台加载失败：{type(exc).__name__}: {exc}")
-        st.caption("点浏览器刷新（F5）通常可恢复。若反复出现，请把这句话连同终端日志发给开发。")
+        st.error("工作台加载失败，请刷新页面重试。")
+        st.caption("刷新页面（F5）通常可恢复；若反复出现，请检查服务端日志。")
 
 
 def _render_workbench_sidebar() -> None:
@@ -1588,7 +1585,7 @@ def _render_workbench_sidebar() -> None:
 
     scenes = load_scene_index()
     if not scenes:
-        st.warning("没找到 scenes/index.json，场景清单为空。")
+        st.warning("未找到场景库配置，场景清单为空。")
         return
 
     labels = {scene_label(s): s["id"] for s in scenes}
@@ -1629,15 +1626,14 @@ def _render_workbench_sidebar() -> None:
         label_visibility="collapsed",
     )
     if engine == "t5":
-        st.caption("直接运行：按场景声明的进出口边生成需求 → 计算路径 → 调用 SUMO → 写出结果。"
-                   "不消耗大模型额度，指标口径与验收一致。")
+        st.caption("直接运行：按场景声明的进出口生成需求、计算路径并调用 SUMO，写出结果与轨迹。"
+                   "不调用大模型，指标计算与结果面板一致。")
         if run_hint:
             st.caption(run_hint)
     else:
         if not t5_ok and t5_reason:
             st.caption(f"该场景不能直跑：{t5_reason}")
-        st.caption("对话 Agent：把下面拼好的指令交给大模型规划，可做改路网 / 改信号等操作，"
-                   "但会消耗 API 额度。")
+        st.caption("对话 Agent：把指令交给大模型规划，可改路网 / 改信号，会调用模型服务。")
 
     # ---- 需求参数 ----
     st.markdown("**③ 需求参数**")
@@ -1743,8 +1739,7 @@ def _render_workbench_sidebar() -> None:
             st.caption("会把选中的策略挂进本次运行配置；"
                        "点「两条策略对比」时两条策略严格同需求、同种子。")
         else:
-            st.caption("对话加载预设场景时会自动挂场景默认策略（actuated 优先），"
-                       "策略来源会写进结果面板的 meta；这里的选择只影响 T5 直跑。")
+            st.caption("对话模式使用场景默认策略；此处选择仅对直接运行生效。")
     else:
         st.caption("该场景未登记可选策略。")
 
@@ -1761,19 +1756,17 @@ def _render_workbench_sidebar() -> None:
                           help="一次跑完场景声明的全部策略并产出 compare.json" if can_compare
                           else "该场景声明的策略少于 2 个，无法对比"):
             execute_t5_run(scene_id, scene, params, strategy, compare=True)
-        st.caption("结果出现在主区「本次运行结果」，与顶部指标卡、导出区共用同一份 result.json。")
+        st.caption("结果显示在主区「本次运行结果」，与指标卡、导出区使用同一份结果文件。")
 
         st.divider()
         st.markdown("**多轮流量扫描**")
-        st.text_input("流量点（空格分隔，至少两个）", value="300 600 900",
+        st.text_input("流量点 · 空格分隔，至少两个", value="300 600 900",
                       key="wb_series_vph_list")
         if st.button("▶ 多轮流量扫描", use_container_width=True,
                      key=f"wb_series_run_{scene_id}",
-                     help="逐点跑 T5（同需求、同时长、同种子），汇总为 series.json；"
-                          "趋势结论由规则生成，不调模型"):
+                     help="逐点运行同一实验条件，汇总为多轮结果；趋势结论由规则生成"):
             execute_series_run(scene_id, params, strategy)
-        st.caption("结果出现在主区「多轮实验」面板；曲线与结论读 series.json，"
-                   "逐点产物在 runs/series_*/ 下可逐点回放。")
+        st.caption("结果显示在主区「多轮实验」面板，每个流量点的产物均可单独回放。")
     else:
         # ---- 生成指令（对话链路）----
         st.markdown("**⑤ 生成指令**")
@@ -1804,8 +1797,7 @@ def _render_workbench_sidebar() -> None:
                 if ln.startswith("  ") or "❌" in ln:
                     issues.append(("warn" if "⚠️" in ln else "error", ln.strip()))
         elif checker is not None:
-            st.caption("该场景的文件名不符合一组校验脚本的约定（single.sumocfg / single.net.xml / "
-                       "single.rou.xml），本次只跑内置静态检查（文件存在性 / 边 id / 参数范围）。")
+            st.caption("该场景的文件命名不符合标准格式，本次使用内置静态校验。")
 
         errors = [m for lv, m in issues if lv == "error"]
         warns = [m for lv, m in issues if lv == "warn"]
@@ -1816,14 +1808,14 @@ def _render_workbench_sidebar() -> None:
         else:
             st.success("校验完美通过")
         if find_check_scene() is None:
-            st.caption("未找到一组的 check_scene.py，本次使用内置静态检查（文件存在性 / 边 id / 参数范围）。")
+            st.caption("未找到外部校验脚本，本次使用内置静态校验。")
 
     # ---- 导出 ----
     st.markdown("**⑥ 导出结果**")
     artifacts = _run_artifacts()
     settings = _settings_payload(st.session_state)
     if not artifacts:
-        st.caption("runs/session_chat 下还没有产物，先跑一次仿真。")
+        st.caption("尚无运行产物，请先运行一次仿真。")
     else:
         choice = st.selectbox("选择要导出的文件", list(artifacts), key="wb_export_pick")
         st.download_button(
@@ -1833,7 +1825,7 @@ def _render_workbench_sidebar() -> None:
             use_container_width=True,
         )
         st.download_button(
-            "打包下载（产物 + config.json）",
+            "打包下载全部产物",
             data=_zip_all(artifacts, settings),
             file_name=f"chatsumo_{scene_id}.zip",
             mime="application/zip",
@@ -1848,13 +1840,12 @@ def _render_workbench_sidebar() -> None:
     )
 
     # ---- 历史运行对比导出（P1-1）----
-    with st.expander("历史运行对比导出（扫描 runs/）"):
+    with st.expander("历史运行对比导出"):
         history = _history_rows()
         if not history:
-            st.caption("runs/ 下还没有 result.json，先跑一次仿真。")
+            st.caption("暂无历史运行记录，请先运行一次仿真。")
         else:
-            st.caption(f"共 {len(history)} 次运行（含 compare/ 子目录），按结束时间倒序。"
-                       "换策略/换参数跑几次再来导，就能拿到一张总表。")
+            st.caption(f"共 {len(history)} 次运行，按结束时间倒序，可导出为一张汇总表。")
             view_cols = ["scene", "strategy", "vph", "duration_s", "seed", "mean_speed_ms",
                          "avg_waiting_time_s", "avg_travel_time_s", "completion_rate", "finished_at"]
             st.dataframe(
@@ -1870,8 +1861,8 @@ def _render_workbench_sidebar() -> None:
             )
 
     # ---- 坏样本自测 ----
-    with st.expander("用坏样本测错误提示"):
-        uploaded = st.file_uploader("上传 .rou.xml 检验报错", type=["xml"], key="wb_bad_upload")
+    with st.expander("车流文件校验"):
+        uploaded = st.file_uploader("上传 .rou.xml 检查引用边", type=["xml"], key="wb_bad_upload")
         if uploaded is not None:
             tmp_dir = PROJECT_ROOT / "runs" / "_upload_check"
             tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -1884,7 +1875,7 @@ def _render_workbench_sidebar() -> None:
                 st.error("车流引用了路网中不存在的边：" + "、".join(sorted(missing)[:5]))
             else:
                 st.success("边 id 全部有效")
-            st.caption(f"已保存到 {tmp_path}")
+            st.caption("校验完成")
 
 
 # --------------------------------------------------------------------------
@@ -1959,7 +1950,7 @@ def _live_control(action: str, timeout: float = 30.0) -> tuple[bool, str]:
     # 旧版 server 没有 stop 等动作时的兜底提示
     hint = ""
     if action == "stop":
-        hint = "（若提示 Unknown control action，说明本地回放服务是旧版，需要更新服务文件）"
+        hint = "（服务版本过旧时可能不支持该操作）"
     return False, f"{action} 失败：{resp.text[:160]}{hint}"
 
 
@@ -1975,10 +1966,10 @@ def _live_switch_scene(scene_id: str, timeout: float = 30.0) -> tuple[bool, str]
         except ValueError:
             return False, "切场景返回的不是 JSON"
         if data.get("ok"):
-            return True, f"地图场景已切换为 {scene_id}（状态 ready）"
+            return True, f"地图场景已切换为 {scene_id}"
         return False, f"切场景失败：{data.get('error') or data}"
     return False, (f"切场景失败（HTTP {resp.status_code}）。"
-                   "本地回放服务可能是旧版，需要支持 /api/scene?scene=<id> 的新版。")
+                   "请确认回放服务为最新版本。")
 
 
 def _live_reload(run_dir: Path, timeout: float = 120.0) -> tuple[bool, str]:
@@ -2083,23 +2074,23 @@ def render_live_map_panel() -> None:
         if type(exc).__name__ in {"RerunException", "StopException"}:
             raise
         traceback.print_exc()
-        st.warning(f"实时图层暂时不可用：{type(exc).__name__}: {exc}（指标运行不受影响）")
+        st.warning("实时图层暂时不可用，指标运行不受影响。")
 
 
 def _render_live_map_panel() -> None:
     """把 T3 的 Canvas 地图嵌进工作台，并提供启动/暂停/继续/停止。"""
     state = _live_state()
 
-    with st.expander("实时车辆与信号（同源回放）", expanded=True):
+    with st.expander("实时车辆与信号", expanded=True):
         if state is None:
-            st.warning("地图服务未启动。两种起法（推荐第一种）：\n\n"
-                       "**同源回放**（画面与指标出自同一次仿真）\n\n"
+            st.warning("地图服务尚未启动。请按下列方式启动服务：\n\n"
+                       "**同源回放** · 画面与指标出自同一次仿真\n\n"
                        "1. 先跑一次仿真：`.venv\\Scripts\\python.exe -m t5.service "
                        "--scene single_tls --vph 600 --duration 600`\n"
                        "2. 起回放服务：`.venv\\Scripts\\python.exe t3_replay_server.py`\n\n"
-                       "**独立实时仿真**（地图自己起 SUMO，与指标不是同一次）\n\n"
+                       "**独立实时仿真** · 地图单独运行，与指标不同源\n\n"
                        "`.venv\\Scripts\\python.exe t3_live_server.py --loop`\n\n"
-                       "最后双击 `start_t3_map.bat`（或 `cd frontend/t3-map && npm run dev`），刷新本页。")
+                       "最后运行 `start_t3_map.bat` 并刷新本页。")
             return
 
         replay = _live_replay_info()
@@ -2114,14 +2105,12 @@ def _render_live_map_panel() -> None:
             same_speed = replay.get("metrics_mean_speed_ms")
             same_veh = replay.get("metrics_vehicles_inserted")
             st.success(
-                f"同源回放：画面来自 `{Path(str(replay.get('run_dir', ''))).name}` 这一次运行，"
-                f"指标也读同一目录的 result.json——平均速度 {same_speed} m/s、"
-                f"发车 {same_veh} 辆。两者不可能是两个数。"
+                f"同源回放：画面与指标来自同一次仿真运行 "
+                f"（平均速度 {same_speed} m/s、发车 {same_veh} 辆）。"
             )
         else:
-            st.info("独立实时仿真：地图自己起了一个 SUMO 跑场景自带需求，"
-                    "与上方指标不是同一次运行（数字可能对不上）。"
-                    "要同源请改用 `t3_replay_server.py`。")
+            st.info("独立实时仿真：地图单独运行，与上方指标不同源，数值可能不一致。"
+                    "建议使用同源回放。")
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("状态", status_cn)
@@ -2141,10 +2130,9 @@ def _render_live_map_panel() -> None:
         )
         if is_replay:
             if sel_scene and live_scene and live_scene != sel_scene:
-                st.warning(f"回放的是 `{live_scene}`，你选的是 `{sel_scene}`。"
-                           "点下面这个按钮一条龙切过去：先按该场景的默认条件跑一次，"
-                           "再把回放数据源换成这次运行的产物——画面与指标仍然同源。")
-                if st.button(f"切到 {sel_scene}（重跑 + 重载回放）",
+                st.warning(f"回放的是 `{live_scene}`，当前选择的是 `{sel_scene}`。"
+                           "点击下方按钮可按所选场景重新运行并切换回放。")
+                if st.button(f"切到 {sel_scene} 并重跑",
                              key="live_apply_scene", type="primary",
                              use_container_width=True):
                     ok, msg = apply_scene_to_replay(sel_scene)
@@ -2152,7 +2140,7 @@ def _render_live_map_panel() -> None:
                     st.session_state["live_ok"] = ok
                     st.rerun()
         elif unsupported:
-            st.info(f"地图端没有登记 `{sel_scene}`（地图支持列表来自场景库）。指标运行不受影响。")
+            st.info(f"地图暂不支持场景 `{sel_scene}`，指标运行不受影响。")
         elif sel_scene and live_scene and live_scene != sel_scene:
             st.warning(f"地图当前运行 `{live_scene}`，与你选的 `{sel_scene}` 不一致——"
                        "点「▶ 启动」会自动切到你所选场景。")
@@ -2195,8 +2183,7 @@ def _render_live_map_panel() -> None:
             (st.toast if ok else st.error)(msg)
             st.rerun()
         if server_dead:
-            st.warning("⏹ 仿真已停止：SUMO 进程已退出，且服务端**不支持热重启**。"
-                       "要再次观看实时画面，请重新运行 `t3_live_server.py --loop` 后刷新本页。")
+            st.warning("仿真已停止。重新启动服务后刷新本页，即可再次观看实时画面。")
         if b5.button("刷新状态", key="live_refresh", use_container_width=True):
             st.rerun()
         if b6.button("重载回放", key="live_reload", use_container_width=True,
@@ -2215,11 +2202,8 @@ def _render_live_map_panel() -> None:
             iframe(MAP_URL, height=760)
             c_full, c_note = st.columns([1, 3])
             if c_full.link_button("⛶ 全屏观看", MAP_URL, use_container_width=True,
-                                  help="在新标签页打开地图前端独占整页，按 F11 可铺满整个屏幕；"
-                                       "看完切回本标签页，回放不会中断"):
+                                  help="在新标签页全屏观看，回放不会中断"):
                 pass
-            c_note.caption(f"画面由地图前端自行轮询 {LIVE_BASE}/api/state，无需刷新本页；"
-                           f"地图地址 {MAP_URL}")
+            c_note.caption("画面自动刷新，无需手动重载本页。")
         else:
-            st.info(f"实时服务已在跑，但地图前端没启动（{MAP_URL} 无响应）。"
-                    "双击 `start_t3_map.bat` 或执行 `cd frontend/t3-map && npm run dev`。")
+            st.info("实时服务已就绪，地图前端尚未启动。运行 `start_t3_map.bat` 后刷新本页。")

@@ -5,10 +5,18 @@ export interface LaneGeometry {
   length_m: number;
 }
 
+export interface JunctionGeometry {
+  id: string;
+  x: number;
+  y: number;
+}
+
 export interface SceneGeometry {
   lane_count: number;
   lanes: Record<string, LaneGeometry>;
   traffic_light_ids: string[];
+  /** 路口中心，供斑马线 / 停止线 / 信号灯落点使用；旧版服务可能不带。 */
+  junctions?: JunctionGeometry[];
   bounds: {
     min_x: number;
     min_y: number;
