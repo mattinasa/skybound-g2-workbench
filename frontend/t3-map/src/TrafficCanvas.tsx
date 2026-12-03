@@ -85,9 +85,17 @@ function drawBlocks(context: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 /**
- * 一个方向的人行横道：4 条粗白条横跨整条路面、沿车流方向排开，
- * 外侧再画 1 条细停止线。白条明显比停止线宽，避免把斑马线
- * 画成一排间距极小的细线（看起来像 5+1 条停止线）。
+ * 一个进口道的人行横道 + 停止线，位置按真实米数换算，与 SUMO 停车点对齐。
+ *
+ * 数据依据（demo/compare/actuated 的 net + fcd 实测）：
+ * - 路口 A0 在 (200,200)，每条进口道 lane 末端距中心 10.4 m；
+ * - 红灯停车时车头在距中心 11.4 m（直线 12.4 m），即车头压在停止线处。
+ * 故停止线画在 11.4 m。之前用 lanePx 的像素倍数（≈24 m）定位，
+ * 比真实停止线远了一倍多，看起来像「车开过停止线停在路口中间」。
+ *
+ * 条纹方向依 GB 5768.3-2009 §4.9：人行横道整体与道路中心线垂直，
+ * 但「其条纹应与道路中心线平行」——每条白条顺车流方向（dx,dy），
+ * 多条白条沿横跨路面方向（nx,ny）并排。之前画反了。
  */
 function drawCrosswalk(
   context: CanvasRenderingContext2D,
@@ -95,35 +103,44 @@ function drawCrosswalk(
   cy: number,
   dx: number,
   dy: number,
+  scale: number,
   lanePx: number,
 ) {
   const nx = -dy;
   const ny = dx;
-  const arm = lanePx * 2.4; // 起于路口之外，避开路口内部连接段
-  const halfSpan = lanePx * 1.05; // 恰好横跨路面，两端不超出路缘
-  const stripe = Math.max(3, lanePx * 0.34);
-  const gap = stripe * 0.85;
-  const pitch = stripe + gap;
-  const count = 4;
-  const baseX = cx + dx * arm;
-  const baseY = cy + dy * arm;
+  const meters = (value: number) => value * scale;
+
+  // 停止线：车头停车位置，距路口中心 11.4 m
+  const stop = meters(11.4);
+  // 人行横道在停止线外侧（远离路口），纵深 4 m；条纹顺着车流铺开
+  const crossNear = meters(12.0);
+  const stripeLen = Math.max(10, meters(4)); // 沿车流方向：白条长边
+  const stripeW = Math.max(3, meters(0.5)); // 横跨方向：单条白条宽度
+  const gap = Math.max(3, meters(0.6));
+  const pitch = stripeW + gap;
+  const halfSpan = lanePx * 1.05; // 横跨路面宽度，两端不超出路缘
+  const count = Math.max(3, Math.floor((halfSpan * 2) / pitch));
+
   context.save();
   context.lineCap = "butt";
   context.strokeStyle = COLORS.crosswalk;
-  context.lineWidth = stripe;
+  context.lineWidth = stripeW;
   for (let i = 0; i < count; i += 1) {
-    const off = i * pitch;
+    // off 沿横跨路面方向排开；每条白条沿车流方向延伸 stripeLen
+    const off = (i - (count - 1) / 2) * pitch;
+    const sx = cx + nx * off;
+    const sy = cy + ny * off;
     context.beginPath();
-    context.moveTo(baseX + dx * off - nx * halfSpan, baseY + dy * off - ny * halfSpan);
-    context.lineTo(baseX + dx * off + nx * halfSpan, baseY + dy * off + ny * halfSpan);
+    context.moveTo(sx + dx * crossNear, sy + dy * crossNear);
+    context.lineTo(sx + dx * (crossNear + stripeLen), sy + dy * (crossNear + stripeLen));
     context.stroke();
   }
-  const stop = count * pitch + gap * 0.4;
+  // 停止线：横跨整条路面的一条细白线，恰在车头停车处
   context.strokeStyle = "rgba(247, 250, 245, 0.9)";
   context.lineWidth = 2;
   context.beginPath();
-  context.moveTo(baseX + dx * stop - nx * halfSpan, baseY + dy * stop - ny * halfSpan);
-  context.lineTo(baseX + dx * stop + nx * halfSpan, baseY + dy * stop + ny * halfSpan);
+  context.moveTo(cx + dx * stop - nx * halfSpan, cy + dy * stop - ny * halfSpan);
+  context.lineTo(cx + dx * stop + nx * halfSpan, cy + dy * stop + ny * halfSpan);
   context.stroke();
   context.restore();
 }
@@ -174,16 +191,20 @@ function drawVehicle(
   transform: Transform,
   selected: boolean,
 ) {
-  const x = transform.x(vehicle.x);
-  const y = transform.y(vehicle.y);
+  // SUMO 的 (x,y) 是前保险杠中心（TraCI getPosition 官方定义），不是车身中心。
+  // 红灯排队时车头正好压在停止线上；若把车身中心放在该点，车会看起来越过停止线
+  // 半个车身、停在路口里。因此先把车身中心沿航向反方向回退半个车长。
+  const heading = ((vehicle.angle_deg - 90) * Math.PI) / 180;
   const length = 15;
   const width = 8;
+  const x = transform.x(vehicle.x) - (Math.cos(heading) * length) / 2;
+  const y = transform.y(vehicle.y) - (Math.sin(heading) * length) / 2;
   context.save();
   context.translate(x, y);
   // SUMO 的 angle 以正北(＋y)为 0、顺时针递增（由 FCD 逐帧位移实测）。
   // 画布 y 轴向下且车头画在局部 +x，故需先 -90° 才能把车头对齐实际航向：
   // 0=北→车头朝上，90=东→朝右，180=南→朝下，270=西→朝左。
-  context.rotate(((vehicle.angle_deg - 90) * Math.PI) / 180);
+  context.rotate(heading);
 
   context.shadowColor = "rgba(24, 48, 38, 0.35)";
   context.shadowBlur = 4;
@@ -400,7 +421,7 @@ export default function TrafficCanvas({
         [0, 1],
         [0, -1],
       ] as const) {
-        drawCrosswalk(context, cx, cy, dx, dy, lanePx);
+        drawCrosswalk(context, cx, cy, dx, dy, transform.scale, lanePx);
       }
     }
 
