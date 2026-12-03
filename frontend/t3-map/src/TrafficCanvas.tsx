@@ -22,7 +22,6 @@ const COLORS = {
   curb: "#b6c8bd",
   asphalt: "#6f817a",
   laneMark: "#e3ece1",
-  crosswalk: "#f7faf5",
   signalBox: "#f4f7f1",
   signalBorder: "#3d5a52",
 };
@@ -51,7 +50,7 @@ function createTransform(
   };
 }
 
-/** 标准车道 3.2 m，按显示比例适度放大；小画布里也要能分辨车身与斑马线。 */
+/** 标准车道 3.2 m，按显示比例适度放大；小画布里也要能分辨车身与标线。 */
 function lanePixelWidth(scale: number): number {
   return Math.max(8, Math.min(18, 3.2 * scale * 4));
 }
@@ -85,19 +84,18 @@ function drawBlocks(context: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 /**
- * 一个进口道的人行横道 + 停止线，位置按真实米数换算，与 SUMO 停车点对齐。
+ * 一个进口道的停止线，位置按 FCD 实测的真实停车点换算。
  *
- * 数据依据（demo/compare/actuated 的 net + fcd 实测）：
- * - 路口 A0 在 (200,200)，每条进口道 lane 末端距中心 10.4 m；
- * - 红灯停车时车头在距中心 11.4 m（直线 12.4 m），即车头压在停止线处。
- * 故停止线画在 11.4 m。之前用 lanePx 的像素倍数（≈24 m）定位，
- * 比真实停止线远了一倍多，看起来像「车开过停止线停在路口中间」。
+ * 数据依据（demo/compare/actuated 的 fcd）：红灯静止车头全部精确停在
+ * 沿进口道轴向距路口中心 11.4 m（125 个样本、四个进口道一致，波动 ±0.03 m，
+ * 直线距离 12.4 m 是把车道横向偏移算进去的结果）。FCD 坐标是前保险杠中心，
+ * 故停止线画在 meters(11.4)，红灯时车头正好压在停止线上。
  *
- * 条纹方向依 GB 5768.3-2009 §4.9：人行横道整体与道路中心线垂直，
- * 但「其条纹应与道路中心线平行」——每条白条顺车流方向（dx,dy），
- * 多条白条沿横跨路面方向（nx,ny）并排。之前画反了。
+ * 本场景是纯机动车仿真（FCD/tripinfo 无行人数据），不绘制人行横道：
+ * 斑马线只是装饰、不参与仿真，且会在路口交叉区堆成网格、两端接不到路缘，
+ * 与停止线位置也冲突。停止线横跨整条进口道，两端压到路缘。
  */
-function drawCrosswalk(
+function drawStopLine(
   context: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -110,32 +108,14 @@ function drawCrosswalk(
   const ny = dx;
   const meters = (value: number) => value * scale;
 
-  // 停止线：车头停车位置，距路口中心 11.4 m
+  // 红灯车头停车位置（FCD 实测），沿进口道轴向距中心 11.4 m
   const stop = meters(11.4);
-  // 人行横道在停止线外侧（远离路口），纵深 4 m；条纹顺着车流铺开
-  const crossNear = meters(12.0);
-  const stripeLen = Math.max(10, meters(4)); // 沿车流方向：白条长边
-  const stripeW = Math.max(3, meters(0.5)); // 横跨方向：单条白条宽度
-  const gap = Math.max(3, meters(0.6));
-  const pitch = stripeW + gap;
-  const halfSpan = lanePx * 1.05; // 横跨路面宽度，两端不超出路缘
-  const count = Math.max(3, Math.floor((halfSpan * 2) / pitch));
+  // 横跨整个进口道：4 车道中心跨距 4.8 m（半）+ 单车道显示宽度的一半，
+  // 两端正好压到路缘；不能用被 clamp 的 lanePx 单独当半宽。
+  const halfSpan = meters(4.6) + lanePx / 2;
 
   context.save();
   context.lineCap = "butt";
-  context.strokeStyle = COLORS.crosswalk;
-  context.lineWidth = stripeW;
-  for (let i = 0; i < count; i += 1) {
-    // off 沿横跨路面方向排开；每条白条沿车流方向延伸 stripeLen
-    const off = (i - (count - 1) / 2) * pitch;
-    const sx = cx + nx * off;
-    const sy = cy + ny * off;
-    context.beginPath();
-    context.moveTo(sx + dx * crossNear, sy + dy * crossNear);
-    context.lineTo(sx + dx * (crossNear + stripeLen), sy + dy * (crossNear + stripeLen));
-    context.stroke();
-  }
-  // 停止线：横跨整条路面的一条细白线，恰在车头停车处
   context.strokeStyle = "rgba(247, 250, 245, 0.9)";
   context.lineWidth = 2;
   context.beginPath();
@@ -320,7 +300,7 @@ function roadCenterLines(lanes: SceneGeometry["lanes"]): Point[][] {
   return lines;
 }
 
-/** 只取路网内部的路口：边界节点不画斑马线，避免四周出现半截条纹。 */
+/** 只取路网内部的路口：边界节点不画停止线，避免四周出现半截标线。 */
 function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
   const b = scene.bounds;
   const spanX = Math.max(1, b.max_x - b.min_x);
@@ -410,7 +390,7 @@ export default function TrafficCanvas({
     }
     context.setLineDash([]);
 
-    // 4) 路口斑马线 + 停止线
+    // 4) 路口停止线（纯机动车场景，不画人行横道）
     const centers = innerJunctions(scene).slice(0, 16);
     for (const j of centers) {
       const cx = transform.x(j.x);
@@ -421,7 +401,7 @@ export default function TrafficCanvas({
         [0, 1],
         [0, -1],
       ] as const) {
-        drawCrosswalk(context, cx, cy, dx, dy, transform.scale, lanePx);
+        drawStopLine(context, cx, cy, dx, dy, transform.scale, lanePx);
       }
     }
 
