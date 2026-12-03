@@ -84,7 +84,11 @@ function drawBlocks(context: CanvasRenderingContext2D, w: number, h: number) {
   }
 }
 
-/** 一个进口道的斑马线：白色短条沿车流方向排开，末端补一条停止线。 */
+/**
+ * 一个方向的人行横道：4 条粗白条横跨整条路面、沿车流方向排开，
+ * 外侧再画 1 条细停止线。白条明显比停止线宽，避免把斑马线
+ * 画成一排间距极小的细线（看起来像 5+1 条停止线）。
+ */
 function drawCrosswalk(
   context: CanvasRenderingContext2D,
   cx: number,
@@ -95,27 +99,31 @@ function drawCrosswalk(
 ) {
   const nx = -dy;
   const ny = dx;
-  const arm = lanePx * 1.35;
-  const half = lanePx * 0.85;
+  const arm = lanePx * 2.4; // 起于路口之外，避开路口内部连接段
+  const halfSpan = lanePx * 1.05; // 恰好横跨路面，两端不超出路缘
+  const stripe = Math.max(3, lanePx * 0.34);
+  const gap = stripe * 0.85;
+  const pitch = stripe + gap;
+  const count = 4;
   const baseX = cx + dx * arm;
   const baseY = cy + dy * arm;
   context.save();
   context.lineCap = "butt";
   context.strokeStyle = COLORS.crosswalk;
-  context.lineWidth = 2.3;
-  for (let i = 0; i < 5; i += 1) {
-    const off = i * 3.6;
+  context.lineWidth = stripe;
+  for (let i = 0; i < count; i += 1) {
+    const off = i * pitch;
     context.beginPath();
-    context.moveTo(baseX + dx * off - nx * half, baseY + dy * off - ny * half);
-    context.lineTo(baseX + dx * off + nx * half, baseY + dy * off + ny * half);
+    context.moveTo(baseX + dx * off - nx * halfSpan, baseY + dy * off - ny * halfSpan);
+    context.lineTo(baseX + dx * off + nx * halfSpan, baseY + dy * off + ny * halfSpan);
     context.stroke();
   }
-  const stop = 5 * 3.6 + 3;
-  context.strokeStyle = "rgba(247, 250, 245, 0.85)";
+  const stop = count * pitch + gap * 0.4;
+  context.strokeStyle = "rgba(247, 250, 245, 0.9)";
   context.lineWidth = 2;
   context.beginPath();
-  context.moveTo(baseX + dx * stop - nx * half, baseY + dy * stop - ny * half);
-  context.lineTo(baseX + dx * stop + nx * half, baseY + dy * stop + ny * half);
+  context.moveTo(baseX + dx * stop - nx * halfSpan, baseY + dy * stop - ny * halfSpan);
+  context.lineTo(baseX + dx * stop + nx * halfSpan, baseY + dy * stop + ny * halfSpan);
   context.stroke();
   context.restore();
 }
@@ -172,7 +180,10 @@ function drawVehicle(
   const width = 8;
   context.save();
   context.translate(x, y);
-  context.rotate((-vehicle.angle_deg * Math.PI) / 180);
+  // SUMO 的 angle 以正北(＋y)为 0、顺时针递增（由 FCD 逐帧位移实测）。
+  // 画布 y 轴向下且车头画在局部 +x，故需先 -90° 才能把车头对齐实际航向：
+  // 0=北→车头朝上，90=东→朝右，180=南→朝下，270=西→朝左。
+  context.rotate(((vehicle.angle_deg - 90) * Math.PI) / 180);
 
   context.shadowColor = "rgba(24, 48, 38, 0.35)";
   context.shadowBlur = 4;
@@ -209,6 +220,83 @@ function drawVehicle(
     context.stroke();
   }
   context.restore();
+}
+
+/**
+ * 每条道路只画 1 条中央虚线（分隔对向车流）。
+ * 单路口的一条臂含「进口 + 出口」两条 edge、每条 edge 2 车道，
+ * 若按车道或按 edge 画线，一条路就会出现 2～4 条虚线。
+ * 这里把外部车道按走向 + 垂直坐标聚类，一簇就是一条完整道路，
+ * 取簇内车道横向坐标的平均值作为路中线：正好落在对向车流之间的空隙，
+ * 车不会压线，且条数与方案讨论稿的示意一致（一条路一条虚线）。
+ */
+function roadCenterLines(lanes: SceneGeometry["lanes"]): Point[][] {
+  interface Entry {
+    value: number;
+    points: Point[];
+  }
+  const horizontal: Entry[] = [];
+  const vertical: Entry[] = [];
+  for (const [id, lane] of Object.entries(lanes)) {
+    if (id.startsWith(":")) continue; // 路口内部连接段不画
+    const shape = lane.shape;
+    if (shape.length < 2) continue;
+    const first = shape[0];
+    const last = shape[shape.length - 1];
+    const isHorizontal =
+      Math.abs(last[0] - first[0]) >= Math.abs(last[1] - first[1]);
+    let sum = 0;
+    for (const p of shape) sum += isHorizontal ? p[1] : p[0];
+    (isHorizontal ? horizontal : vertical).push({
+      value: sum / shape.length,
+      points: shape,
+    });
+  }
+
+  const lines: Point[][] = [];
+  const groups = [
+    { entries: horizontal, isHorizontal: true },
+    { entries: vertical, isHorizontal: false },
+  ];
+  for (const group of groups) {
+    const sorted = [...group.entries].sort((a, b) => a.value - b.value);
+    let minStep = Infinity;
+    for (let i = 1; i < sorted.length; i += 1) {
+      const step = sorted[i].value - sorted[i - 1].value;
+      if (step > 1e-6 && step < minStep) minStep = step;
+    }
+    if (!Number.isFinite(minStep)) minStep = 3.2;
+    const tolerance = Math.max(minStep * 2.2, 0.5);
+
+    let cluster: Entry[] = [];
+    const flush = () => {
+      if (!cluster.length) return;
+      const pts = cluster.flatMap((entry) => entry.points);
+      if (group.isHorizontal) {
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        const y = ys.reduce((s, v) => s + v, 0) / ys.length;
+        lines.push([[Math.min(...xs), y], [Math.max(...xs), y]]);
+      } else {
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
+        const x = xs.reduce((s, v) => s + v, 0) / xs.length;
+        lines.push([[x, Math.min(...ys)], [x, Math.max(...ys)]]);
+      }
+      cluster = [];
+    };
+    for (const entry of sorted) {
+      if (
+        cluster.length &&
+        entry.value - cluster[cluster.length - 1].value > tolerance
+      ) {
+        flush();
+      }
+      cluster.push(entry);
+    }
+    flush();
+  }
+  return lines;
 }
 
 /** 只取路网内部的路口：边界节点不画斑马线，避免四周出现半截条纹。 */
@@ -275,7 +363,7 @@ export default function TrafficCanvas({
     frameRef.current.transform = transform;
     const lanePx = lanePixelWidth(transform.scale);
     const allLanes = Object.entries(scene.lanes);
-    const outerLanes = allLanes.filter(([id]) => !id.startsWith(":"));
+    const centerLines = roadCenterLines(scene.lanes);
 
     // 1) 路缘：所有车道外扩一圈，相邻车道合并成连续路面
     context.strokeStyle = COLORS.curb;
@@ -291,12 +379,12 @@ export default function TrafficCanvas({
       tracePath(context, lane.shape, transform);
       context.stroke();
     }
-    // 3) 车道分隔虚线
+    // 3) 道路中央虚线：每条道路一条，分隔对向车流
     context.strokeStyle = COLORS.laneMark;
-    context.lineWidth = 1.1;
-    context.setLineDash([8, 8]);
-    for (const [, lane] of outerLanes) {
-      tracePath(context, lane.shape, transform);
+    context.lineWidth = 1.2;
+    context.setLineDash([10, 10]);
+    for (const line of centerLines) {
+      tracePath(context, line, transform);
       context.stroke();
     }
     context.setLineDash([]);
