@@ -236,6 +236,7 @@ export default function App() {
               state={state}
               selectedVehicleId={selectedVehicleId}
               onSelectVehicle={setSelectedVehicleId}
+              focusRadius={DEMO_MODE ? 60 : undefined}
             />
             {!backendOnline && (
               <div className="offline-overlay">

@@ -6,6 +6,9 @@ interface Props {
   state: SimulationState;
   selectedVehicleId: string | null;
   onSelectVehicle: (vehicleId: string | null) => void;
+  /** 演示模式聚焦路口的半径(米)：小尺寸 iframe 里只看路口附近，车与车道才看得清。
+   *  不传则显示整张路网(工作台全图模式)。 */
+  focusRadius?: number;
 }
 
 interface Transform {
@@ -32,9 +35,24 @@ function createTransform(
   scene: SceneGeometry,
   width: number,
   height: number,
+  focusRadius?: number,
 ): Transform {
   const margin = 42;
-  const bounds = scene.bounds;
+  const full = scene.bounds;
+  // 演示模式：以路口(路网中心)为焦点，只显示 ±focusRadius 的范围。
+  // 400m 路网塞进 430px iframe 时车道只有约 2.8px，车画不开、并排车会重叠；
+  // 聚焦 ±60m 后车道间距拉到约 11px，车按真实比例画也不重叠。
+  let bounds = full;
+  if (focusRadius && focusRadius > 0) {
+    const cx = (full.min_x + full.max_x) / 2;
+    const cy = (full.min_y + full.max_y) / 2;
+    bounds = {
+      min_x: cx - focusRadius,
+      max_x: cx + focusRadius,
+      min_y: cy - focusRadius,
+      max_y: cy + focusRadius,
+    };
+  }
   const mapWidth = Math.max(1, bounds.max_x - bounds.min_x);
   const mapHeight = Math.max(1, bounds.max_y - bounds.min_y);
   const scale = Math.min(
@@ -52,7 +70,7 @@ function createTransform(
 
 /** 标准车道 3.2 m，按显示比例适度放大；小画布里也要能分辨车身与标线。 */
 function lanePixelWidth(scale: number): number {
-  return Math.max(8, Math.min(18, 3.2 * scale * 4));
+  return Math.max(8, Math.min(20, 3.2 * scale * 4));
 }
 
 function tracePath(
@@ -175,8 +193,11 @@ function drawVehicle(
   // 红灯排队时车头正好压在停止线上；若把车身中心放在该点，车会看起来越过停止线
   // 半个车身、停在路口里。因此先把车身中心沿航向反方向回退半个车长。
   const heading = ((vehicle.angle_deg - 90) * Math.PI) / 180;
-  const length = 15;
-  const width = 8;
+  // 车身按真实尺寸换算：SUMO 默认车长约 5m、宽约 1.8m（带最小可见尺寸保护）。
+  // 之前固定 15×8px 在 430px 画布相当于 17.4m×9.3m，比车道还宽，
+  // 导致两条相邻车道并排等红灯的车被画到重叠（固定配时 t=44 可见）。
+  const length = Math.max(4, 5 * transform.scale);
+  const width = Math.max(2, 1.8 * transform.scale);
   const x = transform.x(vehicle.x) - (Math.cos(heading) * length) / 2;
   const y = transform.y(vehicle.y) - (Math.sin(heading) * length) / 2;
   context.save();
@@ -300,6 +321,81 @@ function roadCenterLines(lanes: SceneGeometry["lanes"]): Point[][] {
   return lines;
 }
 
+/** 同向分道线：每条道路除中央线外，在相邻车道之间各画一条细虚线。
+ *
+ * 之前的地图只画 1 条中央线，每方向 2 条车道视觉上并成一条宽路——
+ * 看着像「双向二车道」，相邻车道并排等红灯的两车也显得叠在一起。
+ * 真实路网每方向 2 车道(195.2/198.4/201.6/204.8，间距 3.2m)，
+ * 故每条路应有 3 条线：中央 1 条(分隔对向) + 同向分道 2 条。
+ */
+function roadLaneDividers(lanes: SceneGeometry["lanes"]): Point[][] {
+  interface Entry {
+    value: number;
+    points: Point[];
+  }
+  const horizontal: Entry[] = [];
+  const vertical: Entry[] = [];
+  for (const [id, lane] of Object.entries(lanes)) {
+    if (id.startsWith(":") || lane.shape.length < 2) continue;
+    const first = lane.shape[0];
+    const last = lane.shape[lane.shape.length - 1];
+    const isHorizontal =
+      Math.abs(last[0] - first[0]) >= Math.abs(last[1] - first[1]);
+    let sum = 0;
+    for (const p of lane.shape) sum += isHorizontal ? p[1] : p[0];
+    (isHorizontal ? horizontal : vertical).push({
+      value: sum / lane.shape.length,
+      points: lane.shape,
+    });
+  }
+
+  const lines: Point[][] = [];
+  const groups = [
+    { entries: horizontal, isHorizontal: true },
+    { entries: vertical, isHorizontal: false },
+  ];
+  for (const group of groups) {
+    const sorted = [...group.entries].sort((a, b) => a.value - b.value);
+    let minStep = Infinity;
+    for (let i = 1; i < sorted.length; i += 1) {
+      const step = sorted[i].value - sorted[i - 1].value;
+      if (step > 1e-6 && step < minStep) minStep = step;
+    }
+    if (!Number.isFinite(minStep)) minStep = 3.2;
+    const tolerance = Math.max(minStep * 2.2, 0.5);
+
+    let cluster: Entry[] = [];
+    const flush = () => {
+      if (!cluster.length) return;
+      const pts = cluster.flatMap((entry) => entry.points);
+      const values = [...new Set(cluster.map((e) => Math.round(e.value * 100) / 100))]
+        .sort((a, b) => a - b);
+      const avg = values.reduce((s, v) => s + v, 0) / values.length;
+      // 相邻车道的中点即分道线位置；排除最接近中央的那条（那是中央线）
+      const mids = values
+        .slice(1)
+        .map((v, i) => (values[i] + v) / 2)
+        .filter((m) => Math.abs(m - avg) > 0.2);
+      if (group.isHorizontal) {
+        const xs = pts.map((p) => p[0]);
+        for (const y of mids) lines.push([[Math.min(...xs), y], [Math.max(...xs), y]]);
+      } else {
+        const ys = pts.map((p) => p[1]);
+        for (const x of mids) lines.push([[x, Math.min(...ys)], [x, Math.max(...ys)]]);
+      }
+      cluster = [];
+    };
+    for (const entry of sorted) {
+      if (cluster.length && entry.value - cluster[cluster.length - 1].value > tolerance) {
+        flush();
+      }
+      cluster.push(entry);
+    }
+    flush();
+  }
+  return lines;
+}
+
 /** 只取路网内部的路口：边界节点不画停止线，避免四周出现半截标线。 */
 function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
   const b = scene.bounds;
@@ -323,6 +419,7 @@ export default function TrafficCanvas({
   state,
   selectedVehicleId,
   onSelectVehicle,
+  focusRadius,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 520 });
@@ -360,11 +457,12 @@ export default function TrafficCanvas({
     context.fillRect(0, 0, size.width, size.height);
     drawBlocks(context, size.width, size.height);
 
-    const transform = createTransform(scene, size.width, size.height);
+    const transform = createTransform(scene, size.width, size.height, focusRadius);
     frameRef.current.transform = transform;
     const lanePx = lanePixelWidth(transform.scale);
     const allLanes = Object.entries(scene.lanes);
     const centerLines = roadCenterLines(scene.lanes);
+    const dividerLines = roadLaneDividers(scene.lanes);
 
     // 1) 路缘：所有车道外扩一圈，相邻车道合并成连续路面
     context.strokeStyle = COLORS.curb;
@@ -385,6 +483,15 @@ export default function TrafficCanvas({
     context.lineWidth = 1.2;
     context.setLineDash([10, 10]);
     for (const line of centerLines) {
+      tracePath(context, line, transform);
+      context.stroke();
+    }
+    // 3b) 同向分道线：比中央线更细更淡，把每方向的两条车道分开。
+    // 没有它时双向四车道看着像双向二车道，并排车也显得叠在一起。
+    context.strokeStyle = "rgba(227, 236, 225, 0.55)";
+    context.lineWidth = 0.8;
+    context.setLineDash([6, 8]);
+    for (const line of dividerLines) {
       tracePath(context, line, transform);
       context.stroke();
     }
