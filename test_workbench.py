@@ -1721,8 +1721,13 @@ class TestReplaySource(unittest.TestCase):
         import t3_replay_server as rp
 
         geo = rp.load_scene_geometry(ROOT / "scenes" / TLS_SCENE / "net.net.xml")
-        self.assertEqual(geo["lane_count"], len(geo["lanes"]))
+        # 只统计外部车道，":" 开头的路口内部连接段不计入实际车道数
+        self.assertEqual(
+            geo["lane_count"],
+            sum(1 for lid in geo["lanes"] if not lid.startswith(":")),
+        )
         self.assertGreater(geo["lane_count"], 0)
+        self.assertLess(geo["lane_count"], len(geo["lanes"]))
         self.assertIn("A0", geo["traffic_light_ids"])
         self.assertEqual(geo["source"], "replay:fcd")
         self.assertLess(geo["bounds"]["min_x"], geo["bounds"]["max_x"])
@@ -2025,6 +2030,52 @@ class TestServeDemoAssembly(unittest.TestCase):
         self.assertIsNotNone(site.safe_data_file("actuated/result.json"))
         self.assertIsNone(site.safe_data_file("../local_env.bat"), "路径穿越必须被拒")
         self.assertIsNone(site.safe_data_file("actuated/fcd.exe"), "非白名单后缀必须被拒")
+
+    def test_series_snapshot_loads_from_demo(self):
+        """内置快照必须能被发现：曲线 + 逐点数据 + 结论都在。"""
+        import serve_demo as sd
+
+        doc, svg, d = sd.load_series_snapshot()
+        self.assertIsNotNone(doc, "demo/series 内置快照应存在")
+        self.assertIsNotNone(d)
+        self.assertGreaterEqual(len(doc["rows"]), 2)
+        self.assertTrue(svg)
+
+    def test_series_section_shows_chart_table_and_conclusion(self):
+        """A 版首页含多轮区块：曲线、逐点表、完整结论、下载；SVG 截断文字不重复。"""
+        import serve_demo as sd
+
+        doc, svg, _ = sd.load_series_snapshot()
+        html = sd.render_series_html(doc, svg)
+        page = sd.render_index([], "", html)
+        self.assertIn("series-chart", page)
+        self.assertIn("<th>平均等待</th>", page)
+        self.assertIn("未观察到持续加速的饱和拐点", page)  # finding 完整
+        self.assertIn("以上结论基于：场景 single_tls", page)  # boundary 完整
+        self.assertIn("/data/series.json", page)
+        self.assertNotIn("__SERIES_SECTION__", page)
+        self.assertNotIn("结论：平均等待随流量由", page)  # SVG 里那段截断文字已去掉
+
+    def test_series_section_absent_when_no_snapshot(self):
+        """没有快照时整块不渲染，首页其它部分不受影响。"""
+        import serve_demo as sd
+
+        page = sd.render_index([], "", "")
+        self.assertNotIn("多轮流量实验", page)
+        self.assertNotIn("__SERIES_SECTION__", page)
+
+    def test_series_download_whitelists_only_series_json(self):
+        """多轮下载只允许 series.json，且目录必须来自快照，拒绝穿越。"""
+        import serve_demo as sd
+
+        data = self._build_data_dir()
+        snap = ROOT / "demo" / "series"
+        real = next(snap.glob("series_*"), None)
+        site = sd.DemoSite(data, None, [], series_dir=real if real else None)
+        if real:
+            self.assertIsNotNone(site.safe_series_file("series.json"))
+        self.assertIsNone(site.safe_series_file("../compare.json"))
+        self.assertIsNone(site.safe_series_file("fcd.xml"))
 
 
 class TestDemandGuard(unittest.TestCase):

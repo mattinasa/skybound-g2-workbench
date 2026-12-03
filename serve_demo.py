@@ -6,11 +6,12 @@
 （8501 工作台 / 8765+8766 回放 / 5180 地图）。这个脚本把演示要用的部分
 并成一个端口：
 
-    /                演示首页（说明 + 双地图并排 + 对比表 + 下载）
+    /                演示首页（说明 + 双地图并排 + 对比表 + 多轮实验 + 下载）
     /map/*           地图前端静态产物（frontend/t3-map 的 npm run build 输出）
     /left/api/*      左图回放 = runs/compare/actuated（数据源锁定）
     /right/api/*     右图回放 = runs/compare/static（数据源锁定）
     /data/*          compare.json 与各策略 result.json 下载
+    /data/series.json  多轮实验快照下载（demo/series 内置）
     /api/site        演示元信息（健康状态 + 对比概要）
 
 这是「A 版只读演示」：页面标明预计算结果回放，不开放真跑仿真。
@@ -39,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -49,6 +51,9 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_DATA_DIR = ROOT / "runs" / "compare"
 FALLBACK_DATA_DIR = ROOT / "demo" / "compare"
 DEFAULT_DIST = ROOT / "frontend" / "t3-map" / "dist"
+#: 发布沙箱会排除 dist/ 这类构建产物目录，随源码带一份副本（名字不含 build/dist），
+#: 保证线上也能提供地图前端；本地开发仍优先用最新的 dist/。
+SHIPPED_DIST = ROOT / "frontend" / "t3-map" / "web"
 
 #: /data/ 允许下载的文件后缀（演示数据全是文本，不给二进制开洞）
 DATA_SUFFIXES = {".json", ".xml", ".log", ".sumocfg"}
@@ -106,10 +111,98 @@ def discover_mounts(data_dir: Path) -> list[tuple[str, Path]]:
     return mounts
 
 
-def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
+def load_series_snapshot() -> tuple[dict | None, str | None, Path | None]:
+    """读 demo/series 内置快照（最新一个系列），返回 (series.json 文档, 曲线 SVG, 目录)。
+
+    和对比数据一样，A 版只展示固定快照：无论本地 runs/ 里跑过什么，
+    发布出去的内容始终一致、可复现。读不到返回 (None, None, None)，首页不渲染多轮区块。
+    """
+    base = ROOT / "demo" / "series"
+    if not base.is_dir():
+        return None, None, None
+    for d in sorted(base.glob("series_*"), reverse=True):
+        doc_path = d / "series.json"
+        if not doc_path.is_file():
+            continue
+        try:
+            doc = json.loads(doc_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or not doc.get("rows"):
+            continue
+        svg_path = d / "series_chart.svg"
+        svg = svg_path.read_text(encoding="utf-8") if svg_path.is_file() else None
+        return doc, svg, d
+    return None, None, None
+
+
+def _strip_svg_conclusion(svg: str) -> str:
+    """A 版展示适配：去掉 SVG 底部的结论文字（由 HTML 完整呈现），
+    并修复顶部标题拥挤与底部横轴被裁切的问题。"""
+    lines: list[str] = []
+    for ln in svg.splitlines():
+        s = ln.lstrip()
+        if s.startswith("<text") and (
+            "结论：" in ln or "以上结论基于" in ln or "　　　" in ln
+        ):
+            continue
+        # 原图三行标题挤在 y=34/54/66，副标题上移 6px 腾出间距
+        if s.startswith("<text") and 'font-size="17"' in ln and 'y="34"' in ln:
+            ln = ln.replace('y="34"', 'y="30"', 1)
+        if s.startswith("<text") and 'font-size="12"' in ln and "横轴：" in ln:
+            ln = ln.replace('y="54"', 'y="48"', 1)
+        lines.append(ln)
+    return "\n".join(lines).replace(
+        'viewBox="0 0 760 460" width="760" height="460"',
+        'viewBox="0 0 760 434" width="760" height="434"',
+    ).replace(
+        '<rect width="760" height="460" fill="#ffffff"/>',
+        '<rect width="760" height="434" fill="#ffffff"/>',
+    )
+
+
+def _bold_md(text: str) -> str:
+    """把 **加粗** 转 HTML <strong>，其余文本转义。"""
+    import html as _html
+    return "".join(
+        _html.escape(part) if i % 2 == 0 else f"<strong>{_html.escape(part)}</strong>"
+        for i, part in enumerate(str(text).split("**"))
+    )
+
+
+def render_series_html(doc: dict, svg: str | None) -> str:
+    """多轮实验区块：曲线（内联 SVG）+ 逐点表 + 结论，数据全部来自 series.json 快照。"""
+    import html as _html
+    from t5.series_view import series_table_rows, conclusion_lines
+
+    parts: list[str] = []
+    if svg:
+        parts.append('<div class="series-chart">' + _strip_svg_conclusion(svg) + "</div>")
+    else:
+        parts.append('<p class="sub">曲线图缺失，请看下方逐点数据。</p>')
+
+    rows = series_table_rows(doc)
+    if rows:
+        thead = "".join(f"<th>{_html.escape(c)}</th>" for c in rows[0])
+        tbody = "".join(
+            "<tr>" + "".join(f"<td>{_html.escape(c)}</td>" for c in r) + "</tr>"
+            for r in rows[1:]
+        )
+        parts.append("<table><thead><tr>" + thead + "</tr></thead><tbody>" + tbody + "</tbody></table>")
+
+    for line in conclusion_lines(doc):
+        parts.append(f"<p class='series-note'>{_bold_md(line)}</p>")
+
+    parts.append('<p class="series-download"><a href="/data/series.json" download>下载 series.json</a></p>')
+    return "\n".join(parts)
+
+
+def render_index(mounts: list[tuple[str, Path]], note: str,
+                 series_html: str = "") -> str:
     """演示首页：面向评审的只读实验回放页（配色对齐方案讨论稿）。
 
     用占位符替换而不是 f-string：CSS 与 JS 里满是花括号，保持原样最省心。
+    series_html 非空时插入「多轮流量实验」区块，缺快照时整块不渲染。
     """
     strategy_of = {prefix: path.name for prefix, path in mounts}
     left = strategy_of.get("/left", "actuated")
@@ -171,10 +264,15 @@ def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
   th:first-child, td:first-child { text-align:left; }
   th { background:#f1f5f3; color:var(--sub); font-weight:600; }
   td.delta-down { color:#146b60; } td.delta-up { color:#b35c2c; }
-  .result, .downloads { margin-top:24px; }
-  .downloads a { display:inline-block; margin:6px 14px 0 0; color:var(--green);
+  .result, .downloads, .series { margin-top:24px; }
+  .downloads a, .series a { display:inline-block; margin:6px 14px 0 0; color:var(--green);
                  font-size:13px; text-decoration:none; }
-  .downloads a:hover { text-decoration:underline; }
+  .downloads a:hover, .series a:hover { text-decoration:underline; }
+  .series-chart { background:#fff; border:1px solid var(--border); border-radius:9px;
+                  padding:8px; margin-top:10px; }
+  .series-chart svg { display:block; width:100%; height:auto; }
+  .series-note { margin:8px 0 0; color:var(--ink); font-size:13px; line-height:1.75; }
+  .series-note strong { color:var(--green); }
   footer { padding-top:20px; padding-bottom:30px; color:var(--sub); font-size:12px;
            border-top:1px solid var(--border); margin-top:28px; line-height:1.9; }
   @media (max-width: 760px) {
@@ -214,9 +312,9 @@ def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
   </section>
   <section class="maps">
     <article class="map-card"><h2>__LEFT_CN__ <span>__LEFT__</span></h2>
-      <iframe src="/map/index.html?api=/left&amp;view=map" loading="lazy"></iframe></article>
+      <iframe src="/map/index.html?api=/left&amp;view=map"></iframe></article>
     <article class="map-card"><h2>__RIGHT_CN__ <span>__RIGHT__</span></h2>
-      <iframe src="/map/index.html?api=/right&amp;view=map" loading="lazy"></iframe></article>
+      <iframe src="/map/index.html?api=/right&amp;view=map"></iframe></article>
   </section>
   <div class="legend">
     <span><i class="car"></i>车辆</span>
@@ -228,6 +326,7 @@ def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
     <h2>实验结果对比</h2>
     <div id="compare">正在加载对比数据…</div>
   </section>
+__SERIES_SECTION__
   <section class="downloads">
     <h2>实验数据</h2>
     <a href="/data/compare.json" download>对比汇总 compare.json</a>
@@ -241,9 +340,23 @@ def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
 </footer>
 <script>
 const APIS = __APIS__;
+// 发布沙箱对 iframe 内子请求只认 sharecode；从地址栏读取后透传到每个请求，
+// 不依赖浏览器 cookie，避免地图黑屏与"实时服务未连接"。
+const SHARECODE = new URLSearchParams(location.search).get("sharecode") || "";
+function withSC(u) {
+  if (!SHARECODE) return u;
+  return u + (u.includes("?") ? "&" : "?") + "sharecode=" + encodeURIComponent(SHARECODE);
+}
+// iframe src 在服务端拿不到 sharecode（网关会剥离），这里在浏览器侧补上，
+// 地图页及其 JS/API 请求才能带上鉴权。
+document.querySelectorAll("iframe").forEach(f => {
+  if (SHARECODE && f.src && f.src.indexOf("sharecode=") < 0) {
+    f.src = withSC(f.src);
+  }
+});
 async function ctl(qs) {
   const results = await Promise.all(APIS.map(u =>
-    fetch(u + "?" + qs, {cache:"no-store"}).then(r => r.json()).catch(e => ({ok:false, error:String(e)}))
+    fetch(withSC(u + "?" + qs), {cache:"no-store"}).then(r => r.json()).catch(e => ({ok:false, error:String(e)}))
   ));
   const bad = results.filter(r => !r.ok);
   const box = document.getElementById("ctlStatus");
@@ -255,7 +368,7 @@ function setSpeed(v) {
   document.querySelectorAll(".speed button").forEach(b =>
     b.classList.toggle("active", b.dataset.speed === String(v)));
 }
-fetch("/data/compare.json", {cache:"no-store"}).then(r => r.json()).then(d => {
+fetch(withSC("/data/compare.json"), {cache:"no-store"}).then(r => r.json()).then(d => {
   const rows = d.rows || [];
   const cols = [
     ["strategy", "策略"], ["mean_speed_ms", "平均速度 m/s"],
@@ -288,6 +401,16 @@ fetch("/data/compare.json", {cache:"no-store"}).then(r => r.json()).then(d => {
 </body>
 </html>
 """
+    series_section = ""
+    if series_html:
+        series_section = (
+            '  <section class="series">\n'
+            "    <h2>多轮流量实验</h2>\n"
+            "    <p class=\"sub\">同一场景在多个流量点各跑一轮，观察等待与排队随流量的变化；"
+            "点之间没有插值，结论由规则从数据读出，可复现。</p>\n"
+            + series_html + "\n"
+            "  </section>"
+        )
     for key, value in (
         ("__LEFT_CN__", left_cn),
         ("__RIGHT_CN__", right_cn),
@@ -295,6 +418,7 @@ fetch("/data/compare.json", {cache:"no-store"}).then(r => r.json()).then(d => {
         ("__RIGHT__", right),
         ("__NOTE__", note),
         ("__APIS__", api_list),
+        ("__SERIES_SECTION__", series_section),
     ):
         html = html.replace(key, value)
     return html
@@ -304,12 +428,33 @@ class DemoSite:
     """静态资源 + 数据下载，叠加在 t3_replay_server 的多挂载回放之上。"""
 
     def __init__(self, data_dir: Path, dist: Path | None,
-                 mounts: list[tuple[str, Path]], note: str = "") -> None:
+                 mounts: list[tuple[str, Path]], note: str = "",
+                 series_dir: Path | None = None) -> None:
         self.data_dir = data_dir
         self.dist = dist
         self.mounts = mounts
         self.note = note
-        self.index_html = render_index(mounts, note)
+        self.series_dir = series_dir
+        series_html = ""
+        if series_dir and (series_dir / "series.json").is_file():
+            try:
+                doc = json.loads((series_dir / "series.json").read_text(encoding="utf-8"))
+                svg_path = series_dir / "series_chart.svg"
+                svg = svg_path.read_text(encoding="utf-8") if svg_path.is_file() else None
+                if isinstance(doc, dict) and doc.get("rows"):
+                    series_html = render_series_html(doc, svg)
+            except (OSError, ValueError):
+                pass
+        self.index_html = render_index(mounts, note, series_html)
+
+    def safe_series_file(self, text: str) -> Path | None:
+        """多轮快照下载：只允许 series.json，且必须来自已解析的快照目录。"""
+        if not self.series_dir or text != "series.json":
+            return None
+        target = (self.series_dir / text).resolve()
+        if self.series_dir.resolve() not in target.parents:
+            return None
+        return target if target.is_file() else None
 
     # ---- 安全 ----
     def safe_data_file(self, text: str) -> Path | None:
@@ -395,7 +540,27 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
 
             # 2) 演示首页
             if path == "/":
-                self._bytes(site.index_html.encode("utf-8"), _STATIC_TYPES[".html"])
+                page = site.index_html
+                # 发布沙箱对 iframe 内的子请求只认 sharecode；把它透传进 iframe
+                # 的 src，地图页及其 JS/API 请求才能带上鉴权，避免"实时服务未连接"。
+                sc = query.get("sharecode", [""])[0]
+                if sc:
+                    import html as _html
+                    esc = _html.escape(sc, quote=True)
+                    page = page.replace(
+                        'src="/map/index.html?api=',
+                        f'src="/map/index.html?sharecode={esc}&amp;api=',
+                    )
+                self._bytes(page.encode("utf-8"), _STATIC_TYPES[".html"])
+                return
+
+            # 4a) 多轮实验快照下载（独立于对比数据目录，固定文件名）
+            if path == "/data/series.json":
+                target = site.safe_series_file("series.json")
+                if target is None:
+                    self._json({"ok": False, "error": "多轮实验快照不存在"}, status=404)
+                    return
+                self._bytes(target.read_bytes(), _STATIC_TYPES[".json"])
                 return
 
             # 4) 对比数据下载
@@ -435,8 +600,10 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="A 版演示装配：单端口首页+双路回放+数据下载")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8080)
+    # 部署沙箱会注入 PORT 并要求绑定 0.0.0.0；本地开发保持 127.0.0.1:8080 不变。
+    port_env = os.environ.get("PORT")
+    parser.add_argument("--host", default="0.0.0.0" if port_env else "127.0.0.1")
+    parser.add_argument("--port", type=int, default=int(port_env) if port_env else 8080)
     parser.add_argument("--data", default=str(DEFAULT_DATA_DIR),
                         help="对比数据目录（compare.json 所在，默认 runs/compare，缺则回退 demo/compare）")
     parser.add_argument("--dist", default=str(DEFAULT_DIST),
@@ -490,9 +657,20 @@ def main() -> int:
 
     dist = Path(args.dist) if args.dist else None
     if not (dist and (dist / "index.html").is_file()):
-        print(f"[serve-demo] 提醒：地图前端产物缺失（{dist}），/map/ 将显示打包指引")
-        dist = None
-    site = DemoSite(data_dir, dist, plan, note)
+        # 部署沙箱可能已排除 dist/，回退到随源码上传的副本
+        fallback = Path(args.dist).name == "dist" and (SHIPPED_DIST / "index.html").is_file()
+        if fallback:
+            dist = SHIPPED_DIST
+            print(f"[serve-demo] dist 不可用，回退随源码副本 {SHIPPED_DIST.relative_to(ROOT).as_posix()}")
+        else:
+            print(f"[serve-demo] 提醒：地图前端产物缺失（{dist}），/map/ 将显示打包指引")
+            dist = None
+    _, _, series_dir = load_series_snapshot()
+    if series_dir:
+        print(f"[serve-demo] 多轮实验快照 {series_dir.relative_to(ROOT).as_posix()}")
+    else:
+        print("[serve-demo] 提醒：没有找到 demo/series 快照，首页不显示多轮实验区块")
+    site = DemoSite(data_dir, dist, plan, note, series_dir=series_dir)
 
     for worker in mounts.values():
         worker.start()

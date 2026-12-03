@@ -85,8 +85,10 @@ cd frontend\t3-map && npm install && npm run build      :: ② 打包地图前�
 .venv\Scripts\python.exe serve_demo.py --port 8080      :: ③ 起演示服务，浏览器开 127.0.0.1:8080
 ```
 
-单端口路由：`/` 演示首页（双地图并排 + 对比表 + 下载）、`/left/api/*` 与
-`/right/api/*` 两路回放（数据源锁定为 actuated / static）、`/data/*` 产物下载。
+单端口路由：`/` 演示首页（双地图并排 + 对比表 + 多轮实验曲线/逐点表/结论 + 下载）、
+`/left/api/*` 与 `/right/api/*` 两路回放（数据源锁定为 actuated / static）、
+`/data/*` 产物下载、`/data/series.json` 多轮快照下载。多轮区块读 `demo/series` 内置
+快照，数据缺失则整块不渲染。
 页面标注「预计算结果回放」，不开放真跑；完整交互演示仍走本地 `start_all.bat`。
 部署细节与 B 版（云端真跑）待办见 `docs/上线演示_A版.md`。
 
@@ -235,7 +237,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 200 个用例，约 1~2 分钟（含真跑 SUMO）
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 204 个用例，约 1~2 分钟（含真跑 SUMO）
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账

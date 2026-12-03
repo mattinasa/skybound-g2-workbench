@@ -128,7 +128,8 @@ def load_scene_geometry(net_file: Path) -> dict:
             continue
         junctions.append({"id": jid, "x": jx, "y": jy})
     return {
-        "lane_count": len(lanes),
+        # 只统计外部车道；":" 开头的是路口内部连接段，不计入实际车道数
+        "lane_count": sum(1 for lid in lanes if not lid.startswith(":")),
         "lanes": lanes,
         "traffic_light_ids": tls_ids,
         "junctions": junctions,

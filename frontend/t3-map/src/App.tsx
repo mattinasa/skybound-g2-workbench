@@ -7,6 +7,13 @@ import type { SceneGeometry, SimulationState, Vehicle } from "./types";
 const urlParams = new URLSearchParams(window.location.search);
 const API_BASE =
   urlParams.get("api") ?? import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
+// 发布沙箱对 iframe 内的子请求只认 sharecode；从自身 URL 读出后拼到每个
+// API 请求上，不依赖浏览器 cookie，避免"实时服务未连接"黑屏。
+const SHARECODE = urlParams.get("sharecode") ?? "";
+function apiUrl(path: string): string {
+  if (!SHARECODE) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}sharecode=${encodeURIComponent(SHARECODE)}`;
+}
 const INITIAL_RUN_DIR = urlParams.get("run") ?? "";
 // 演示页 iframe 用 ?view=map：只留大地图，隐去侧栏与指标行，小尺寸下也看得清
 const DEMO_MODE = urlParams.get("view") === "map";
@@ -72,7 +79,7 @@ export default function App() {
     // （GET /api/replay?run_dir=，服务端会校验路径在本仓库内）。失败不打断页面。
     if (!INITIAL_RUN_DIR) return;
     fetch(
-      `${API_BASE}/api/replay?run_dir=${encodeURIComponent(INITIAL_RUN_DIR)}`,
+      apiUrl(`${API_BASE}/api/replay?run_dir=${encodeURIComponent(INITIAL_RUN_DIR)}`),
       { cache: "no-store" },
     ).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -81,29 +88,40 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
+    // 车道几何是静态数据，成功取一次后不再重复拉取：双地图并排时，
+    // 原来每 220ms 各拉一遍完整 scene（含全部车道坐标），大多是重复传输。
+    // 切场景由 changeScene 自行更新，这里只负责首帧取一次。
+    let sceneLoaded = false;
 
     async function load() {
       try {
-        const [sceneResponse, stateResponse] = await Promise.all([
-          fetch(`${API_BASE}/api/scene`, { cache: "no-store" }),
-          fetch(`${API_BASE}/api/state`, { cache: "no-store" }),
-        ]);
-        if (!sceneResponse.ok || !stateResponse.ok) {
+        const needScene = !sceneLoaded;
+        const requests = [
+          ...(needScene
+            ? [fetch(apiUrl(`${API_BASE}/api/scene`), { cache: "no-store" })]
+            : []),
+          fetch(apiUrl(`${API_BASE}/api/state`), { cache: "no-store" }),
+        ];
+        const responses = await Promise.all(requests);
+        if (responses.some((response) => !response.ok)) {
           throw new Error("实时数据服务尚未就绪");
         }
-        const scenePayload = (await sceneResponse.json()) as {
-          scene: SceneGeometry;
-        };
-        const statePayload = (await stateResponse.json()) as {
+        const payloads = await Promise.all(
+          responses.map((response) => response.json()),
+        );
+        const statePayload = payloads[payloads.length - 1] as {
           state: SimulationState;
         };
         if (cancelled) return;
-        setScene(scenePayload.scene);
+        if (needScene) {
+          setScene((payloads[0] as { scene: SceneGeometry }).scene);
+          sceneLoaded = true;
+        }
         setState(statePayload.state);
         setBackendOnline(true);
         setMessage("");
         if (statePayload.state.status === "ready") {
-          await fetch(`${API_BASE}/api/control?action=start`);
+          await fetch(apiUrl(`${API_BASE}/api/control?action=start`));
         }
       } catch (error) {
         if (cancelled) return;
@@ -112,7 +130,8 @@ export default function App() {
           error instanceof Error ? error.message : "无法连接实时数据服务",
         );
       } finally {
-        if (!cancelled) timer = window.setTimeout(load, 220);
+        // 回放是 0.5s 一帧，300ms 轮询已足够跟上，减少无效请求与重复绘制。
+        if (!cancelled) timer = window.setTimeout(load, 300);
       }
     }
 
@@ -132,7 +151,7 @@ export default function App() {
   async function control(action: "pause" | "resume" | "stop") {
     try {
       const response = await fetch(
-        `${API_BASE}/api/control?action=${action}`,
+        apiUrl(`${API_BASE}/api/control?action=${action}`),
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error("控制请求失败");
@@ -147,7 +166,7 @@ export default function App() {
     setMessage(`正在切换场景 ${sceneId}…`);
     try {
       const response = await fetch(
-        `${API_BASE}/api/scene?scene=${encodeURIComponent(sceneId)}`,
+        apiUrl(`${API_BASE}/api/scene?scene=${encodeURIComponent(sceneId)}`),
         { cache: "no-store" },
       );
       const payload = (await response.json()) as {
@@ -160,7 +179,7 @@ export default function App() {
       }
       setScene(payload.scene);
       setSelectedVehicleId(null);
-      await fetch(`${API_BASE}/api/control?action=start`, {
+      await fetch(apiUrl(`${API_BASE}/api/control?action=start`), {
         cache: "no-store",
       });
       setMessage("");
