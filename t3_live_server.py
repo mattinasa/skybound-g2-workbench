@@ -358,10 +358,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--steps", type=int, default=600, help="simulation end time")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--frame-interval", type=float, default=0.08)
+    parser.add_argument("--frame-interval", type=float, default=0.5,
+                        help="每个仿真步的墙钟耗时，0.5 = 2 倍速（默认，车流看得清）")
+    parser.add_argument("--speed", type=float, default=None,
+                        help="回放倍速：1 = 实时，2 = 2 倍速；给此值会覆盖 --frame-interval")
     parser.add_argument("--loop", action="store_true", help="restart simulation after the end")
     parser.add_argument("--gui", action="store_true", help="open SUMO-GUI")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.speed is not None:
+        if not 0.25 <= args.speed <= 20:
+            parser.error("--speed 需在 0.25 ~ 20 之间")
+        args.frame_interval = 1.0 / args.speed
+    if args.frame_interval <= 0:
+        parser.error("--frame-interval 必须大于 0")
+    return args
 
 
 def main() -> int:

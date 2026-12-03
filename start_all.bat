@@ -114,7 +114,7 @@ if errorlevel 1 (
 call :port_busy 8765
 if errorlevel 1 (
     echo [start] Replay server 8765 ...
-    start "Replay 8765" /D "%CD%" cmd /c "%PY% t3_replay_server.py > runs\_svc_8765.log 2>&1"
+    start "Replay 8765" /D "%CD%" cmd /c "%PY% t3_replay_server.py --speed 2 > runs\_svc_8765.log 2>&1"
     set "STARTED=1"
 ) else (
     echo [skip]  8765 already running
@@ -123,7 +123,7 @@ if errorlevel 1 (
 call :port_busy 8766
 if errorlevel 1 (
     echo [start] Replay 8766 for side-by-side comparison ...
-    start "Replay 8766" /D "%CD%" cmd /c "%PY% t3_replay_server.py --port 8766 --run-dir runs\compare\static > runs\_svc_8766.log 2>&1"
+    start "Replay 8766" /D "%CD%" cmd /c "%PY% t3_replay_server.py --port 8766 --speed 2 --run-dir runs\compare\static > runs\_svc_8766.log 2>&1"
     set "STARTED=1"
 ) else (
     echo [skip]  8766 already running

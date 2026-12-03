@@ -116,10 +116,22 @@ def load_scene_geometry(net_file: Path) -> dict:
         "max_y": max(ys) if ys else 0.0,
     }
     tls_ids = [tl.get("id") for tl in root.findall("tlLogic") if tl.get("id")]
+    # 路口中心给地图前端画斑马线 / 停止线 / 信号灯用；internal junction 以 ":" 开头，跳过。
+    junctions: list[dict] = []
+    for jn in root.iter("junction"):
+        jid = jn.get("id") or ""
+        if jid.startswith(":"):
+            continue
+        try:
+            jx, jy = float(jn.get("x", 0)), float(jn.get("y", 0))
+        except (TypeError, ValueError):
+            continue
+        junctions.append({"id": jid, "x": jx, "y": jy})
     return {
         "lane_count": len(lanes),
         "lanes": lanes,
         "traffic_light_ids": tls_ids,
+        "junctions": junctions,
         "bounds": bounds,
         "source": "replay:fcd",
     }
@@ -321,6 +333,7 @@ class ReplayWorker:
             has_tls = bool(self._tls)
             metrics = self._metrics
         speed = metrics.get("mean_speed_ms") or {}
+        interval = float(getattr(self.args, "frame_interval", 0.5) or 0.5)
         return {
             "source": "replay",
             "run_dir": run_dir,
@@ -330,6 +343,7 @@ class ReplayWorker:
             "has_traffic_lights": has_tls,
             "metrics_mean_speed_ms": speed.get("value") if isinstance(speed, dict) else speed,
             "metrics_vehicles_inserted": metrics.get("vehicles_inserted"),
+            "playback_speed": round(1.0 / interval, 3),
         }
 
     # ---- 控制 ----
@@ -485,6 +499,28 @@ def dispatch_api(
                 return
             handler._json({"ok": True, "state": worker.seek(seconds)})
             return
+        if action == "speed":
+            # 倍速：1 = 实时，2 = 两秒仿真压成一秒。多挂载模式下所有 worker
+            # 共享同一个 args Namespace，改一处左右两路会一起变速，保持并排同步。
+            raw = query.get("value", [""])[0]
+            try:
+                value = float(raw)
+            except ValueError:
+                handler._json({"ok": False, "error": "value 必须是数字"}, status=400)
+                return
+            if not 0.25 <= value <= 20:
+                handler._json({"ok": False, "error": "倍速需在 0.25 ~ 20 之间"}, status=400)
+                return
+            worker.args.frame_interval = 1.0 / value
+            # 不返回 snapshot：服务刚启动、还没 load 数据源时调速也应当成功
+            handler._json(
+                {
+                    "ok": True,
+                    "speed": value,
+                    "frame_interval": worker.args.frame_interval,
+                }
+            )
+            return
         try:
             handler._json({"ok": True, "state": worker.control(action)})
         except ValueError as exc:
@@ -550,12 +586,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--frame-interval",
         type=float,
-        default=0.05,
-        help="每个仿真秒的墙钟耗时，0.05 ≈ 20 倍速（默认与 t3_live_server 观感一致）",
+        default=0.5,
+        help="每个仿真秒的墙钟耗时，0.5 = 2 倍速（默认，车流看得清）",
+    )
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=None,
+        help="回放倍速：1 = 实时，2 = 2 倍速；给此值会覆盖 --frame-interval",
     )
     parser.add_argument("--loop", action="store_true", default=True, help="播完从头循环（默认开）")
     parser.add_argument("--no-loop", dest="loop", action="store_false")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.speed is not None:
+        if not 0.25 <= args.speed <= 20:
+            parser.error("--speed 需在 0.25 ~ 20 之间")
+        args.frame_interval = 1.0 / args.speed
+    if args.frame_interval <= 0:
+        parser.error("--frame-interval 必须大于 0")
+    return args
 
 
 def _normalize_prefix(text: str) -> str:
@@ -611,6 +660,7 @@ def main() -> int:
                 f" · {info['scene_id']} · {info['frames']} 帧"
                 f" · 平均速度 {info['metrics_mean_speed_ms']} m/s"
             )
+    print(f"[t3-replay] 回放倍速 {1.0 / args.frame_interval:.2f}x（每仿真秒 {args.frame_interval:g} s）")
     print(f"[t3-replay] 监听 http://{args.host}:{args.port}  （Ctrl+C 退出）")
 
     for worker in routes.values():

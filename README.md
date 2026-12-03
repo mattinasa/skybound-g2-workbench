@@ -235,7 +235,7 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 
 ```bat
 .venv\Scripts\python.exe tools\precheck.py                  :: 提交前四步门禁（依赖/编译/MCP契约/场景库+side）
-.venv\Scripts\python.exe -m unittest test_workbench -v      :: 189 个用例，约 25 秒
+.venv\Scripts\python.exe -m unittest test_workbench -v      :: 200 个用例，约 1~2 分钟（含真跑 SUMO）
 .venv\Scripts\python.exe tools\run_bad_cases.py             :: 一组 4 个坏样本，逐条核对文案
 .venv\Scripts\python.exe tools\derive_sides.py --check      :: 核对场景 side 与路网几何（precheck 已内置）
 .venv\Scripts\python.exe tools\crosscheck_group1.py         :: 一组 V1.2 与 T5 读同一份 tripinfo 对账
@@ -249,7 +249,8 @@ start_t3_replay.bat                               :: 上面两步 + 前端，缺
 回放数据源下拉（只认 result+fcd / 标签拼装 / 重名去重 / 时间倒序 / 隐藏测试目录）、
 侧边栏交互（AppTest，含"切场景参数串台"回归）、T5 直跑（含真启动 SUMO 的端到端用例）、
 标准文件导入（解析 / 方位归一 / OD 去重 / 登记与回滚 / duarouter 试算 / 与预设结果一致）、
-历史导出、整页冒烟。
+历史导出、回放倍速与路口几何（`TestPlaybackSpeed`：默认 2×、`--speed` 覆盖、
+`/api/control?action=speed&value=` 动态调速、并排两路共享倍速、演示首页控制条）、整页冒烟。
 
 ### 已知限制（V1 口径，答辩时主动说明，别等人问）
 

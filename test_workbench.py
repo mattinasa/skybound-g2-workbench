@@ -1011,7 +1011,7 @@ class TestSidebarUI(unittest.TestCase):
         at = switch_engine(at, FLOWS_ONLY_SCENE, "agent")
         at = click_button(at, "校验拦截")
         self.assertEqual([e.value for e in at.error], [])
-        self.assertIn("不符合一组校验脚本的约定", " ".join(c.value for c in at.caption))
+        self.assertIn("文件命名不符合标准格式", " ".join(c.value for c in at.caption))
 
 
 # ---------------------------------------------------------------------------
@@ -1335,7 +1335,7 @@ class TestSceneImportLogic(unittest.TestCase):
         rows, notes = self.si.read_demand_csv(ROOT / "tools" / "demand.example.csv")
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[0]["from"], "A0B0")
-        self.assertTrue(any("一组规范" in n for n in notes))
+        self.assertTrue(any("标准格式" in n for n in notes))
 
     def test_read_demand_csv_accepts_doc_header(self):
         tmp = ROOT / "runs" / "test_doc_header.csv"
@@ -2985,6 +2985,108 @@ class TestAgentTrace(unittest.TestCase):
             path = at.write_trace(tmp, {"schema_version": 1, "steps": []})
             self.assertEqual(path.name, "agent_trace.json")
             self.assertEqual(at.read_trace(tmp)["schema_version"], 1)
+
+
+class TestPlaybackSpeed(unittest.TestCase):
+    """回放调速：默认慢速、可动态改倍速、并排两路共用同一倍速。"""
+
+    def test_default_interval_is_two_times_speed(self):
+        import t3_replay_server as rp
+        from unittest.mock import patch
+
+        with patch.object(sys, "argv", ["t3_replay_server.py"]):
+            args = rp.parse_args()
+        self.assertAlmostEqual(args.frame_interval, 0.5)
+        self.assertAlmostEqual(1.0 / args.frame_interval, 2.0)
+
+    def test_speed_flag_overrides_frame_interval(self):
+        import t3_replay_server as rp
+        from unittest.mock import patch
+
+        with patch.object(sys, "argv", ["t3_replay_server.py", "--speed", "4"]):
+            args = rp.parse_args()
+        self.assertAlmostEqual(args.frame_interval, 0.25)
+
+    def test_speed_action_changes_both_mounts(self):
+        import argparse
+
+        import t3_replay_server as rp
+
+        args = argparse.Namespace(run_dir="", frame_interval=0.5, loop=True)
+        left = rp.ReplayWorker(args, locked=True)
+        right = rp.ReplayWorker(args, locked=True)
+
+        class Handler:
+            mount_prefix = "/left"
+
+            def __init__(self):
+                self.payload = None
+                self.status = None
+
+            def _json(self, payload, status=200):
+                self.payload = payload
+                self.status = status
+
+        handler = Handler()
+        rp.dispatch_api(
+            handler, left, "/api/control",
+            {"action": ["speed"], "value": ["4"]},
+            {"/left": left, "/right": right},
+        )
+        self.assertEqual(handler.status, 200)
+        self.assertTrue(handler.payload["ok"])
+        self.assertAlmostEqual(handler.payload["speed"], 4.0)
+        # 两路共用同一个 args Namespace，改一处即同步变速
+        self.assertAlmostEqual(right.args.frame_interval, 0.25)
+
+    def test_speed_action_rejects_invalid_value(self):
+        import argparse
+
+        import t3_replay_server as rp
+
+        args = argparse.Namespace(run_dir="", frame_interval=0.5, loop=True)
+        worker = rp.ReplayWorker(args, locked=True)
+
+        class Handler:
+            mount_prefix = ""
+
+            def __init__(self):
+                self.payload = None
+                self.status = None
+
+            def _json(self, payload, status=200):
+                self.payload = payload
+                self.status = status
+
+        handler = Handler()
+        rp.dispatch_api(
+            handler, worker, "/api/control",
+            {"action": ["speed"], "value": ["oops"]}, {},
+        )
+        self.assertEqual(handler.status, 400)
+        self.assertFalse(handler.payload["ok"])
+        self.assertAlmostEqual(args.frame_interval, 0.5)
+
+    def test_scene_geometry_exposes_inner_junctions(self):
+        import t3_replay_server as rp
+
+        net = ROOT / "demo" / "compare" / "actuated" / "net.net.xml"
+        scene = rp.load_scene_geometry(net)
+        self.assertTrue(scene["junctions"])
+        self.assertTrue(any(j["id"] == "A0" for j in scene["junctions"]))
+
+    def test_demo_page_has_map_view_and_speed_controls(self):
+        import serve_demo as sd
+
+        html = sd.render_index(
+            [("/left", ROOT / "actuated"), ("/right", ROOT / "static")], ""
+        )
+        self.assertIn("view=map", html)
+        self.assertIn("action=speed", html)
+        self.assertIn('"/left/api/control"', html)
+        self.assertNotIn("__LEFT__", html)
+        self.assertNotIn("__APIS__", html)
+        self.assertNotIn("start_all.bat", html)
 
 
 if __name__ == "__main__":

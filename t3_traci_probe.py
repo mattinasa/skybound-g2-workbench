@@ -74,10 +74,17 @@ def read_scene_geometry(traci) -> dict:
             "shape": [[round(float(x), 3), round(float(y), 3)] for x, y in traci.lane.getShape(lane_id)],
             "length_m": round(float(traci.lane.getLength(lane_id)), 3),
         }
+    junctions = []
+    for jid in traci.junction.getIDList():
+        if jid.startswith(":"):
+            continue
+        x, y = traci.junction.getPosition(jid)
+        junctions.append({"id": jid, "x": round(float(x), 3), "y": round(float(y), 3)})
     return {
         "lane_count": len(lanes),
         "lanes": lanes,
         "traffic_light_ids": list(traci.trafficlight.getIDList()),
+        "junctions": junctions,
     }
 
 

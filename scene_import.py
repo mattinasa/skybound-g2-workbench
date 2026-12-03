@@ -174,7 +174,7 @@ def read_demand_csv(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
 
     if header == CSV_HEADER_GROUP1:
         vph_key, begin_key, end_key = "vehs_per_hour", "begin_s", "end_s"
-        notes.append("表头符合一组规范（from_edge,to_edge,begin_s,end_s,vehs_per_hour）。")
+        notes.append("表头符合标准格式（from_edge,to_edge,begin_s,end_s,vehs_per_hour）。")
     elif header == CSV_HEADER_DOC:
         vph_key, begin_key, end_key = "vph", "begin", "end"
         notes.append("表头是清单里写的 from_edge,to_edge,vph,begin,end，已按同样含义解析。")
@@ -351,7 +351,7 @@ def build_imported_scene(
     scene["description"] = (
         f"导入场景：{len(scene.get('edges') or [])} 条边 / "
         f"{scene.get('junction_count', 0)} 个路口；"
-        f"进口 {len(entries)} 个、出口 {len(exits)} 个（按 T5 配对规则归一为 4 向）。"
+        f"进口 {len(entries)} 个、出口 {len(exits)} 个，已归一为 4 个方向。"
     )
     scene["warnings"] = list(scene.get("warnings") or []) + notes
     scene["source"] = {
@@ -490,7 +490,7 @@ def _plan_from_pairs(
         if exit_geom != exit_side:
             notes.append(
                 f"`{src}->{dst}` 是转向路径：出口 `{dst}` 几何朝{exit_geom}，"
-                f"已把 side 记为{exit_side}（T5 只按方向配对，这样才配得出这条 OD）。"
+                f"已把 side 记为 {exit_side}，便于按方向配对 OD。"
             )
 
     if dropped:

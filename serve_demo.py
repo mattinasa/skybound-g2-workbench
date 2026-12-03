@@ -72,7 +72,7 @@ def resolve_data_dir(requested: Path | None) -> tuple[Path, str]:
         return requested, ""
     for candidate in (DEFAULT_DATA_DIR, FALLBACK_DATA_DIR):
         if (candidate / "compare.json").is_file():
-            note = "" if candidate == DEFAULT_DATA_DIR else "（真跑产物缺失，使用仓库内置快照）"
+            note = "" if candidate == DEFAULT_DATA_DIR else " · 当前展示内置实验快照"
             return candidate, note
     raise FileNotFoundError(
         "没有找到对比数据（compare.json）。先跑一次对比：\n"
@@ -107,71 +107,155 @@ def discover_mounts(data_dir: Path) -> list[tuple[str, Path]]:
 
 
 def render_index(mounts: list[tuple[str, Path]], note: str) -> str:
-    """演示首页。装配层产物，UI 后续由 T4 整合美化。"""
+    """演示首页：面向评审的只读实验回放页（配色对齐方案讨论稿）。
+
+    用占位符替换而不是 f-string：CSS 与 JS 里满是花括号，保持原样最省心。
+    """
     strategy_of = {prefix: path.name for prefix, path in mounts}
     left = strategy_of.get("/left", "actuated")
     right = strategy_of.get("/right", "static")
-    return f"""<!DOCTYPE html>
+    left_cn = "感应控制" if left == "actuated" else left
+    right_cn = "固定配时" if right == "static" else right
+    api_list = json.dumps([f"{prefix}/api/control" for prefix, _ in mounts])
+    html = """<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Team SkyBound 交通仿真工作台 · 演示版</title>
+<title>交通信号策略对比实验 · Team SkyBound</title>
 <style>
-  :root {{ --ink:#1f2937; --muted:#6b7280; --line:#e5e7eb; --accent:#2563eb; }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin:0; font-family:"Segoe UI","Microsoft YaHei",sans-serif;
-         color:var(--ink); background:#f8fafc; }}
-  header {{ padding:20px 28px 12px; }}
-  h1 {{ font-size:20px; margin:0 0 6px; }}
-  .badge {{ display:inline-block; font-size:12px; padding:2px 10px; border-radius:999px;
-           background:#fef3c7; color:#92400e; margin-right:8px; }}
-  .sub {{ color:var(--muted); font-size:13px; }}
-  main {{ padding:0 28px 28px; }}
-  .maps {{ display:flex; gap:16px; flex-wrap:wrap; }}
-  .map-card {{ flex:1 1 420px; background:#fff; border:1px solid var(--line);
-              border-radius:10px; overflow:hidden; }}
-  .map-card h2 {{ font-size:14px; margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }}
-  .map-card h2 span {{ color:var(--muted); font-weight:normal; font-size:12px; }}
-  .map-card iframe {{ width:100%; height:430px; border:0; display:block; }}
-  table {{ border-collapse:collapse; width:100%; background:#fff; font-size:13px;
-           margin-top:18px; border:1px solid var(--line); border-radius:10px; overflow:hidden; }}
-  th, td {{ padding:8px 12px; border-bottom:1px solid var(--line); text-align:right; }}
-  th:first-child, td:first-child {{ text-align:left; }}
-  th {{ background:#f1f5f9; }}
-  td.delta-down {{ color:#16a34a; }} td.delta-up {{ color:#dc2626; }}
-  .downloads {{ margin-top:14px; font-size:13px; }}
-  .downloads a {{ color:var(--accent); margin-right:16px; text-decoration:none; }}
-  footer {{ padding:0 28px 26px; color:var(--muted); font-size:12px; }}
-  code {{ background:#eef2f7; padding:1px 5px; border-radius:4px; }}
+  :root { --ink:#192d31; --sub:#5d7275; --green:#146b60; --border:#dbe4e3;
+          --paper:#f3f5f4; --gold:#b88336; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink);
+         font:15px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+  header, main, footer { max-width:1440px; margin:auto; padding-left:32px; padding-right:32px; }
+  header { padding-top:22px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+  .brand { display:flex; align-items:center; gap:14px; }
+  .mark { width:38px; height:38px; border-radius:9px; background:var(--green); color:#fff;
+          display:grid; place-items:center; font-weight:800; letter-spacing:1px; font-size:14px; }
+  .eyebrow { margin:0; color:var(--green); font-size:12px; font-weight:700; letter-spacing:1px; }
+  h1 { font-size:28px; line-height:1.35; margin:2px 0 0; }
+  .badge { margin-left:auto; font-size:12px; padding:4px 12px; border-radius:999px;
+           background:#f6eddd; color:#8b5d20; white-space:nowrap; }
+  .sub { margin:12px 0 0; color:var(--sub); font-size:14px; max-width:1000px; }
+  main { padding-bottom:28px; }
+  .playbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#fff;
+             border:1px solid var(--border); border-radius:9px; padding:12px 16px; margin:18px 0 16px; }
+  .playbar-label { font-size:13px; font-weight:700; color:var(--green); margin-right:4px; }
+  .playbar button, .speed button { background:#fff; border:1px solid #c7d6d4; border-radius:5px;
+             color:var(--ink); padding:6px 13px; cursor:pointer; font-size:13px; }
+  .playbar button:hover, .speed button:hover { background:#edf5f2; }
+  .speed { display:flex; align-items:center; gap:6px; margin-left:auto; }
+  .speed > span { font-size:13px; color:var(--sub); margin-right:4px; }
+  .speed button.active { background:var(--green); border-color:var(--green); color:#fff; }
+  .ctl-status { font-size:12px; color:var(--green); }
+  .ctl-status.warn { color:#b35c2c; }
+  .maps { display:flex; gap:16px; flex-wrap:wrap; }
+  .map-card { flex:1 1 440px; background:#fff; border:1px solid var(--border);
+              border-radius:9px; overflow:hidden; box-shadow:0 6px 20px #203c3010; }
+  .map-card h2 { font-size:15px; margin:0; padding:11px 16px; border-bottom:1px solid var(--border);
+                 display:flex; align-items:baseline; gap:8px; }
+  .map-card h2 span { color:var(--sub); font-weight:400; font-size:12px; }
+  .map-card iframe { width:100%; height:430px; border:0; display:block; background:#eef3ee; }
+  .legend { display:flex; gap:22px; flex-wrap:wrap; margin:14px 2px 0; color:var(--sub); font-size:12px; }
+  .legend span { display:flex; align-items:center; gap:7px; }
+  .legend i { width:14px; height:9px; border-radius:2px; display:inline-block; }
+  .legend i.car { background:#e0a15c; }
+  .legend i.slow { background:#d9735f; }
+  .legend i.signal { background:#54b383; border-radius:50%; width:9px; height:9px; }
+  h2 { font-size:18px; margin:0 0 4px; }
+  table { border-collapse:collapse; width:100%; background:#fff; font-size:13px;
+          margin-top:10px; border:1px solid var(--border); border-radius:9px; overflow:hidden; }
+  th, td { padding:9px 12px; border-bottom:1px solid var(--border); text-align:right; }
+  th:first-child, td:first-child { text-align:left; }
+  th { background:#f1f5f3; color:var(--sub); font-weight:600; }
+  td.delta-down { color:#146b60; } td.delta-up { color:#b35c2c; }
+  .result, .downloads { margin-top:24px; }
+  .downloads a { display:inline-block; margin:6px 14px 0 0; color:var(--green);
+                 font-size:13px; text-decoration:none; }
+  .downloads a:hover { text-decoration:underline; }
+  footer { padding-top:20px; padding-bottom:30px; color:var(--sub); font-size:12px;
+           border-top:1px solid var(--border); margin-top:28px; line-height:1.9; }
+  @media (max-width: 760px) {
+    header, main, footer { padding-left:16px; padding-right:16px; }
+    .badge { display:none; }
+    .speed { margin-left:0; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1><span class="badge">演示版 · 预计算结果回放</span>交通信号策略对比工作台</h1>
-  <div class="sub">单路口 {left}（感应控制）vs {right}（固定配时） · 同一路网、同一车流（600 veh/h）、同一时长（600 s）、同一随机种子{note}</div>
+  <div class="brand">
+    <span class="mark">SB</span>
+    <div>
+      <p class="eyebrow">TEAM SKYBOUND · 交通仿真与策略可视化平台</p>
+      <h1>交通信号策略对比实验</h1>
+    </div>
+    <span class="badge">可复现实验 · 回放演示</span>
+  </div>
+  <p class="sub">同一个单路口、同一股车流（600 veh/h）、同一时长（600 s）、同一随机种子，
+     只改变信号控制策略：__LEFT_CN__ 对比 __RIGHT_CN__。两侧画面同步播放，便于直接观察排队与通行差异。__NOTE__</p>
 </header>
 <main>
-  <div class="maps">
-    <div class="map-card"><h2>感应控制 actuated <span>/left</span></h2>
-      <iframe src="/map/index.html?api=/left" loading="lazy"></iframe></div>
-    <div class="map-card"><h2>固定配时 static <span>/right</span></h2>
-      <iframe src="/map/index.html?api=/right" loading="lazy"></iframe></div>
+  <section class="playbar">
+    <span class="playbar-label">回放控制</span>
+    <button onclick="ctl('action=pause')">暂停</button>
+    <button onclick="ctl('action=resume')">继续</button>
+    <button onclick="ctl('action=seek&amp;t=0')">从头播放</button>
+    <div class="speed">
+      <span>播放速度</span>
+      <button data-speed="0.5" onclick="setSpeed(0.5)">0.5×</button>
+      <button data-speed="1" onclick="setSpeed(1)">1×</button>
+      <button data-speed="2" class="active" onclick="setSpeed(2)">2×</button>
+      <button data-speed="4" onclick="setSpeed(4)">4×</button>
+    </div>
+    <span id="ctlStatus" class="ctl-status">两路画面同步播放</span>
+  </section>
+  <section class="maps">
+    <article class="map-card"><h2>__LEFT_CN__ <span>__LEFT__</span></h2>
+      <iframe src="/map/index.html?api=/left&amp;view=map" loading="lazy"></iframe></article>
+    <article class="map-card"><h2>__RIGHT_CN__ <span>__RIGHT__</span></h2>
+      <iframe src="/map/index.html?api=/right&amp;view=map" loading="lazy"></iframe></article>
+  </section>
+  <div class="legend">
+    <span><i class="car"></i>车辆</span>
+    <span><i class="slow"></i>缓行 / 排队车辆</span>
+    <span><i class="signal"></i>路口信号灯</span>
+    <span>白色条纹为车道分隔线与路口斑马线</span>
   </div>
-  <div id="compare">对比表加载中…</div>
-  <div class="downloads" id="downloads">
-    <a href="/data/compare.json" download>下载 compare.json</a>
-    <a href="/data/{left}/result.json" download>下载 {left} result.json</a>
-    <a href="/data/{right}/result.json" download>下载 {right} result.json</a>
-  </div>
+  <section class="result">
+    <h2>实验结果对比</h2>
+    <div id="compare">正在加载对比数据…</div>
+  </section>
+  <section class="downloads">
+    <h2>实验数据</h2>
+    <a href="/data/compare.json" download>对比汇总 compare.json</a>
+    <a href="/data/__LEFT__/result.json" download>__LEFT_CN__ result.json</a>
+    <a href="/data/__RIGHT__/result.json" download>__RIGHT_CN__ result.json</a>
+  </section>
 </main>
 <footer>
-  本页为预置数据只读演示；完整交互（改参数重跑、对话驱动）请在本地运行
-  <code>start_all.bat</code>。指标口径：平均速度 = ΣrouteLength / Σduration（tripinfo）；
-  排队车辆数 = SUMO queue-output 按进口道统计、7.5 m/辆折算。
+  本页展示同一单路口在两种信号策略下的对比实验回放；画面与指标均来自同一次仿真运行，实验条件与随机种子固定，可重复复现。<br>
+  指标说明：平均速度按 ΣrouteLength / Σduration（tripinfo）计算；排队车辆数由 SUMO 排队输出按 7.5 m/辆折算。
 </footer>
 <script>
-fetch("/data/compare.json", {{cache:"no-store"}}).then(r => r.json()).then(d => {{
+const APIS = __APIS__;
+async function ctl(qs) {
+  const results = await Promise.all(APIS.map(u =>
+    fetch(u + "?" + qs, {cache:"no-store"}).then(r => r.json()).catch(e => ({ok:false, error:String(e)}))
+  ));
+  const bad = results.filter(r => !r.ok);
+  const box = document.getElementById("ctlStatus");
+  box.textContent = bad.length ? ("部分画面未响应：" + (bad[0].error || "请求失败")) : "两路画面已同步";
+  box.className = bad.length ? "ctl-status warn" : "ctl-status";
+}
+function setSpeed(v) {
+  ctl("action=speed&value=" + v);
+  document.querySelectorAll(".speed button").forEach(b =>
+    b.classList.toggle("active", b.dataset.speed === String(v)));
+}
+fetch("/data/compare.json", {cache:"no-store"}).then(r => r.json()).then(d => {
   const rows = d.rows || [];
   const cols = [
     ["strategy", "策略"], ["mean_speed_ms", "平均速度 m/s"],
@@ -180,31 +264,40 @@ fetch("/data/compare.json", {{cache:"no-store"}}).then(r => r.json()).then(d => 
     ["avg_queue_veh", "平均排队 辆"], ["max_queue_veh", "最大排队 辆"],
   ];
   const fmt = (k, v) => (v === null || v === undefined) ? "—"
-      : (k === "vehicles_completed" ? v : Number(v).toFixed(k === "strategy" ? 0 : 3));
-  let html = "<table><tr>" + cols.map(c => `<th>${{c[1]}}</th>`).join("") + "</tr>";
-  rows.forEach((row, i) => {{
-    html += "<tr>" + cols.map(([k, label]) => {{
-      if (k === "strategy") return `<td>${{row[k]}}</td>`;
-      const dv = (row.delta_vs_first || {{}})[k + "_pct"];
+      : (k === "vehicles_completed" ? v : Number(v).toFixed(3));
+  let html = "<table><tr>" + cols.map(c => `<th>${c[1]}</th>`).join("") + "</tr>";
+  rows.forEach((row) => {
+    html += "<tr>" + cols.map(([k]) => {
+      if (k === "strategy") return `<td>${row[k]}</td>`;
+      const dv = (row.delta_vs_first || {})[k + "_pct"];
       const cls = dv === null || dv === undefined ? ""
           : (k === "avg_waiting_time_s" || k === "avg_travel_time_s"
              || k === "avg_time_loss_s" || k === "max_queue_veh"
              ? (dv < 0 ? "delta-down" : "delta-up")
              : (dv > 0 ? "delta-down" : "delta-up"));
-      const text = dv === null || dv === undefined ? "" : ` (${{dv > 0 ? "+" : ""}}${{dv.toFixed(1)}}%)`;
-      return `<td class="${{cls}}">${{fmt(k, row[k])}}${{text}}</td>`;
-    }}).join("") + "</tr>";
-  }});
-  html += "</table><div class='sub' style='margin-top:6px'>括号内为相对第一个策略的变化；等待/行程/排队下降、速度上升即改善。</div>";
+      const text = dv === null || dv === undefined ? "" : ` (${dv > 0 ? "+" : ""}${dv.toFixed(1)}%)`;
+      return `<td class="${cls}">${fmt(k, row[k])}${text}</td>`;
+    }).join("") + "</tr>";
+  });
+  html += "</table><p class='sub' style='margin-top:8px;font-size:12px'>括号内为相对基准策略的变化；等待、行程与排队下降，速度与完成车辆上升即为改善。</p>";
   document.getElementById("compare").innerHTML = html;
-}}).catch(e => {{
-  document.getElementById("compare").innerHTML =
-    "<p>对比表加载失败：" + e + "（数据在 /data/compare.json）</p>";
-}});
+}).catch(() => {
+  document.getElementById("compare").innerHTML = "<p>对比数据暂时无法加载，请稍后刷新页面。</p>";
+});
 </script>
 </body>
 </html>
 """
+    for key, value in (
+        ("__LEFT_CN__", left_cn),
+        ("__RIGHT_CN__", right_cn),
+        ("__LEFT__", left),
+        ("__RIGHT__", right),
+        ("__NOTE__", note),
+        ("__APIS__", api_list),
+    ):
+        html = html.replace(key, value)
+    return html
 
 
 class DemoSite:
@@ -280,12 +373,15 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
 
             # 0) 演示元信息（放在回放调度之前，避免被兜底路由吞掉）
             if path == "/api/site":
+                summaries = {p: w.summary() for p, w in mounts.items() if p}
+                first = next(iter(summaries.values()), {})
                 self._json(
                     {
                         "ok": True,
                         "mode": "demo-replay",
                         "data_dir": str(site.data_dir),
-                        "mounts": {p: w.summary() for p, w in mounts.items() if p},
+                        "playback_speed": first.get("playback_speed"),
+                        "mounts": summaries,
                     }
                 )
                 return
@@ -345,10 +441,20 @@ def parse_args() -> argparse.Namespace:
                         help="对比数据目录（compare.json 所在，默认 runs/compare，缺则回退 demo/compare）")
     parser.add_argument("--dist", default=str(DEFAULT_DIST),
                         help="地图前端打包产物目录（frontend/t3-map/dist）")
-    parser.add_argument("--frame-interval", type=float, default=0.05)
+    parser.add_argument("--frame-interval", type=float, default=0.5,
+                        help="每个仿真秒的墙钟耗时，0.5 = 2 倍速（默认）")
+    parser.add_argument("--speed", type=float, default=None,
+                        help="回放倍速：1 = 实时，2 = 2 倍速；给此值会覆盖 --frame-interval")
     parser.add_argument("--loop", action="store_true", default=True)
     parser.add_argument("--no-loop", dest="loop", action="store_false")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.speed is not None:
+        if not 0.25 <= args.speed <= 20:
+            parser.error("--speed 需在 0.25 ~ 20 之间")
+        args.frame_interval = 1.0 / args.speed
+    if args.frame_interval <= 0:
+        parser.error("--frame-interval 必须大于 0")
+    return args
 
 
 def main() -> int:
@@ -359,6 +465,7 @@ def main() -> int:
         print(f"ERROR: {exc}")
         return 2
     print(f"[serve-demo] 数据目录 {data_dir}{note}")
+    print(f"[serve-demo] 回放倍速 {1.0 / args.frame_interval:.2f}x（每仿真秒 {args.frame_interval:g} s）")
 
     mounts: dict[str, rp.ReplayWorker] = {}
     try:
