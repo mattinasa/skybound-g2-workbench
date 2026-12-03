@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import type { Point, SceneGeometry, SimulationState, Vehicle } from "./types";
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import type { FrameBuffer, Point, SceneGeometry, SimulationState, Vehicle } from "./types";
 
 interface Props {
   scene: SceneGeometry | null;
@@ -9,6 +9,9 @@ interface Props {
   /** 演示模式聚焦路口的半径(米)：小尺寸 iframe 里只看路口附近，车与车道才看得清。
    *  不传则显示整张路网(工作台全图模式)。 */
   focusRadius?: number;
+  /** 帧缓冲（App 维护）：提供相邻两关键帧与播放时钟，画布据此逐帧插值，
+   *  网络轮询的间隔抖动不会变成画面跳帧。不传则直接画 state（工作台/旧行为）。 */
+  frames?: RefObject<FrameBuffer | null>;
 }
 
 interface Transform {
@@ -71,6 +74,33 @@ function createTransform(
 /** 标准车道 3.2 m，按显示比例适度放大；小画布里也要能分辨车身与标线。 */
 function lanePixelWidth(scale: number): number {
   return Math.max(8, Math.min(20, 3.2 * scale * 4));
+}
+
+/**
+ * 相邻两关键帧之间按 alpha 线性插值车辆位置与航向。
+ * 角度走最短路径（处理 350°→10° 跨环绕）；新车直接用当前帧位置。
+ * 消失的车（到达目的地）不画——与仿真一致。
+ */
+function interpolateVehicles(
+  prev: SimulationState,
+  curr: SimulationState,
+  alpha: number,
+): Vehicle[] {
+  if (alpha >= 1) return curr.vehicles;
+  const prevById = new Map(prev.vehicles.map((v) => [v.id, v]));
+  return curr.vehicles.map((vehicle) => {
+    const before = prevById.get(vehicle.id);
+    if (!before) return vehicle;
+    let da = vehicle.angle_deg - before.angle_deg;
+    if (da > 180) da -= 360;
+    if (da < -180) da += 360;
+    return {
+      ...vehicle,
+      x: before.x + (vehicle.x - before.x) * alpha,
+      y: before.y + (vehicle.y - before.y) * alpha,
+      angle_deg: before.angle_deg + da * alpha,
+    };
+  });
 }
 
 function tracePath(
@@ -420,10 +450,23 @@ export default function TrafficCanvas({
   selectedVehicleId,
   onSelectVehicle,
   focusRadius,
+  frames,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 520 });
   const frameRef = useRef<{ transform: Transform | null }>({ transform: null });
+  // 静态路网层：路缘/沥青/标线/停止线不随帧变化，画一次后每帧 drawImage，
+  // raf 循环只重画信号灯与车辆，60fps 下开销极小。
+  const staticLayerRef = useRef<HTMLCanvasElement | null>(null);
+  const staticKeyRef = useRef("");
+  // 用 ref 镜像高频变化的 props/size：raf 循环每帧读最新值，
+  // 但无需因 state 更新而重建循环本身。
+  const propsRef = useRef({ state, selectedVehicleId, frames });
+  propsRef.current = { state, selectedVehicleId, frames };
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const focusRef = useRef(focusRadius);
+  focusRef.current = focusRadius;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -439,95 +482,136 @@ export default function TrafficCanvas({
   }, []);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context || !scene) return;
+    if (!scene) return;
+    let raf = 0;
+    let builtScene: SceneGeometry | null = null;
 
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = size.width * dpr;
-    canvas.height = size.height * dpr;
-    canvas.style.width = `${size.width}px`;
-    canvas.style.height = `${size.height}px`;
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    context.clearRect(0, 0, size.width, size.height);
-    context.lineCap = "round";
-    context.lineJoin = "round";
+    /** 静态路网层：只依赖场景与画布尺寸，重建时机由 render 循环决定。 */
+    const buildStatic = (sz: { width: number; height: number }, radius?: number) => {
+      const dpr = window.devicePixelRatio || 1;
+      const layer = document.createElement("canvas");
+      layer.width = sz.width * dpr;
+      layer.height = sz.height * dpr;
+      const ctx = layer.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
 
-    context.fillStyle = COLORS.ground;
-    context.fillRect(0, 0, size.width, size.height);
-    drawBlocks(context, size.width, size.height);
+      ctx.fillStyle = COLORS.ground;
+      ctx.fillRect(0, 0, sz.width, sz.height);
+      drawBlocks(ctx, sz.width, sz.height);
 
-    const transform = createTransform(scene, size.width, size.height, focusRadius);
-    frameRef.current.transform = transform;
-    const lanePx = lanePixelWidth(transform.scale);
-    const allLanes = Object.entries(scene.lanes);
-    const centerLines = roadCenterLines(scene.lanes);
-    const dividerLines = roadLaneDividers(scene.lanes);
+      const transform = createTransform(scene, sz.width, sz.height, radius);
+      frameRef.current.transform = transform;
+      const lanePx = lanePixelWidth(transform.scale);
 
-    // 1) 路缘：所有车道外扩一圈，相邻车道合并成连续路面
-    context.strokeStyle = COLORS.curb;
-    context.lineWidth = lanePx + 5;
-    for (const [, lane] of allLanes) {
-      tracePath(context, lane.shape, transform);
-      context.stroke();
-    }
-    // 2) 沥青
-    context.strokeStyle = COLORS.asphalt;
-    context.lineWidth = lanePx;
-    for (const [, lane] of allLanes) {
-      tracePath(context, lane.shape, transform);
-      context.stroke();
-    }
-    // 3) 道路中央虚线：每条道路一条，分隔对向车流
-    context.strokeStyle = COLORS.laneMark;
-    context.lineWidth = 1.2;
-    context.setLineDash([10, 10]);
-    for (const line of centerLines) {
-      tracePath(context, line, transform);
-      context.stroke();
-    }
-    // 3b) 同向分道线：比中央线更细更淡，把每方向的两条车道分开。
-    // 没有它时双向四车道看着像双向二车道，并排车也显得叠在一起。
-    context.strokeStyle = "rgba(227, 236, 225, 0.55)";
-    context.lineWidth = 0.8;
-    context.setLineDash([6, 8]);
-    for (const line of dividerLines) {
-      tracePath(context, line, transform);
-      context.stroke();
-    }
-    context.setLineDash([]);
-
-    // 4) 路口停止线（纯机动车场景，不画人行横道）
-    const centers = innerJunctions(scene).slice(0, 16);
-    for (const j of centers) {
-      const cx = transform.x(j.x);
-      const cy = transform.y(j.y);
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ] as const) {
-        drawStopLine(context, cx, cy, dx, dy, transform.scale, lanePx);
+      // 1) 路缘：所有车道外扩一圈，相邻车道合并成连续路面
+      ctx.strokeStyle = COLORS.curb;
+      ctx.lineWidth = lanePx + 5;
+      for (const [, lane] of Object.entries(scene.lanes)) {
+        tracePath(ctx, lane.shape, transform);
+        ctx.stroke();
       }
-    }
+      // 2) 沥青
+      ctx.strokeStyle = COLORS.asphalt;
+      ctx.lineWidth = lanePx;
+      for (const [, lane] of Object.entries(scene.lanes)) {
+        tracePath(ctx, lane.shape, transform);
+        ctx.stroke();
+      }
+      // 3) 道路中央虚线：每条道路一条，分隔对向车流
+      ctx.strokeStyle = COLORS.laneMark;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([10, 10]);
+      for (const line of roadCenterLines(scene.lanes)) {
+        tracePath(ctx, line, transform);
+        ctx.stroke();
+      }
+      // 3b) 同向分道线：比中央线更细更淡，把每方向的两条车道分开。
+      // 没有它时双向四车道看着像双向二车道，并排车也显得叠在一起。
+      ctx.strokeStyle = "rgba(227, 236, 225, 0.55)";
+      ctx.lineWidth = 0.8;
+      ctx.setLineDash([6, 8]);
+      for (const line of roadLaneDividers(scene.lanes)) {
+        tracePath(ctx, line, transform);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
 
-    // 5) 信号灯：当前相位取第一组，色点带光晕
-    const lightColor = signalColor(state.traffic_lights[0]?.state ?? "");
-    for (const j of centers) {
-      drawSignal(context, transform.x(j.x), transform.y(j.y), lightColor);
-    }
+      // 4) 路口停止线（纯机动车场景，不画人行横道）
+      for (const j of innerJunctions(scene).slice(0, 16)) {
+        const cx = transform.x(j.x);
+        const cy = transform.y(j.y);
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+        ] as const) {
+          drawStopLine(ctx, cx, cy, dx, dy, transform.scale, lanePx);
+        }
+      }
+      staticLayerRef.current = layer;
+    };
 
-    // 6) 车辆
-    for (const vehicle of state.vehicles) {
-      drawVehicle(
-        context,
-        vehicle,
-        transform,
-        vehicle.id === selectedVehicleId,
-      );
-    }
-  }, [scene, state, selectedVehicleId, size]);
+    const render = () => {
+      const canvas = canvasRef.current;
+      const context = canvas?.getContext("2d");
+      if (canvas && context) {
+        const sz = sizeRef.current;
+        const dpr = window.devicePixelRatio || 1;
+        // 场景或尺寸变化时重建静态层；平时每帧只画动态层
+        if (
+          builtScene !== scene ||
+          staticKeyRef.current !== `${sz.width}x${sz.height}`
+        ) {
+          canvas.width = sz.width * dpr;
+          canvas.height = sz.height * dpr;
+          canvas.style.width = `${sz.width}px`;
+          canvas.style.height = `${sz.height}px`;
+          buildStatic(sz, focusRef.current);
+          staticKeyRef.current = `${sz.width}x${sz.height}`;
+          builtScene = scene;
+        }
+        context.setTransform(dpr, 0, 0, dpr, 0, 0);
+        context.clearRect(0, 0, sz.width, sz.height);
+        const layer = staticLayerRef.current;
+        if (layer) context.drawImage(layer, 0, 0, sz.width, sz.height);
+
+        const transform = frameRef.current.transform;
+        const { state: st, selectedVehicleId: sel, frames: fr } = propsRef.current;
+        if (transform) {
+          // 5) 信号灯：相位随最新关键帧变化
+          const lightColor = signalColor(st.traffic_lights[0]?.state ?? "");
+          for (const j of innerJunctions(scene).slice(0, 16)) {
+            drawSignal(context, transform.x(j.x), transform.y(j.y), lightColor);
+          }
+
+          // 6) 车辆：按播放时钟在相邻两关键帧之间插值。
+          // 播放速率由 App 按帧到达节奏自适应（低通滤波），网络抖动只会
+          // 微调帧间隔，不会让画面跳帧——对齐本地全量预览的连续观感。
+          let vehicles = st.vehicles;
+          const buf = fr ? fr.current : null;
+          if (buf && buf.prev && buf.curr && buf.curr.time_s > buf.prev.time_s) {
+            const span = buf.curr.time_s - buf.prev.time_s;
+            const simTime =
+              buf.prev.time_s + ((performance.now() - buf.prevAt) / 1000) * buf.rate;
+            let alpha = (simTime - buf.prev.time_s) / span;
+            if (alpha > 1) alpha = 1;
+            if (alpha < 0) alpha = 0;
+            vehicles = interpolateVehicles(buf.prev, buf.curr, alpha);
+          }
+          for (const vehicle of vehicles) {
+            drawVehicle(context, vehicle, transform, vehicle.id === sel);
+          }
+        }
+      }
+      raf = requestAnimationFrame(render);
+    };
+    raf = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(raf);
+  }, [scene]);
 
   function handleClick(event: MouseEvent<HTMLCanvasElement>) {
     if (!scene) return;

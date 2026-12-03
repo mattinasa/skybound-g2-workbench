@@ -59,3 +59,18 @@ export interface SimulationState {
   current_mean_speed_ms: number;
   error: string | null;
 }
+
+/** 前端插值播放的帧缓冲：网络只传关键帧（/api/state 轮询），
+ * 渲染端在相邻两帧之间按自适应播放时钟线性插值，把网络抖动
+ * 吸收成平滑运动——对齐本地全量数据预览的流畅观感，消除"掉帧"。 */
+export interface FrameBuffer {
+  /** 上一关键帧；首帧前为 null（无插值，直接画 curr）。 */
+  prev: SimulationState | null;
+  /** 当前关键帧。 */
+  curr: SimulationState | null;
+  /** prev/curr 到达时刻（performance.now() 毫秒）。 */
+  prevAt: number;
+  currAt: number;
+  /** 自适应播放速率 = 仿真秒/真实秒，按帧到达节奏低通滤波，抗网络抖动。 */
+  rate: number;
+}

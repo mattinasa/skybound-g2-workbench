@@ -497,11 +497,19 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
             self._headers(status)
             self.wfile.write(body)
 
-        def _bytes(self, body: bytes, content_type: str, status: int = 200) -> None:
+        def _bytes(self, body: bytes, content_type: str, status: int = 200,
+                   cache_seconds: int = 0) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            if cache_seconds > 0:
+                # 带 content hash 的构建产物内容永不变，可长缓存：首页第二个
+                # iframe 直接命中浏览器缓存，省一次 234KB 跨网传输，首屏减半。
+                self.send_header(
+                    "Cache-Control", f"public, max-age={cache_seconds}, immutable"
+                )
+            else:
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -590,7 +598,10 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
                 self._json({"ok": False, "error": "Not found"}, status=404)
                 return
             ctype = _STATIC_TYPES.get(target.suffix.lower(), "application/octet-stream")
-            self._bytes(target.read_bytes(), ctype)
+            # /assets/* 文件名带 content hash（内容不变）→ 长缓存；
+            # index.html 引用会随构建变 → 保持 no-store。
+            cache = 31536000 if "/assets/" in path else 0
+            self._bytes(target.read_bytes(), ctype, cache_seconds=cache)
 
         def log_message(self, fmt: str, *args) -> None:
             print(f"[serve-demo] {fmt % args}")

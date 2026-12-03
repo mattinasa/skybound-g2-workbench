@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import TrafficCanvas from "./TrafficCanvas";
-import type { SceneGeometry, SimulationState, Vehicle } from "./types";
+import type { FrameBuffer, SceneGeometry, SimulationState, Vehicle } from "./types";
 
 // 双地图并排：URL 可带 ?api= 覆盖后端端口、?run= 指定初始回放目录，
 // 都不带时行为与原来完全一致（连默认 8765，播服务当前的数据源）。
@@ -70,6 +70,16 @@ function closestSceneCenter(scene: SceneGeometry): string {
 export default function App() {
   const [scene, setScene] = useState<SceneGeometry | null>(null);
   const [state, setState] = useState<SimulationState>(EMPTY_STATE);
+  // 线上流畅度的关键：轮询只拿关键帧，画布在两帧之间插值渲染。
+  // 这里维护帧缓冲与自适应播放时钟（速率按帧到达节奏低通滤波），
+  // 网络抖动只会轻微改变帧间隔，不会变成画面跳帧。
+  const framesRef = useRef<FrameBuffer>({
+    prev: null,
+    curr: null,
+    prevAt: 0,
+    currAt: 0,
+    rate: 0,
+  });
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [backendOnline, setBackendOnline] = useState(false);
   const [message, setMessage] = useState("正在连接实时数据服务…");
@@ -117,7 +127,23 @@ export default function App() {
           setScene((payloads[0] as { scene: SceneGeometry }).scene);
           sceneLoaded = true;
         }
-        setState(statePayload.state);
+        // 帧缓冲：time_s 推进了才算新关键帧；重复帧（暂停/轮询快于回放）
+        // 不动播放时钟。速率样本做低通滤波，避免网络抖动导致播放忽快忽慢。
+        const now = performance.now();
+        const buf = framesRef.current;
+        const incoming = statePayload.state;
+        if (!buf.curr || incoming.time_s > buf.curr.time_s) {
+          if (buf.curr) {
+            const dtReal = Math.max((now - buf.currAt) / 1000, 0.05);
+            const sample = (incoming.time_s - buf.curr.time_s) / dtReal;
+            buf.rate = buf.rate > 0 ? buf.rate * 0.7 + sample * 0.3 : sample;
+          }
+          buf.prev = buf.curr;
+          buf.prevAt = buf.currAt;
+          buf.curr = incoming;
+          buf.currAt = now;
+        }
+        setState(incoming);
         setBackendOnline(true);
         setMessage("");
         if (statePayload.state.status === "ready") {
@@ -130,8 +156,9 @@ export default function App() {
           error instanceof Error ? error.message : "无法连接实时数据服务",
         );
       } finally {
-        // 回放是 0.5s 一帧，300ms 轮询已足够跟上，减少无效请求与重复绘制。
-        if (!cancelled) timer = window.setTimeout(load, 300);
+        // 回放 2x 速度约 250ms 推进一帧；150ms 轮询保证最多丢一帧，
+        // 其余由画布插值补齐。请求体很小（几十辆车），不会明显增加流量。
+        if (!cancelled) timer = window.setTimeout(load, 150);
       }
     }
 
@@ -256,6 +283,7 @@ export default function App() {
               selectedVehicleId={selectedVehicleId}
               onSelectVehicle={setSelectedVehicleId}
               focusRadius={DEMO_MODE ? 60 : undefined}
+              frames={framesRef}
             />
             {!backendOnline && (
               <div className="offline-overlay">
