@@ -407,10 +407,9 @@ button:disabled {
   background: transparent;
 }
 
+/* 演示 iframe 只留纯大地图，与离线预览页观感一致；隐藏地图头，把空间全给画布。 */
 .demo-mode .map-header {
-  padding: 8px 16px;
-  background: #fff;
-  border-bottom: 1px solid #dbe4e3;
+  display: none;
 }
 
 .demo-mode .map-header h2 {
@@ -443,7 +442,7 @@ button:disabled {
 }
 
 .demo-mode .canvas-wrap {
-  height: calc(100vh - 54px);
+  height: 100vh;
   min-height: 320px;
   border-top: 0;
 }
