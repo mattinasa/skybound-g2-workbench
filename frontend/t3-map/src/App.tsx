@@ -1,26 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import TrafficCanvas from "./TrafficCanvas";
-import type { FrameBuffer, SceneGeometry, SimulationState, Vehicle } from "./types";
+import type { SimulationState, Vehicle } from "./types";
+import {
+  caseFromApi,
+  createController,
+  formatClock,
+  normalizeBundle,
+  sampleBundle,
+  type ReplayBundle,
+} from "./playback";
 
-// 双地图并排：URL 可带 ?api= 覆盖后端端口、?run= 指定初始回放目录，
-// 都不带时行为与原来完全一致（连默认 8765，播服务当前的数据源）。
+// 双地图并排：URL 可带 ?api= 覆盖后端端口、?case= 指定回放案例。
+// 发布沙箱对 iframe 内的子请求只认 sharecode；从自身 URL 读出后拼到每个
+// 请求上，不依赖浏览器 cookie，避免"实时服务未连接"黑屏。
 const urlParams = new URLSearchParams(window.location.search);
 const API_BASE =
   urlParams.get("api") ?? import.meta.env.VITE_T3_API ?? "http://127.0.0.1:8765";
-// 发布沙箱对 iframe 内的子请求只认 sharecode；从自身 URL 读出后拼到每个
-// API 请求上，不依赖浏览器 cookie，避免"实时服务未连接"黑屏。
 const SHARECODE = urlParams.get("sharecode") ?? "";
 function apiUrl(path: string): string {
   if (!SHARECODE) return path;
   return `${path}${path.includes("?") ? "&" : "?"}sharecode=${encodeURIComponent(SHARECODE)}`;
 }
-const INITIAL_RUN_DIR = urlParams.get("run") ?? "";
+const INITIAL_CASE = urlParams.get("case") ?? caseFromApi(API_BASE);
 // 演示页 iframe 用 ?view=map：只留大地图，隐去侧栏与指标行，小尺寸下也看得清
 const DEMO_MODE = urlParams.get("view") === "map";
+// 首页总控需要知道是哪一路被单独调整，用于如实更新"两路是否同步"提示。
+const MAP_SIDE = API_BASE.includes("right")
+  ? "右路"
+  : API_BASE.includes("left")
+    ? "左路"
+    : "地图";
 
 const EMPTY_STATE: SimulationState = {
   status: "starting",
-  scene_id: "single_tls",
+  scene_id: INITIAL_CASE,
   time_s: 0,
   vehicle_count: 0,
   vehicles: [],
@@ -29,17 +42,19 @@ const EMPTY_STATE: SimulationState = {
   error: null,
 };
 
+const SPEEDS = [0.5, 1, 2, 4] as const;
+
 function statusLabel(status: SimulationState["status"]): string {
   const labels: Record<SimulationState["status"], string> = {
-    starting: "正在连接 SUMO",
-    switching: "正在切换场景",
+    starting: "正在加载回放",
+    switching: "正在切换案例",
     ready: "等待开始",
-    running: "仿真运行中",
+    running: "回放中",
     paused: "已暂停",
     stopping: "正在停止",
-    stopped: "仿真已停止",
+    stopped: "回放已停止",
     finished: "本轮已结束",
-    error: "连接失败",
+    error: "加载失败",
   };
   return labels[status];
 }
@@ -61,170 +76,225 @@ function signalGroups(state: string): Array<{ value: string; count: number }> {
   return groups;
 }
 
-function closestSceneCenter(scene: SceneGeometry): string {
+function closestSceneCenter(scene: ReplayBundle["scene"]): string {
   const centerX = (scene.bounds.min_x + scene.bounds.max_x) / 2;
   const centerY = (scene.bounds.min_y + scene.bounds.max_y) / 2;
   return `中心坐标 ${centerX.toFixed(0)}, ${centerY.toFixed(0)} m`;
 }
 
 export default function App() {
-  const [scene, setScene] = useState<SceneGeometry | null>(null);
-  const [state, setState] = useState<SimulationState>(EMPTY_STATE);
-  // 线上流畅度的关键：轮询只拿关键帧，画布在两帧之间插值渲染。
-  // 这里维护帧缓冲与自适应播放时钟（速率按帧到达节奏低通滤波），
-  // 网络抖动只会轻微改变帧间隔，不会变成画面跳帧。
-  const framesRef = useRef<FrameBuffer>({
-    prev: null,
-    curr: null,
-    prevAt: 0,
-    currAt: 0,
-    rate: 0,
-  });
+  const [scene, setScene] = useState<ReplayBundle["scene"] | null>(null);
+  const [caseId, setCaseId] = useState(INITIAL_CASE);
+  const [online, setOnline] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [message, setMessage] = useState("正在加载回放数据…");
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
-  const [backendOnline, setBackendOnline] = useState(false);
-  const [message, setMessage] = useState("正在连接实时数据服务…");
+  // 播放器只有一个实例，全部高频状态在 ref 里；UI 用 10Hz 的 tick 同步显示。
+  const controllerRef = useRef(createController());
+  const [uiTick, setUiTick] = useState(0);
+  const bump = () => setUiTick((n) => n + 1);
 
-  useEffect(() => {
-    // 双地图并排用：iframe 带 ?run= 时，加载即把本实例的数据源切到指定运行
-    // （GET /api/replay?run_dir=，服务端会校验路径在本仓库内）。失败不打断页面。
-    if (!INITIAL_RUN_DIR) return;
-    fetch(
-      apiUrl(`${API_BASE}/api/replay?run_dir=${encodeURIComponent(INITIAL_RUN_DIR)}`),
-      { cache: "no-store" },
-    ).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const applyBundle = (raw: unknown, source: "live" | "preset") => {
+    const bundle = normalizeBundle(raw, caseId, source);
+    if (!bundle) throw new Error("回放数据为空或格式不正确");
+    const ctrl = controllerRef.current;
+    ctrl.data = bundle;
+    ctrl.time = 0;
+    ctrl.speed = 1;
+    ctrl.playing = true;
+    ctrl.lastRealAt = performance.now();
+    setScene(bundle.scene);
+    setReady(true);
+    setSelectedVehicleId(null);
+    setMessage("");
+    bump();
+  };
 
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    // 车道几何是静态数据，成功取一次后不再重复拉取：双地图并排时，
-    // 原来每 220ms 各拉一遍完整 scene（含全部车道坐标），大多是重复传输。
-    // 切场景由 changeScene 自行更新，这里只负责首帧取一次。
-    let sceneLoaded = false;
 
-    async function load() {
+    async function healthCheck(): Promise<boolean> {
       try {
-        const needScene = !sceneLoaded;
-        const requests = [
-          ...(needScene
-            ? [fetch(apiUrl(`${API_BASE}/api/scene`), { cache: "no-store" })]
-            : []),
-          fetch(apiUrl(`${API_BASE}/api/state`), { cache: "no-store" }),
-        ];
-        const responses = await Promise.all(requests);
-        if (responses.some((response) => !response.ok)) {
-          throw new Error("实时数据服务尚未就绪");
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 3000);
+        try {
+          const response = await fetch(apiUrl(`${API_BASE}/api/health`), {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) return false;
+          const payload = (await response.json()) as { ok?: boolean };
+          return payload.ok !== false;
+        } finally {
+          window.clearTimeout(timeout);
         }
-        const payloads = await Promise.all(
-          responses.map((response) => response.json()),
-        );
-        const statePayload = payloads[payloads.length - 1] as {
-          state: SimulationState;
-        };
-        if (cancelled) return;
-        if (needScene) {
-          setScene((payloads[0] as { scene: SceneGeometry }).scene);
-          sceneLoaded = true;
-        }
-        // 帧缓冲：time_s 推进了才算新关键帧；重复帧（暂停/轮询快于回放）
-        // 不动播放时钟。速率样本做低通滤波，避免网络抖动导致播放忽快忽慢。
-        const now = performance.now();
-        const buf = framesRef.current;
-        const incoming = statePayload.state;
-        if (!buf.curr || incoming.time_s > buf.curr.time_s) {
-          if (buf.curr) {
-            const dtReal = Math.max((now - buf.currAt) / 1000, 0.05);
-            const sample = (incoming.time_s - buf.curr.time_s) / dtReal;
-            buf.rate = buf.rate > 0 ? buf.rate * 0.7 + sample * 0.3 : sample;
-          }
-          buf.prev = buf.curr;
-          buf.prevAt = buf.currAt;
-          buf.curr = incoming;
-          buf.currAt = now;
-        }
-        setState(incoming);
-        setBackendOnline(true);
-        setMessage("");
-        if (statePayload.state.status === "ready") {
-          await fetch(apiUrl(`${API_BASE}/api/control?action=start`));
-        }
-      } catch (error) {
-        if (cancelled) return;
-        setBackendOnline(false);
-        setMessage(
-          error instanceof Error ? error.message : "无法连接实时数据服务",
-        );
-      } finally {
-        // 回放 2x 速度约 250ms 推进一帧；150ms 轮询保证最多丢一帧，
-        // 其余由画布插值补齐。请求体很小（几十辆车），不会明显增加流量。
-        if (!cancelled) timer = window.setTimeout(load, 150);
+      } catch {
+        return false;
       }
     }
 
-    load();
+    async function loadData(isOnline: boolean): Promise<boolean> {
+      const liveUrl = apiUrl(`${API_BASE}/api/replay/${encodeURIComponent(caseId)}`);
+      const presetUrl = apiUrl(`/presets/${encodeURIComponent(caseId)}.json`);
+      const urls = isOnline ? [liveUrl, presetUrl] : [presetUrl];
+      let lastError: unknown = null;
+      for (const url of urls) {
+        try {
+          const response = await fetch(url, { cache: "no-store" });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const raw = await response.json();
+          if (cancelled) return false;
+          applyBundle(raw, url === liveUrl ? "live" : "preset");
+          return true;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (cancelled) return false;
+      setReady(false);
+      setMessage(
+        lastError instanceof Error ? lastError.message : "回放数据加载失败",
+      );
+      return false;
+    }
+
+    let lastOnline: boolean | null = null;
+    async function refresh(force = false) {
+      const ok = await healthCheck();
+      if (cancelled) return;
+      if (ok !== lastOnline || force) {
+        lastOnline = ok;
+        setOnline(ok);
+        await loadData(ok);
+      }
+    }
+
+    void refresh(true);
+    // 只探测轻量 /api/health；回放数据一次加载完，不再逐秒拉 /api/state。
+    timer = window.setInterval(() => void refresh(), 10000);
     return () => {
       cancelled = true;
-      if (timer) window.clearTimeout(timer);
+      if (timer) window.clearInterval(timer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(bump, 100);
+    return () => window.clearInterval(timer);
   }, []);
 
-  const selectedVehicle = useMemo(
-    () =>
-      state.vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ?? null,
-    [selectedVehicleId, state.vehicles],
-  );
-
-  async function control(action: "pause" | "resume" | "stop") {
-    try {
-      const response = await fetch(
-        apiUrl(`${API_BASE}/api/control?action=${action}`),
-        { cache: "no-store" },
-      );
-      if (!response.ok) throw new Error("控制请求失败");
-      const payload = (await response.json()) as { state: SimulationState };
-      setState(payload.state);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "控制请求失败");
-    }
-  }
-
-  async function changeScene(sceneId: string) {
-    setMessage(`正在切换场景 ${sceneId}…`);
-    try {
-      const response = await fetch(
-        apiUrl(`${API_BASE}/api/scene?scene=${encodeURIComponent(sceneId)}`),
-        { cache: "no-store" },
-      );
-      const payload = (await response.json()) as {
-        ok: boolean;
-        error?: string;
-        scene: SceneGeometry;
-      };
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.error ?? "场景切换失败");
+  // 首页总控：接收父页面广播的指令，两路地图各自同步执行。
+  // 直接操作 controllerRef（稳定引用），不复用会随渲染重建的普通函数，避免闭包旧值。
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      const data = event.data as
+        | { source?: string; action?: string; value?: number; t?: number }
+        | null;
+      if (!data || data.source !== "skybound-host") return;
+      const controller = controllerRef.current;
+      if (!controller.data) return;
+      switch (data.action) {
+        case "pause":
+          controller.playing = false;
+          break;
+        case "resume":
+          if (controller.time >= controller.data.duration_s) controller.time = 0;
+          controller.playing = true;
+          break;
+        case "seek":
+          controller.time = Math.max(
+            0,
+            Math.min(Number(data.t) || 0, controller.data.duration_s),
+          );
+          controller.playing = true;
+          break;
+        case "speed":
+          controller.speed = Number(data.value) || 1;
+          break;
+        default:
+          return;
       }
-      setScene(payload.scene);
-      setSelectedVehicleId(null);
-      await fetch(apiUrl(`${API_BASE}/api/control?action=start`), {
-        cache: "no-store",
-      });
-      setMessage("");
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "场景切换失败");
+      controller.lastRealAt = performance.now();
+      bump();
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ctrl = controllerRef.current;
+  const bundle = ctrl.data;
+  const display = useMemo(
+    () => (bundle ? sampleBundle(bundle, ctrl.time) : EMPTY_STATE),
+    // 播放头存在 ref 里，靠 uiTick 让 UI 每 100ms 重新采样一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bundle, ready, uiTick],
+  );
+  const selectedVehicle: Vehicle | null = useMemo(
+    () => display.vehicles.find((vehicle) => vehicle.id === selectedVehicleId) ?? null,
+    [display.vehicles, selectedVehicleId],
+  );
+  const signal = display.traffic_lights[0];
+  const duration = bundle?.duration_s ?? 0;
+  const sceneTitle =
+    bundle?.scene_id === "single_tls"
+      ? "单路口信号场景"
+      : bundle?.scene_id === "single_test"
+        ? "2×2 网格测试场景"
+        : caseId;
+
+  // 嵌在首页里单独操作时，回告父页面以便状态文字如实提示"两路可能不同步"。
+  // 顶层独立打开（window.parent === window）时不发，避免无意义消息。
+  function notifyLocal() {
+    if (window.parent === window) return;
+    try {
+      window.parent.postMessage({ source: "skybound-map", side: MAP_SIDE }, "*");
+    } catch {
+      // 跨域场景忽略，不影响本地播放
     }
   }
 
-  const signal = state.traffic_lights[0];
-  const sceneTitle =
-    state.scene_id === "single_tls"
-      ? "单路口信号场景"
-      : state.scene_id === "single_test"
-        ? "2×2 网格测试场景"
-        : state.scene_id;
+  function togglePlay() {
+    const controller = controllerRef.current;
+    if (!controller.data) return;
+    if (!controller.playing && controller.time >= controller.data.duration_s) {
+      controller.time = 0;
+    }
+    controller.playing = !controller.playing;
+    controller.lastRealAt = performance.now();
+    bump();
+    notifyLocal();
+  }
+
+  function chooseSpeed(value: number) {
+    controllerRef.current.speed = value;
+    controllerRef.current.lastRealAt = performance.now();
+    bump();
+    notifyLocal();
+  }
+
+  function seek(seconds: number) {
+    const controller = controllerRef.current;
+    if (!controller.data) return;
+    controller.time = Math.max(0, Math.min(seconds, controller.data.duration_s));
+    controller.lastRealAt = performance.now();
+    bump();
+    notifyLocal();
+  }
+
+  const connectionText = online
+    ? "目前后台已连接 · 可实际实时测试"
+    : "服务器目前未连接 · 仅体验预设演示案例 Demo";
 
   return (
     <main className={`app-shell${DEMO_MODE ? " demo-mode" : ""}`}>
+      <div className={`conn-badge ${online ? "online" : "offline"}`}>
+        <i />
+        <span>{connectionText}</span>
+      </div>
+
       {!DEMO_MODE && (
         <>
           <header className="topbar">
@@ -232,25 +302,21 @@ export default function App() {
               <p className="eyebrow">TEAM SKYBOUND · 交通仿真实验室</p>
               <h1>路口车流回放</h1>
             </div>
-            <div className={`connection ${backendOnline ? "online" : "offline"}`}>
-              <span />
-              {backendOnline ? "实时通道已连接" : "实时通道未连接"}
-            </div>
           </header>
 
           <section className="metric-row">
             <article>
               <span>仿真时间</span>
-              <strong>{state.time_s.toFixed(0)}<small> s</small></strong>
+              <strong>{display.time_s.toFixed(0)}<small> s</small></strong>
             </article>
             <article>
               <span>在途车辆</span>
-              <strong>{state.vehicle_count}<small> 辆</small></strong>
+              <strong>{display.vehicle_count}<small> 辆</small></strong>
             </article>
             <article>
               <span>瞬时均速</span>
               <strong>
-                {(state.current_mean_speed_ms * 3.6).toFixed(1)}
+                {(display.current_mean_speed_ms * 3.6).toFixed(1)}
                 <small> km/h</small>
               </strong>
             </article>
@@ -270,8 +336,8 @@ export default function App() {
               <h2>{sceneTitle}</h2>
             </div>
             <div className="map-meta">
-              <span className={`status-pill ${state.status}`}>
-                {statusLabel(state.status)}
+              <span className={`status-pill ${ready ? (ctrl.playing ? "running" : "paused") : "error"}`}>
+                {ready ? statusLabel(display.status) : "加载中"}
               </span>
               <span>{scene ? `${scene.lane_count} 条车道` : "等待场景"}</span>
             </div>
@@ -279,19 +345,60 @@ export default function App() {
           <div className="canvas-wrap">
             <TrafficCanvas
               scene={scene}
-              state={state}
+              state={display}
               selectedVehicleId={selectedVehicleId}
               onSelectVehicle={setSelectedVehicleId}
               focusRadius={DEMO_MODE ? 60 : undefined}
-              frames={framesRef}
+              playbackRef={controllerRef}
             />
-            {!backendOnline && (
+            {!ready && (
               <div className="offline-overlay">
-                <strong>实时数据服务未连接</strong>
+                <strong>回放数据加载中</strong>
                 <p>{message}</p>
-                <p>请启动本地回放服务后刷新页面</p>
+                <p>已自动尝试预设演示案例</p>
               </div>
             )}
+          </div>
+          <div className="playback-bar">
+            <button
+              className="play-toggle"
+              onClick={togglePlay}
+              disabled={!ready}
+              aria-label={ctrl.playing ? "暂停回放" : "播放回放"}
+            >
+              {ctrl.playing ? "Ⅱ" : "▶"}
+            </button>
+            <div className="speed-group" role="group" aria-label="播放倍速">
+              {SPEEDS.map((value) => (
+                <button
+                  key={value}
+                  className={ctrl.speed === value ? "active" : ""}
+                  onClick={() => chooseSpeed(value)}
+                  disabled={!ready}
+                >
+                  {value}x
+                </button>
+              ))}
+            </div>
+            <input
+              className="playback-range"
+              type="range"
+              min={0}
+              max={duration || 1}
+              step={0.5}
+              value={Math.min(ctrl.time, duration || 1)}
+              onChange={(event) => seek(Number(event.target.value))}
+              disabled={!ready}
+              style={
+                {
+                  "--progress": `${duration ? (ctrl.time / duration) * 100 : 0}%`,
+                } as CSSProperties
+              }
+              aria-label="回放进度"
+            />
+            <span className="playback-clock">
+              {formatClock(ctrl.time)} / {formatClock(duration)}
+            </span>
           </div>
         </div>
 
@@ -301,39 +408,23 @@ export default function App() {
             <p className="section-label">运行控制</p>
             <div className="button-row">
               <select
-                value={state.scene_id}
-                onChange={(event) => changeScene(event.target.value)}
-                disabled={!backendOnline || state.status === "stopped"}
-                aria-label="选择仿真场景"
+                value={caseId}
+                onChange={(event) => setCaseId(event.target.value)}
+                aria-label="选择回放案例"
               >
-                <option value="single_tls">单路口信号</option>
-                <option value="single_test">2×2 网格</option>
+                <option value="actuated">感应控制</option>
+                <option value="static">固定配时</option>
+                <option value="session">单次运行</option>
               </select>
-              {state.status === "paused" ? (
-                <button onClick={() => control("resume")}>继续运行</button>
-              ) : (
-                <button
-                  className="secondary"
-                  onClick={() => control("pause")}
-                  disabled={!backendOnline || state.status === "error"}
-                >
-                  暂停
-                </button>
-              )}
-              <button
-                className="danger"
-                onClick={() => control("stop")}
-                disabled={
-                  !backendOnline ||
-                  state.status === "stopped" ||
-                  state.status === "error"
-                }
-              >
-                停止
+              <button className="secondary" onClick={togglePlay} disabled={!ready}>
+                {ctrl.playing ? "暂停" : "继续"}
+              </button>
+              <button className="danger" onClick={() => seek(0)} disabled={!ready}>
+                回到起点
               </button>
             </div>
             <p className="hint">
-              {scene ? closestSceneCenter(scene) : "等待 SUMO 场景数据"}
+              {scene ? closestSceneCenter(scene) : "等待回放场景数据"}
             </p>
           </section>
 
@@ -380,7 +471,7 @@ export default function App() {
                 </dl>
               </>
             ) : (
-              <p className="empty-selection">点击地图中的车辆查看实时状态</p>
+              <p className="empty-selection">点击地图中的车辆查看回放状态</p>
             )}
           </section>
         </aside>

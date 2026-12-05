@@ -3141,5 +3141,53 @@ class TestPlaybackSpeed(unittest.TestCase):
         self.assertNotIn("start_all.bat", html)
 
 
+class TestFullReplayBundle(unittest.TestCase):
+    """一次性回放包：离线预设与服务端导出结构必须一致。"""
+
+    PRESETS = ROOT / "frontend" / "t3-map" / "public" / "presets"
+
+    def test_presets_cover_all_three_cases(self):
+        for case in ("actuated", "static", "session"):
+            path = self.PRESETS / f"{case}.json"
+            self.assertTrue(path.is_file(), f"缺少预设 {path}")
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(doc["case_id"], case)
+            self.assertGreater(doc["frame_count"], 0)
+            self.assertEqual(len(doc["frames"]), doc["frame_count"])
+            self.assertIn("lanes", doc["scene"])
+            frame = doc["frames"][0]
+            self.assertIn("vehicles", frame)
+            self.assertIn("traffic_lights", frame)
+            self.assertIn("time_s", frame)
+
+    def test_bundle_from_dir_matches_preset_shape(self):
+        import t3_replay_server as rp
+
+        bundle = rp.build_replay_bundle_from_dir(
+            ROOT / "demo" / "compare" / "actuated", "actuated"
+        )
+        self.assertEqual(bundle["case_id"], "actuated")
+        self.assertEqual(bundle["frame_count"], 600)
+        self.assertEqual(bundle["frames"][0]["time_s"], 0.0)
+        self.assertEqual(bundle["frames"][-1]["time_s"], 599.0)
+        self.assertIsInstance(bundle["frames"][0]["traffic_lights"], list)
+
+    def test_replay_case_sources_accepts_slot_and_dir_names(self):
+        import argparse
+
+        import serve_demo as sd
+        import t3_replay_server as rp
+
+        args = argparse.Namespace(
+            run_dir=str(ROOT / "demo" / "compare" / "actuated"),
+            frame_interval=0.5,
+            loop=True,
+        )
+        worker = rp.ReplayWorker(args, locked=True)
+        sources = sd.replay_case_sources({"/left": worker, "/right": worker})
+        self.assertIs(sources["left"], worker)
+        self.assertIs(sources["actuated"], worker)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

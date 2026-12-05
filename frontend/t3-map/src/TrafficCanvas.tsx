@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import type { FrameBuffer, Point, SceneGeometry, SimulationState, Vehicle } from "./types";
+import { sampleBundle, type PlaybackController } from "./playback";
 
 interface Props {
   scene: SceneGeometry | null;
@@ -12,6 +13,8 @@ interface Props {
   /** 帧缓冲（App 维护）：提供相邻两关键帧与播放时钟，画布据此逐帧插值，
    *  网络轮询的间隔抖动不会变成画面跳帧。不传则直接画 state（工作台/旧行为）。 */
   frames?: RefObject<FrameBuffer | null>;
+  /** 一次性加载的回放控制器：rAF 每帧本地采样插值，零 HTTP 轮询。 */
+  playbackRef?: RefObject<PlaybackController>;
 }
 
 interface Transform {
@@ -451,6 +454,7 @@ export default function TrafficCanvas({
   onSelectVehicle,
   focusRadius,
   frames,
+  playbackRef,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 520 });
@@ -461,8 +465,8 @@ export default function TrafficCanvas({
   const staticKeyRef = useRef("");
   // 用 ref 镜像高频变化的 props/size：raf 循环每帧读最新值，
   // 但无需因 state 更新而重建循环本身。
-  const propsRef = useRef({ state, selectedVehicleId, frames });
-  propsRef.current = { state, selectedVehicleId, frames };
+  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef });
+  propsRef.current = { state, selectedVehicleId, frames, playbackRef };
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const focusRef = useRef(focusRadius);
@@ -580,29 +584,50 @@ export default function TrafficCanvas({
         if (layer) context.drawImage(layer, 0, 0, sz.width, sz.height);
 
         const transform = frameRef.current.transform;
-        const { state: st, selectedVehicleId: sel, frames: fr } = propsRef.current;
+        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb } = propsRef.current;
         if (transform) {
-          // 5) 信号灯：相位随最新关键帧变化
-          const lightColor = signalColor(st.traffic_lights[0]?.state ?? "");
+          // 播放时钟只在画布的 rAF 里推进：一帧一次，60FPS，零 HTTP 轮询。
+          // UI 的进度条/倍速按钮只改这个 controller 的字段，不参与渲染循环。
+          const ctrl = pb?.current;
+          let viewState: SimulationState = st;
+          if (ctrl?.data) {
+            if (ctrl.playing) {
+              const now = performance.now();
+              const dt = Math.min(Math.max((now - ctrl.lastRealAt) / 1000, 0), 0.25);
+              ctrl.lastRealAt = now;
+              ctrl.time += dt * ctrl.speed;
+              if (ctrl.time >= ctrl.data.duration_s) {
+                ctrl.time = ctrl.data.duration_s;
+                ctrl.playing = false;
+              }
+            }
+            viewState = sampleBundle(ctrl.data, ctrl.time);
+          } else {
+            // 旧的关键帧路径保留：工作台未加载到回放包时仍能显示实时服务状态。
+            const buf = fr ? fr.current : null;
+            if (buf && buf.prev && buf.curr && buf.curr.time_s > buf.prev.time_s) {
+              const span = buf.curr.time_s - buf.prev.time_s;
+              const simTime =
+                buf.prev.time_s + ((performance.now() - buf.prevAt) / 1000) * buf.rate;
+              let alpha = (simTime - buf.prev.time_s) / span;
+              if (alpha > 1) alpha = 1;
+              if (alpha < 0) alpha = 0;
+              viewState = {
+                ...buf.curr,
+                time_s: simTime,
+                vehicles: interpolateVehicles(buf.prev, buf.curr, alpha),
+              };
+            }
+          }
+
+          // 5) 信号灯：相位取当前采样帧
+          const lightColor = signalColor(viewState.traffic_lights[0]?.state ?? "");
           for (const j of innerJunctions(scene).slice(0, 16)) {
             drawSignal(context, transform.x(j.x), transform.y(j.y), lightColor);
           }
 
-          // 6) 车辆：按播放时钟在相邻两关键帧之间插值。
-          // 播放速率由 App 按帧到达节奏自适应（低通滤波），网络抖动只会
-          // 微调帧间隔，不会让画面跳帧——对齐本地全量预览的连续观感。
-          let vehicles = st.vehicles;
-          const buf = fr ? fr.current : null;
-          if (buf && buf.prev && buf.curr && buf.curr.time_s > buf.prev.time_s) {
-            const span = buf.curr.time_s - buf.prev.time_s;
-            const simTime =
-              buf.prev.time_s + ((performance.now() - buf.prevAt) / 1000) * buf.rate;
-            let alpha = (simTime - buf.prev.time_s) / span;
-            if (alpha > 1) alpha = 1;
-            if (alpha < 0) alpha = 0;
-            vehicles = interpolateVehicles(buf.prev, buf.curr, alpha);
-          }
-          for (const vehicle of vehicles) {
+          // 6) 车辆：相邻两秒之间按 vehicle_id 线性插值后的结果
+          for (const vehicle of viewState.vehicles) {
             drawVehicle(context, vehicle, transform, vehicle.id === sel);
           }
         }

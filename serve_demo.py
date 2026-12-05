@@ -38,6 +38,7 @@ Git Bash 用户注意：--mount 一类以 / 开头的参数会被 MSYS 路径转
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import mimetypes
 import os
@@ -86,6 +87,20 @@ def resolve_data_dir(requested: Path | None) -> tuple[Path, str]:
         "或者跑引导：\n"
         "    .venv\\Scripts\\python.exe tools\\bootstrap_demo.py"
     )
+
+
+def replay_case_sources(mounts: dict[str, "rp.ReplayWorker"]) -> dict[str, "rp.ReplayWorker"]:
+    """把 case_id 映射到挂载 worker：既认策略目录名，也认 /left /right 槽位名。"""
+    sources: dict[str, rp.ReplayWorker] = {}
+    for prefix, worker in mounts.items():
+        if not prefix:
+            continue
+        sources[prefix.lstrip("/")] = worker
+        try:
+            sources[worker.run_dir.name] = worker
+        except Exception:
+            pass
+    return sources
 
 
 def discover_mounts(data_dir: Path) -> list[tuple[str, Path]]:
@@ -354,15 +369,34 @@ document.querySelectorAll("iframe").forEach(f => {
     f.src = withSC(f.src);
   }
 });
-async function ctl(qs) {
-  const results = await Promise.all(APIS.map(u =>
-    fetch(withSC(u + "?" + qs), {cache:"no-store"}).then(r => r.json()).catch(e => ({ok:false, error:String(e)}))
-  ));
-  const bad = results.filter(r => !r.ok);
-  const box = document.getElementById("ctlStatus");
-  box.textContent = bad.length ? ("部分画面未响应：" + (bad[0].error || "请求失败")) : "两路画面已同步";
-  box.className = bad.length ? "ctl-status warn" : "ctl-status";
+// 首页总控：不再请求后端 /api/control（新回放已改为前端内存播放，后端控制无效），
+// 直接把同一条指令广播给两个地图 iframe，由它们各自的播放器同步执行。
+function postToMaps(payload) {
+  document.querySelectorAll(".maps iframe").forEach(f => {
+    if (f.contentWindow) {
+      f.contentWindow.postMessage(Object.assign({source:"skybound-host"}, payload), "*");
+    }
+  });
 }
+function ctl(qs) {
+  const params = new URLSearchParams(qs);
+  const action = params.get("action") || "";
+  const payload = { action: action };
+  if (params.has("value")) payload.value = Number(params.get("value"));
+  if (params.has("t")) payload.t = Number(params.get("t"));
+  postToMaps(payload);
+  const box = document.getElementById("ctlStatus");
+  box.textContent = "两路画面已同步";
+  box.className = "ctl-status";
+}
+// 地图内单独点过按钮时回告，状态文字如实提示两路可能已不同步。
+window.addEventListener("message", function(event) {
+  const d = event.data;
+  if (!d || d.source !== "skybound-map") return;
+  const box = document.getElementById("ctlStatus");
+  box.textContent = (d.side || "某路") + "已单独调整 · 两路可能不同步";
+  box.className = "ctl-status warn";
+});
 function setSpeed(v) {
   ctl("action=speed&value=" + v);
   document.querySelectorAll(".speed button").forEach(b =>
@@ -497,6 +531,25 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
             self._headers(status)
             self.wfile.write(body)
 
+        def _json_compact(self, payload: dict, status: int = 200) -> None:
+            """整场回放包：紧凑 JSON + 可选 gzip，一次传完，取代逐秒轮询。"""
+            body = json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+            encoding = None
+            if len(body) > 1024 and "gzip" in self.headers.get("Accept-Encoding", "").lower():
+                body = gzip.compress(body, compresslevel=6)
+                encoding = "gzip"
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if encoding:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
         def _bytes(self, body: bytes, content_type: str, status: int = 200,
                    cache_seconds: int = 0) -> None:
             self.send_response(status)
@@ -538,6 +591,41 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
                     }
                 )
                 return
+
+            # 0b) 一次性整场回放：/api/replay/{case_id}（压缩 JSON）
+            # 与旧的 /api/replay（切 run_dir）区分：多一段路径就是取全量数据。
+            # 双地图 iframe 会带 /left、/right 前缀，这里一并接住。
+            replay_marker = "/api/replay/"
+            if replay_marker in path:
+                from urllib.parse import unquote
+                head, _, tail = path.partition(replay_marker)
+                if tail and "/" not in tail and (not head or head in mounts):
+                    case_id = unquote(tail).strip()
+                    if head:
+                        # 挂载前缀优先：/left/api/replay/actuated 必取左路数据
+                        bundle = rp.build_replay_bundle(mounts[head], case_id)
+                    else:
+                        sources = replay_case_sources(mounts)
+                        worker = sources.get(case_id)
+                        if worker is not None:
+                            bundle = rp.build_replay_bundle(worker, case_id)
+                        elif case_id in {"compare", "both", "all"}:
+                            cases: dict[str, dict] = {}
+                            for p, w in mounts.items():
+                                if not p:
+                                    continue
+                                # 同时提供槽位名（left）与策略目录名（actuated）
+                                for key in {p, p.lstrip("/"), w.run_dir.name}:
+                                    cases[key] = rp.build_replay_bundle(w, key)
+                            bundle = {"ok": True, "case_id": "compare", "cases": cases}
+                        else:
+                            self._json(
+                                {"ok": False, "error": f"未知的 case_id: {case_id}"},
+                                status=404,
+                            )
+                            return
+                    self._json_compact(bundle)
+                    return
 
             # 1) 回放 API（/left/api/*、/right/api/*，以及裸 /api/health 汇总）
             prefix, worker, sub = rp.match_mount(mounts, path)
@@ -601,6 +689,23 @@ def build_demo_handler(site: DemoSite, mounts: dict[str, rp.ReplayWorker]):
             # /assets/* 文件名带 content hash（内容不变）→ 长缓存；
             # index.html 引用会随构建变 → 保持 no-store。
             cache = 31536000 if "/assets/" in path else 0
+            # 预设回放 JSON 体积较大：有同名 .gz 且浏览器支持时直接回压缩版，
+            # 浏览器透明解压，前端代码无需感知。
+            gz = target.with_name(target.name + ".gz")
+            if (
+                target.suffix.lower() == ".json"
+                and gz.is_file()
+                and "gzip" in self.headers.get("Accept-Encoding", "").lower()
+            ):
+                body = gz.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Encoding", "gzip")
+                self.send_header("Cache-Control", f"public, max-age={cache}" if cache else "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             self._bytes(target.read_bytes(), ctype, cache_seconds=cache)
 
         def log_message(self, fmt: str, *args) -> None:

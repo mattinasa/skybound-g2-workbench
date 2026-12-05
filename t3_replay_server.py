@@ -191,6 +191,81 @@ def load_tls(tls_file: Path) -> dict[float, list[dict]]:
 
 
 # --------------------------------------------------------------------------
+# 一次性回放包（前端零轮询）
+# --------------------------------------------------------------------------
+def build_replay_bundle(worker: "ReplayWorker", case_id: str = "") -> dict:
+    """把整场回放导出成一份 JSON：场景几何 + 每帧车辆/信号灯。
+
+    前端加载一次就放到内存，之后本地 rAF 插值播放，不再每秒请求 /api/state。
+    数据结构刻意与现有 /api/state 的 SimulationState 对齐，前端切换来源时
+    不需要两套渲染代码。
+    """
+    with worker._lock:
+        times = list(worker._times)
+        fcd = {t: [dict(v) for v in vs] for t, vs in worker._fcd.items()}
+        tls = {t: [dict(x) for x in xs] for t, xs in worker._tls.items()}
+        scene = dict(worker._scene)
+        scene_id = worker._scene_id
+    last_tls = max(tls) if tls else None
+    frames: list[dict] = []
+    for t in times:
+        vehicles = fcd.get(t, [])
+        lights = tls.get(t) or (tls.get(last_tls) if last_tls is not None else None) or []
+        speeds = [v.get("speed_ms", 0.0) for v in vehicles]
+        frames.append(
+            {
+                "time_s": t,
+                "vehicles": vehicles,
+                "vehicle_count": len(vehicles),
+                "traffic_lights": lights,
+                "current_mean_speed_ms": (
+                    round(sum(speeds) / len(speeds), 3) if speeds else 0.0
+                ),
+            }
+        )
+    return {
+        "ok": True,
+        "case_id": case_id or worker.current_scene_id(),
+        "scene_id": scene_id,
+        "scene": scene,
+        "duration_s": times[-1] if times else 0.0,
+        "frame_count": len(frames),
+        "source": "replay",
+        "frames": frames,
+    }
+
+
+def build_replay_bundle_from_dir(run_dir: Path, case_id: str = "") -> dict:
+    """从运行目录直接导出回放包（给预设 JSON 生成脚本复用）。"""
+    fcd_file = Path(run_dir) / "fcd.xml"
+    tls_file = Path(run_dir) / "tls_states.xml"
+    net_file = None
+    preferred = Path(run_dir) / "net.net.xml"
+    if preferred.is_file():
+        net_file = preferred
+    else:
+        candidates = sorted(Path(run_dir).glob("*.net.xml"))
+        net_file = candidates[0] if candidates else None
+    if net_file is None:
+        raise FileNotFoundError(f"{run_dir} 里没有 *.net.xml")
+    times, fcd = load_fcd(fcd_file)
+    tls = load_tls(tls_file)
+    scene = load_scene_geometry(net_file)
+
+    class _StandIn:
+        pass
+
+    stub = _StandIn()
+    stub._lock = threading.Lock()
+    stub._times = times
+    stub._fcd = fcd
+    stub._tls = tls
+    stub._scene = scene
+    stub._scene_id = Path(run_dir).name
+    return build_replay_bundle(stub, case_id or Path(run_dir).name)  # type: ignore[arg-type]
+
+
+# --------------------------------------------------------------------------
 # 回放
 # --------------------------------------------------------------------------
 class ReplayWorker:
