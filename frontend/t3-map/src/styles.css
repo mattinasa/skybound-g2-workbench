@@ -458,53 +458,75 @@ button:disabled {
   color: #192d31;
 }
 
-/* ---- 连接状态徽章：后台在线绿灯 / 仅预设 Demo 黄灯 ---- */
-.conn-badge {
+/* ---- 顶部双状态指示灯：后台服务 / 回放数据，各自独立亮灯 ---- */
+.status-lamps {
   position: fixed;
   z-index: 30;
   top: 12px;
   right: 14px;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(90vw, 330px);
-  padding: 8px 13px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
-  box-shadow: 0 6px 20px rgba(4, 16, 12, 0.18);
+  max-width: min(90vw, 520px);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  backdrop-filter: blur(8px);
 }
 
-.conn-badge i {
+.status-lamps .lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(4, 16, 12, 0.18);
+  backdrop-filter: blur(8px);
+  white-space: nowrap;
+}
+
+.status-lamps .lamp i {
   flex: 0 0 auto;
   width: 9px;
   height: 9px;
   border-radius: 999px;
 }
 
-.conn-badge.online {
+.status-lamps .lamp.online {
   color: #d8f7e8;
   background: rgba(14, 58, 43, 0.92);
   border-color: rgba(80, 220, 160, 0.35);
 }
 
-.conn-badge.online i {
+.status-lamps .lamp.online i {
   background: #3ddc97;
   box-shadow: 0 0 10px #3ddc97;
 }
 
-.conn-badge.offline {
+.status-lamps .lamp.offline {
   color: #fff1cf;
   background: rgba(84, 61, 16, 0.92);
   border-color: rgba(245, 196, 81, 0.4);
 }
 
-.conn-badge.offline i {
+.status-lamps .lamp.offline i {
   background: #f5c451;
   box-shadow: 0 0 10px #f5c451;
+}
+
+.status-lamps .lamp b {
+  font-weight: 800;
+}
+
+.status-lamps .lamp-hint {
+  color: #9fb0c2;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+}
+
+.demo-mode .status-lamps .lamp-hint {
+  color: #5d7275;
+  text-shadow: none;
 }
 
 /* ---- 底部回放条：播放 / 倍速 / 进度拖动 ---- */
@@ -544,6 +566,48 @@ button:disabled {
 .speed-group button.active {
   color: #04120c;
   background: #52e6a6;
+}
+
+/* UAV 巡检视野勾选框：蓝图口径「开启 UAV 无人机巡检视野（示意）」 */
+.drone-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid #314862;
+  border-radius: 8px;
+  color: #a9bdd2;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.drone-toggle input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #4a90d9;
+  cursor: pointer;
+}
+
+.drone-toggle.on {
+  color: #bcd9f7;
+  border-color: rgba(74, 144, 217, 0.6);
+  background: rgba(74, 144, 217, 0.16);
+}
+
+.demo-mode .drone-toggle {
+  color: #42645a;
+  border-color: #b9cfc6;
+  background: #e8f0ea;
+}
+
+.demo-mode .drone-toggle.on {
+  color: #2f6ea8;
+  border-color: #9dc3e8;
+  background: #e6f1fb;
 }
 
 .playback-range {

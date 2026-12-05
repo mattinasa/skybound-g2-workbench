@@ -17,6 +17,8 @@ interface Props {
   playbackRef?: RefObject<PlaybackController>;
   /** 占道施工标注：事件时间窗内在对应进口道高亮 🚧。 */
   workzone?: WorkzoneMarker | null;
+  /** 无人机巡检示意：开启后在路口上方画四旋翼与扫描圈。 */
+  droneOn?: boolean;
 }
 
 interface Transform {
@@ -286,6 +288,54 @@ function drawWorkzone(
   context.restore();
 }
 
+/**
+ * UAV 俯视感知框（V2 示意）：按蓝图设想，在画布上画一个覆盖整片路网的
+ * 蓝色虚线矩形，表示无人机俯视监控的视野范围；左上角挂标签说明是示意。
+ * 纯视觉示意，不接真实设备。
+ */
+function drawDrone(
+  context: CanvasRenderingContext2D,
+  sz: { width: number; height: number },
+  timeS: number,
+) {
+  const inset = 20;
+  const x = inset;
+  const y = inset + 8;
+  const w = sz.width - inset * 2;
+  const h = sz.height - inset * 2 - 8;
+
+  context.save();
+
+  // 视野范围：淡蓝半透明底 + 蓝色虚线框，随时间轻微呼吸，表示正在巡检
+  const pulse = 0.5 + 0.5 * Math.sin(timeS * 0.8);
+  context.fillStyle = `rgba(74, 144, 217, ${0.03 + 0.03 * pulse})`;
+  context.strokeStyle = `rgba(74, 144, 217, ${0.66 + 0.22 * pulse})`;
+  context.lineWidth = 1.6;
+  context.setLineDash([8, 5]);
+  context.beginPath();
+  context.roundRect(x, y, w, h, 10);
+  context.fill();
+  context.stroke();
+  context.setLineDash([]);
+
+  // 标签：压在框左上角线上
+  const label = "🚁 UAV 俯视感知框";
+  context.font = "600 11px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  const bw = context.measureText(label).width + 14;
+  context.shadowColor = "rgba(30, 60, 90, 0.22)";
+  context.shadowBlur = 5;
+  context.fillStyle = "#4a90d9";
+  context.beginPath();
+  context.roundRect(x, y - 9, bw, 20, 5);
+  context.fill();
+  context.shadowBlur = 0;
+  context.fillStyle = "#ffffff";
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.fillText(label, x + 7, y + 1);
+  context.restore();
+}
+
 function bodyColor(vehicle: Vehicle): string {
   // 缓行 / 排队车辆统一用暖红，方便一眼看出拥堵位置
   if (vehicle.speed_ms < 1.5) return "#d9735f";
@@ -535,6 +585,7 @@ export default function TrafficCanvas({
   frames,
   playbackRef,
   workzone,
+  droneOn,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 520 });
@@ -545,8 +596,8 @@ export default function TrafficCanvas({
   const staticKeyRef = useRef("");
   // 用 ref 镜像高频变化的 props/size：raf 循环每帧读最新值，
   // 但无需因 state 更新而重建循环本身。
-  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef, workzone });
-  propsRef.current = { state, selectedVehicleId, frames, playbackRef, workzone };
+  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef, workzone, droneOn });
+  propsRef.current = { state, selectedVehicleId, frames, playbackRef, workzone, droneOn };
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const focusRef = useRef(focusRadius);
@@ -664,7 +715,7 @@ export default function TrafficCanvas({
         if (layer) context.drawImage(layer, 0, 0, sz.width, sz.height);
 
         const transform = frameRef.current.transform;
-        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb, workzone: wz } = propsRef.current;
+        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb, workzone: wz, droneOn: drone } = propsRef.current;
         if (transform) {
           // 播放时钟只在画布的 rAF 里推进：一帧一次，60FPS，零 HTTP 轮询。
           // UI 的进度条/倍速按钮只改这个 controller 的字段，不参与渲染循环。
@@ -717,6 +768,13 @@ export default function TrafficCanvas({
             const ctrl = pb?.current;
             const clock = ctrl?.data ? ctrl.time : viewState.time_s;
             drawWorkzone(context, wz, transform, clock);
+          }
+
+          // 8) UAV 俯视感知框（V2 示意）：开关打开时覆盖整片路网，随播放头呼吸。
+          if (drone) {
+            const ctrl = pb?.current;
+            const clock = ctrl?.data ? ctrl.time : viewState.time_s;
+            drawDrone(context, sz, clock);
           }
         }
       }

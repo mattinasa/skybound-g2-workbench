@@ -91,6 +91,8 @@ export default function App() {
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   // 占道施工标注：由父页面在下达新仿真时一并注入，随播放时间显隐。
   const [workzone, setWorkzone] = useState<WorkzoneMarker | null>(null);
+  // 无人机巡检示意开关：纯前端视觉标注，不接真实设备。
+  const [droneOn, setDroneOn] = useState(false);
   // 播放器只有一个实例，全部高频状态在 ref 里；UI 用 10Hz 的 tick 同步显示。
   const controllerRef = useRef(createController());
   const [uiTick, setUiTick] = useState(0);
@@ -318,15 +320,24 @@ export default function App() {
     notifyLocal();
   }
 
-  const connectionText = online
-    ? "目前后台已连接 · 可实际实时测试"
-    : "服务器目前未连接 · 仅体验预设演示案例 Demo";
-
+  // 顶部双状态指示灯：后台连接 + 回放数据，各自独立亮灯。
+  // 断网/断后台时第一盏自动转黄并降级到预设 Demo，与验收口径一致。
   return (
     <main className={`app-shell${DEMO_MODE ? " demo-mode" : ""}`}>
-      <div className={`conn-badge ${online ? "online" : "offline"}`}>
-        <i />
-        <span>{connectionText}</span>
+      <div className="status-lamps" role="status" aria-label="运行状态指示">
+        <div className={`lamp ${online ? "online" : "offline"}`}>
+          <i />
+          <span>后台服务</span>
+          <b>{online ? "已连接" : "未连接"}</b>
+        </div>
+        <div className={`lamp ${ready ? "online" : "offline"}`}>
+          <i />
+          <span>回放数据</span>
+          <b>{ready ? "就绪" : "加载中"}</b>
+        </div>
+        <span className="lamp-hint">
+          {online ? "可实际实时测试" : "断网时自动切换预设 Demo"}
+        </span>
       </div>
 
       {!DEMO_MODE && (
@@ -385,6 +396,7 @@ export default function App() {
               focusRadius={DEMO_MODE ? 60 : undefined}
               playbackRef={controllerRef}
               workzone={workzone}
+              droneOn={droneOn}
             />
             {!ready && (
               <div className="offline-overlay">
@@ -415,6 +427,17 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <label
+              className={`drone-toggle ${droneOn ? "on" : ""}`}
+              title="在地图上叠加 UAV 俯视感知框（示意）"
+            >
+              <input
+                type="checkbox"
+                checked={droneOn}
+                onChange={(event) => setDroneOn(event.target.checked)}
+              />
+              🚁 开启 UAV 无人机巡检视野
+            </label>
             <input
               className="playback-range"
               type="range"
