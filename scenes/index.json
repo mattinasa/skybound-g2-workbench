@@ -110,7 +110,102 @@
       "description": "5 个路口 / 16 条边的 SUMO 路网。",
       "has_tls": false,
       "strategies": []
+    },
+    {
+      "id": "peak_bus",
+      "name": "早高峰 + 公交优先场景",
+      "type": "preset",
+      "scene": "scenes/peak_bus/scene.json",
+      "net": "scenes/peak_bus/net.net.xml",
+      "routes": "scenes/peak_bus/routes.rou.xml",
+      "cfg": "scenes/peak_bus/sim.sumocfg",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 1200,
+          "bus_period_s": 300,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "单路口早高峰场景：四个方向各 1200 veh/h 小汽车，并设置直行、左转、右转三条公交线路，每 300 秒发车。",
+      "has_tls": true,
+      "strategies": [
+        "actuated",
+        "static"
+      ]
+    },
+    {
+      "id": "construction",
+      "name": "北进口占道施工场景",
+      "type": "preset",
+      "scene": "scenes/construction/scene.json",
+      "net": "scenes/construction/net.net.xml",
+      "routes": "scenes/construction/routes.rou.xml",
+      "cfg": "scenes/construction/sim.sumocfg",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 600,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "单路口北进口一条车道占道施工，保留另一条车道通行；车流保持 600 veh/h。",
+      "has_tls": true,
+      "strategies": [
+        "actuated",
+        "static"
+      ]
+    },
+    {
+      "id": "policy_before",
+      "name": "2x2现状对比",
+      "type": "preset",
+      "scene": "scenes/policy_before/scene.json",
+      "net": "scenes/policy_before/single.net.xml",
+      "routes": "scenes/policy_before/single.rou.xml",
+      "cfg": "scenes/policy_before/single.sumocfg",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 800,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "2x2 网格现状场景，保持原有路网，车流为 800 veh/h。",
+      "has_tls": false,
+      "strategies": []
+    },
+    {
+      "id": "policy_after",
+      "name": "2x2新开支路",
+      "type": "preset",
+      "scene": "scenes/policy_after/scene.json",
+      "net": "scenes/policy_after/single.net.xml",
+      "routes": "scenes/policy_after/single.rou.xml",
+      "cfg": "scenes/policy_after/single.sumocfg",
+      "default_params": {
+        "routes": {
+          "mode": "vph",
+          "vph": 800,
+          "seed": 42
+        },
+        "run": {
+          "duration_s": 600
+        }
+      },
+      "description": "2x2 网格政策场景，在 B0 与 A1 之间新增双向对角支路，车流为 800 veh/h。",
+      "has_tls": false,
+      "strategies": []
     }
   ],
-  "updated_at": "2026-11-09"
+  "updated_at": "2026-12-06"
 }

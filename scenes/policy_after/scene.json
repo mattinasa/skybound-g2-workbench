@@ -1,0 +1,178 @@
+{
+  "schema_version": 2,
+  "id": "policy_after",
+  "name": "2x2新开支路",
+  "type": "preset",
+  "net": "scenes/policy_after/single.net.xml",
+  "routes": "scenes/policy_after/single.rou.xml",
+  "cfg": "scenes/policy_after/single.sumocfg",
+  "description": "2x2 网格政策场景，在 B0 与 A1 之间新增双向对角支路，车流为 800 veh/h。",
+  "default_params": {
+    "routes": {
+      "mode": "vph",
+      "vph": 800,
+      "seed": 42
+    },
+    "run": {
+      "duration_s": 600
+    }
+  },
+  "param_ranges": {
+    "vph": {
+      "min": 1,
+      "max": 3600,
+      "unit": "veh/h"
+    },
+    "flows": {
+      "min": 1,
+      "max": 5000,
+      "unit": "veh"
+    },
+    "duration_s": {
+      "min": 60,
+      "max": 7200,
+      "unit": "s"
+    },
+    "seed": {
+      "min": 0,
+      "max": 999999
+    }
+  },
+  "tls": {
+    "has_tls": false,
+    "programs": [],
+    "strategies": []
+  },
+  "junction_count": 4,
+  "edge_count": 10,
+  "cfg_outputs": [
+    "summary",
+    "tripinfo"
+  ],
+  "warnings": [
+    "所有边都没有 name 属性：只能用 edge id 引用，不能用街道名。",
+    "路网没有信号灯（tlLogic=0）：无法展示信号状态，也无法做策略对比。"
+  ],
+  "entry_edges": [
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null,
+      "label": "西侧入口",
+      "side": "西",
+      "travel": "东行",
+      "primary": true
+    }
+  ],
+  "exit_edges": [
+    {
+      "id": "A1A0",
+      "from": "A1",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 287.2,
+      "name": null,
+      "label": "南侧出口",
+      "side": "南",
+      "travel": "南行",
+      "primary": true
+    }
+  ],
+  "edges": [
+    {
+      "id": "A0A1",
+      "from": "A0",
+      "to": "A1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "A0B0",
+      "from": "A0",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "A1A0",
+      "from": "A1",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "A1B0_policy",
+      "from": "A1",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 20.0,
+      "length_m": 385.36,
+      "name": null
+    },
+    {
+      "id": "A1B1",
+      "from": "A1",
+      "to": "B1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "B0A0",
+      "from": "B0",
+      "to": "A0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "B0A1_policy",
+      "from": "B0",
+      "to": "A1",
+      "lanes": 2,
+      "speed_ms": 20.0,
+      "length_m": 385.36,
+      "name": null
+    },
+    {
+      "id": "B0B1",
+      "from": "B0",
+      "to": "B1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "B1A1",
+      "from": "B1",
+      "to": "A1",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    },
+    {
+      "id": "B1B0",
+      "from": "B1",
+      "to": "B0",
+      "lanes": 2,
+      "speed_ms": 13.89,
+      "length_m": 274.15,
+      "name": null
+    }
+  ]
+}
