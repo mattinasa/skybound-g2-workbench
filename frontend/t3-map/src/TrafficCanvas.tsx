@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
-import type { FrameBuffer, Point, SceneGeometry, SimulationState, Vehicle } from "./types";
+import type { FrameBuffer, Point, SceneGeometry, SimulationState, Vehicle, WorkzoneMarker } from "./types";
 import { sampleBundle, type PlaybackController } from "./playback";
 
 interface Props {
@@ -15,6 +15,8 @@ interface Props {
   frames?: RefObject<FrameBuffer | null>;
   /** 一次性加载的回放控制器：rAF 每帧本地采样插值，零 HTTP 轮询。 */
   playbackRef?: RefObject<PlaybackController>;
+  /** 占道施工标注：事件时间窗内在对应进口道高亮 🚧。 */
+  workzone?: WorkzoneMarker | null;
 }
 
 interface Transform {
@@ -204,6 +206,83 @@ function drawSignal(
   context.beginPath();
   context.arc(x, y, 3.1, 0, Math.PI * 2);
   context.fill();
+  context.restore();
+}
+
+/**
+ * 占道施工标注：在事件时间窗内，于对应进口道画橙色警示区 + 🚧 标签。
+ * 坐标是 SUMO 路网坐标，经 transform 换算到画布；演示模式聚焦 ±60m，
+ * 标注点距路口 45m，仍在视野内。只在 [start_s, end_s] 显示，随播放头显隐。
+ */
+function drawWorkzone(
+  context: CanvasRenderingContext2D,
+  marker: WorkzoneMarker,
+  transform: Transform,
+  timeS: number,
+) {
+  if (timeS < marker.start_s || timeS > marker.end_s) return;
+  const cx = transform.x(marker.x);
+  const cy = transform.y(marker.y);
+  const meter = transform.scale;
+  const vertical = marker.alias === "N2C" || marker.alias === "S2C";
+  const longPx = Math.max(30, 26 * meter); // 沿车道方向
+  const widePx = Math.max(16, 7.2 * meter); // 横跨车道
+  const w = vertical ? widePx : longPx;
+  const h = vertical ? longPx : widePx;
+
+  context.save();
+  // 呼吸感：透明度随时间轻微起伏，提示这是"进行中的事件"
+  const pulse = 0.24 + 0.08 * Math.sin(timeS * 0.35);
+  context.fillStyle = `rgba(214, 112, 40, ${pulse})`;
+  context.strokeStyle = "#c8641f";
+  context.lineWidth = 1.6;
+  context.setLineDash([6, 4]);
+  context.beginPath();
+  context.roundRect(cx - w / 2, cy - h / 2, w, h, 4);
+  context.fill();
+  context.stroke();
+  context.setLineDash([]);
+
+  // 斜向警示条纹（裁进矩形内，不溢出路面）
+  context.save();
+  context.beginPath();
+  context.roundRect(cx - w / 2, cy - h / 2, w, h, 4);
+  context.clip();
+  context.strokeStyle = "rgba(255, 236, 200, 0.55)";
+  context.lineWidth = 2;
+  const step = 9;
+  for (let d = -h - w; d < w + h; d += step) {
+    context.beginPath();
+    context.moveTo(cx - w / 2 + d, cy - h / 2);
+    context.lineTo(cx - w / 2 + d + h, cy + h / 2);
+    context.stroke();
+  }
+  context.restore();
+
+  // 🚧 标签气泡，置于警示区上方，避免盖住车辆
+  const label = marker.label || "🚧 占道施工区";
+  context.font = "600 11px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  const tw = context.measureText(label).width;
+  const bw = tw + 16;
+  const bh = 20;
+  const bx = cx - bw / 2;
+  const by = cy - h / 2 - bh - 6;
+  context.shadowColor = "rgba(80, 40, 10, 0.28)";
+  context.shadowBlur = 6;
+  context.shadowOffsetY = 2;
+  context.fillStyle = "#fff7ec";
+  context.strokeStyle = "#c8641f";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.roundRect(bx, by, bw, bh, 6);
+  context.fill();
+  context.stroke();
+  context.shadowBlur = 0;
+  context.shadowOffsetY = 0;
+  context.fillStyle = "#8a4413";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(label, cx, by + bh / 2 + 0.5);
   context.restore();
 }
 
@@ -455,6 +534,7 @@ export default function TrafficCanvas({
   focusRadius,
   frames,
   playbackRef,
+  workzone,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ width: 800, height: 520 });
@@ -465,8 +545,8 @@ export default function TrafficCanvas({
   const staticKeyRef = useRef("");
   // 用 ref 镜像高频变化的 props/size：raf 循环每帧读最新值，
   // 但无需因 state 更新而重建循环本身。
-  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef });
-  propsRef.current = { state, selectedVehicleId, frames, playbackRef };
+  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef, workzone });
+  propsRef.current = { state, selectedVehicleId, frames, playbackRef, workzone };
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const focusRef = useRef(focusRadius);
@@ -584,7 +664,7 @@ export default function TrafficCanvas({
         if (layer) context.drawImage(layer, 0, 0, sz.width, sz.height);
 
         const transform = frameRef.current.transform;
-        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb } = propsRef.current;
+        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb, workzone: wz } = propsRef.current;
         if (transform) {
           // 播放时钟只在画布的 rAF 里推进：一帧一次，60FPS，零 HTTP 轮询。
           // UI 的进度条/倍速按钮只改这个 controller 的字段，不参与渲染循环。
@@ -629,6 +709,14 @@ export default function TrafficCanvas({
           // 6) 车辆：相邻两秒之间按 vehicle_id 线性插值后的结果
           for (const vehicle of viewState.vehicles) {
             drawVehicle(context, vehicle, transform, vehicle.id === sel);
+          }
+
+          // 7) 占道施工标注：只在新仿真下发后出现，且只在事件时间窗内显示。
+          //    播放头取 controller.time（rAF 里刚推进过），与画面严格同步。
+          if (wz) {
+            const ctrl = pb?.current;
+            const clock = ctrl?.data ? ctrl.time : viewState.time_s;
+            drawWorkzone(context, wz, transform, clock);
           }
         }
       }

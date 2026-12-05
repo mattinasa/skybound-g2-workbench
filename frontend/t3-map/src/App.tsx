@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import TrafficCanvas from "./TrafficCanvas";
-import type { SimulationState, Vehicle } from "./types";
+import type { SimulationState, Vehicle, WorkzoneMarker } from "./types";
 import {
   caseFromApi,
   createController,
@@ -89,6 +89,8 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [message, setMessage] = useState("正在加载回放数据…");
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  // 占道施工标注：由父页面在下达新仿真时一并注入，随播放时间显隐。
+  const [workzone, setWorkzone] = useState<WorkzoneMarker | null>(null);
   // 播放器只有一个实例，全部高频状态在 ref 里；UI 用 10Hz 的 tick 同步显示。
   const controllerRef = useRef(createController());
   const [uiTick, setUiTick] = useState(0);
@@ -190,10 +192,42 @@ export default function App() {
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as
-        | { source?: string; action?: string; value?: number; t?: number }
+        | {
+            source?: string;
+            action?: string;
+            value?: number;
+            t?: number;
+            bundle?: unknown;
+            workzone?: WorkzoneMarker | null;
+          }
         | null;
       if (!data || data.source !== "skybound-host") return;
       const controller = controllerRef.current;
+
+      // 父页面下达一次新仿真：把整场轨迹一次性注入内存，立即从头 60FPS 播放。
+      // 走与初始加载相同的 normalizeBundle，复用宋的零轮询 rAF 插值链路。
+      if (data.action === "loadBundle") {
+        try {
+          const bundle = normalizeBundle(data.bundle, caseId, "live");
+          if (!bundle) throw new Error("轨迹数据为空或格式不正确");
+          controller.data = bundle;
+          controller.time = 0;
+          controller.speed = 1;
+          controller.playing = true;
+          controller.lastRealAt = performance.now();
+          setScene(bundle.scene);
+          setWorkzone(data.workzone ?? null);
+          setReady(true);
+          setSelectedVehicleId(null);
+          setMessage("");
+          setOnline(true);
+          bump();
+        } catch (error) {
+          setMessage(error instanceof Error ? error.message : "轨迹注入失败");
+        }
+        return;
+      }
+
       if (!controller.data) return;
       switch (data.action) {
         case "pause":
@@ -350,6 +384,7 @@ export default function App() {
               onSelectVehicle={setSelectedVehicleId}
               focusRadius={DEMO_MODE ? 60 : undefined}
               playbackRef={controllerRef}
+              workzone={workzone}
             />
             {!ready && (
               <div className="offline-overlay">

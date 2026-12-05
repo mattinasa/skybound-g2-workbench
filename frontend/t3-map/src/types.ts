@@ -60,6 +60,19 @@ export interface SimulationState {
   error: string | null;
 }
 
+/** 占道施工事件标注（父页面通过 postMessage 注入，随新轨迹一起下发）。 */
+export interface WorkzoneMarker {
+  edge: string;
+  alias: string;
+  side: string;
+  /** SUMO 路网坐标（与 fcd 车辆同坐标系）。 */
+  x: number;
+  y: number;
+  start_s: number;
+  end_s: number;
+  label: string;
+}
+
 /** 前端插值播放的帧缓冲：网络只传关键帧（/api/state 轮询），
  * 渲染端在相邻两帧之间按自适应播放时钟线性插值，把网络抖动
  * 吸收成平滑运动——对齐本地全量数据预览的流畅观感，消除"掉帧"。 */
