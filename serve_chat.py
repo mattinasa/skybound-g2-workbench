@@ -516,6 +516,19 @@ async function loadShowcase(id) {
   document.getElementById("diagnosis").textContent =
     "本 case 为历史已保存结果，指标见下方对比表（未重跑 SUMO）。";
 
+  // 场景助手回复：用与实时仿真完全相同的 renderDecision 样式
+  // （工具调用轨迹 + AI 推演结论），内容来自该 case 保存时的 dialog.json
+  try {
+    const dres = await fetch(withSC(
+      "/showcase-data/" + encodeURIComponent(id) + "/dialog.json"
+    ), {cache:"no-store"});
+    if (dres.ok) {
+      const dlg = await dres.json();
+      const botBubble = document.querySelector("#messages .msg.bot:last-of-type .bubble");
+      if (botBubble) { botBubble.classList.add("decision"); botBubble.innerHTML = renderDecision(dlg); }
+    }
+  } catch (err) { /* 对话样式可选，失败不影响地图回放 */ }
+
   try {
     // 右侧：两路分别注入该 case 已保存的完整轨迹（与 run() 注入方式完全一致）
     for (const [frame, strategy] of [["leftFrame","actuated"], ["rightFrame","static"]]) {
