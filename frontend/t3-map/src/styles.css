@@ -391,22 +391,32 @@ button:disabled {
 .demo-mode {
   width: 100%;
   max-width: none;
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
   padding: 0;
+  overflow: hidden;
   background: #eef3ee;
+  display: flex;
+  flex-direction: column;
 }
 
 .demo-mode .workspace {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .demo-mode .map-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  /* 去掉基础样式的 backdrop-filter：它会为 fixed 子元素创建包含块，
-     导致底部回放栏相对卡片而非视口定位 */
+  /* 关掉基础样式的 backdrop-filter：demo 页是纯 flex 布局，避免额外合成层 */
   backdrop-filter: none;
 }
 
@@ -445,10 +455,11 @@ button:disabled {
 }
 
 .demo-mode .canvas-wrap {
-  /* 地图只占视口减去底部固定栏的高度；回放栏 position:fixed 独立在下方，
-     不与地图一起滚动/缩放，也不会被 340px 矮 iframe 挤出视口 */
-  height: calc(100vh - 52px);
-  min-height: 0;
+  /* 画布吃掉剩余空间，播放条靠 flex 固定在卡片底部，
+     不再用 calc(100vh - Npx) 预留——那种算法在窄 iframe 下会把播放条挤出视口。 */
+  flex: 1;
+  min-height: 120px;
+  height: auto;
   border-top: 0;
 }
 
@@ -536,12 +547,29 @@ button:disabled {
 /* ---- 底部回放条：播放 / 倍速 / 进度拖动 ---- */
 .playback-bar {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   min-height: 52px;
   padding: 8px 16px;
   border-top: 1px solid rgba(98, 133, 174, 0.16);
   background: rgba(8, 17, 29, 0.72);
+}
+
+/* 第一行：播放 / 倍速 / UAV 开关（三者并排，不换行）；第二行：进度条 + 时钟。 */
+.playback-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.playback-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
 }
 
 .playback-bar button {
@@ -602,8 +630,8 @@ button:disabled {
   background: rgba(74, 144, 217, 0.16);
 }
 
-/* 工作台演示 iframe 里同样保留 UAV 开关，只把配色换成浅色主题；
-   不能因为底栏改成 fixed 就把这个按键删掉。 */
+/* 工作台演示 iframe 里保留 UAV 开关，只把配色换成浅色主题；
+   底栏无论是 fixed 还是 flex 布局，这个按键都不能删。 */
 .demo-mode .drone-toggle {
   color: #42645a;
   border-color: #b9cfc6;
@@ -645,16 +673,32 @@ button:disabled {
 }
 
 .demo-mode .playback-bar {
-  /* 像顶部标题一样独立成栏：固定在 iframe 视口底部，脱离地图文档流 */
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  min-height: 52px;
+  /* 独立 flex item 钉在 100vh 容器底部，不与地图一起滚动/缩放 */
+  position: relative;
+  z-index: 5;
+  flex: 0 0 auto;
   background: #f7faf8;
   border-top: 1px solid #d8e3db;
   box-shadow: 0 -3px 12px rgba(30, 60, 50, 0.08);
+}
+
+/* 窄 iframe：压缩控件尺寸，让播放键 / 倍速 / UAV 三者同排 */
+.demo-mode .playback-bar button {
+  padding: 5px 8px;
+}
+
+.demo-mode .playback-bar .play-toggle {
+  min-width: 34px;
+}
+
+.demo-mode .speed-group {
+  gap: 2px;
+}
+
+.demo-mode .drone-toggle {
+  padding: 5px 7px;
+  gap: 4px;
+  font-size: 11px;
 }
 
 .demo-mode .speed-group button {
@@ -675,62 +719,5 @@ button:disabled {
   background: linear-gradient(90deg, #2e9a72 0%, #2e9a72 var(--progress, 0%), #c9d8ce var(--progress, 0%), #c9d8ce 100%);
 }
 
-/* 双地图 iframe 宽度约 420~600px：底栏仍是固定在底部的单行，
-   这里把各控件压紧、UAV 长文案收成短标签，保证 UAV 按键保留且整条不溢出。 */
-@media (max-width: 620px) {
-  .demo-mode .playback-bar {
-    gap: 8px;
-    padding: 6px 10px;
-    overflow: hidden;
-  }
-
-  .demo-mode .playback-bar .play-toggle {
-    min-width: 32px;
-    padding: 5px 8px;
-  }
-
-  .demo-mode .speed-group {
-    gap: 3px;
-  }
-
-  .demo-mode .speed-group button {
-    padding: 5px 6px;
-    font-size: 11px;
-  }
-
-  .demo-mode .drone-toggle {
-    gap: 4px;
-    padding: 5px 6px;
-    font-size: 11px;
-  }
-
-  .demo-mode .drone-toggle input {
-    width: 13px;
-    height: 13px;
-  }
-
-  .demo-mode .drone-toggle .drone-label {
-    display: none;
-  }
-
-  /* 长文案收起后补一个短标签，按键依然能明确识别为 UAV */
-  .demo-mode .drone-toggle::after {
-    content: "UAV";
-    font-size: 11px;
-    font-weight: 700;
-  }
-
-  .demo-mode .playback-range {
-    flex: 1 1 40px;
-    min-width: 40px;
-  }
-
-  .demo-mode .playback-clock {
-    font-size: 11px;
-  }
-
-  /* 矮 iframe 里省掉总时长，只留当前时间，给 UAV 按键腾出横向空间 */
-  .demo-mode .clock-total {
-    display: none;
-  }
-}
+/* 底栏改为两行 flex 布局后，UAV 完整文案与完整时钟都能显示，
+   不再需要窄屏收短标签 / 隐藏总时长的挤压规则。 */

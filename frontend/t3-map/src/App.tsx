@@ -407,57 +407,60 @@ export default function App() {
             )}
           </div>
           <div className="playback-bar">
-            <button
-              className="play-toggle"
-              onClick={togglePlay}
-              disabled={!ready}
-              aria-label={ctrl.playing ? "暂停回放" : "播放回放"}
-            >
-              {ctrl.playing ? "Ⅱ" : "▶"}
-            </button>
-            <div className="speed-group" role="group" aria-label="播放倍速">
-              {SPEEDS.map((value) => (
-                <button
-                  key={value}
-                  className={ctrl.speed === value ? "active" : ""}
-                  onClick={() => chooseSpeed(value)}
-                  disabled={!ready}
-                >
-                  {value}x
-                </button>
-              ))}
+            <div className="playback-controls">
+              <button
+                className="play-toggle"
+                onClick={togglePlay}
+                disabled={!ready}
+                aria-label={ctrl.playing ? "暂停回放" : "播放回放"}
+              >
+                {ctrl.playing ? "Ⅱ" : "▶"}
+              </button>
+              <div className="speed-group" role="group" aria-label="播放倍速">
+                {SPEEDS.map((value) => (
+                  <button
+                    key={value}
+                    className={ctrl.speed === value ? "active" : ""}
+                    onClick={() => chooseSpeed(value)}
+                    disabled={!ready}
+                  >
+                    {value}x
+                  </button>
+                ))}
+              </div>
+              <label
+                className={`drone-toggle ${droneOn ? "on" : ""}`}
+                title="在地图上叠加 UAV 俯视感知框（示意）"
+              >
+                <input
+                  type="checkbox"
+                  checked={droneOn}
+                  onChange={(event) => setDroneOn(event.target.checked)}
+                />
+                🚁 开启 UAV 无人机巡检视野
+              </label>
             </div>
-            <label
-              className={`drone-toggle ${droneOn ? "on" : ""}`}
-              title="在地图上叠加 UAV 俯视感知框（示意）"
-            >
+            <div className="playback-track">
               <input
-                type="checkbox"
-                checked={droneOn}
-                onChange={(event) => setDroneOn(event.target.checked)}
+                className="playback-range"
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.5}
+                value={Math.min(ctrl.time, duration || 1)}
+                onChange={(event) => seek(Number(event.target.value))}
+                disabled={!ready}
+                style={
+                  {
+                    "--progress": `${duration ? (ctrl.time / duration) * 100 : 0}%`,
+                  } as CSSProperties
+                }
+                aria-label="回放进度"
               />
-              🚁 <span className="drone-label">开启 UAV 无人机巡检视野</span>
-            </label>
-            <input
-              className="playback-range"
-              type="range"
-              min={0}
-              max={duration || 1}
-              step={0.5}
-              value={Math.min(ctrl.time, duration || 1)}
-              onChange={(event) => seek(Number(event.target.value))}
-              disabled={!ready}
-              style={
-                {
-                  "--progress": `${duration ? (ctrl.time / duration) * 100 : 0}%`,
-                } as CSSProperties
-              }
-              aria-label="回放进度"
-            />
-            <span className="playback-clock">
-              {formatClock(ctrl.time)}
-              <span className="clock-total"> / {formatClock(duration)}</span>
-            </span>
+              <span className="playback-clock">
+                {formatClock(ctrl.time)} / {formatClock(duration)}
+              </span>
+            </div>
           </div>
         </div>
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<additional>
+    <variableSpeedSign id="wz_top0A0_0" lanes="top0A0_0">
+        <step time="0" speed="13.89"/>
+        <step time="100" speed="0.5"/>
+        <step time="400" speed="13.89"/>
+    </variableSpeedSign>
+    <variableSpeedSign id="wz_top0A0_1" lanes="top0A0_1">
+        <step time="0" speed="13.89"/>
+        <step time="100" speed="2.0"/>
+        <step time="400" speed="13.89"/>
+    </variableSpeedSign>
+</additional>

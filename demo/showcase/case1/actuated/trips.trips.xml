@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="5.0" minGap="2.5" maxSpeed="13.89" accel="2.6" decel="4.5" sigma="0.5"/>
+    <flow id="f1_right0A0_A0left0" type="car" begin="0" end="600" vehsPerHour="150" from="right0A0" to="A0left0" departLane="best" departSpeed="max"/>
+    <flow id="f2_top0A0_A0bottom0" type="car" begin="0" end="600" vehsPerHour="150" from="top0A0" to="A0bottom0" departLane="best" departSpeed="max"/>
+    <flow id="f3_bottom0A0_A0top0" type="car" begin="0" end="600" vehsPerHour="150" from="bottom0A0" to="A0top0" departLane="best" departSpeed="max"/>
+    <flow id="f4_left0A0_A0right0" type="car" begin="0" end="600" vehsPerHour="150" from="left0A0" to="A0right0" departLane="best" departSpeed="max"/>
+</routes>

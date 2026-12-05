@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "params": {
+    "ns_vph": 2200.0,
+    "ew_vph": 1800.0,
+    "include_bus": true,
+    "duration_s": 600,
+    "event_type": "workzone",
+    "event_edge": "N2C",
+    "event_start_s": 100,
+    "event_end_s": 400,
+    "template": "cross_1x1",
+    "_template_fallback": null,
+    "left": "actuated",
+    "right": "static",
+    "seed": 42,
+    "_seed": 42
+  },
+  "baseline": "actuated",
+  "rows": [
+    {
+      "strategy": "actuated",
+      "mean_speed_ms": 6.0035,
+      "avg_waiting_time_s": 16.32,
+      "max_waiting_time_s": 63.0,
+      "avg_travel_time_s": 65.78,
+      "avg_time_loss_s": 28.07,
+      "vehicles_completed": 604,
+      "avg_queue_veh": 20.25,
+      "max_queue_veh": 69.42,
+      "run_dir": "demo/showcase/_gen_case2/20261205_220011_775/actuated"
+    },
+    {
+      "strategy": "static",
+      "mean_speed_ms": 5.7025,
+      "avg_waiting_time_s": 17.73,
+      "max_waiting_time_s": 80.0,
+      "avg_travel_time_s": 69.25,
+      "avg_time_loss_s": 30.57,
+      "vehicles_completed": 566,
+      "avg_queue_veh": 22.57,
+      "max_queue_veh": 71.42,
+      "run_dir": "demo/showcase/_gen_case2/20261205_220011_775/static",
+      "delta_vs_actuated": {
+        "mean_speed_ms_pct": -5.0,
+        "avg_waiting_time_s_pct": 8.6,
+        "avg_travel_time_s_pct": 5.3
+      }
+    }
+  ],
+  "note": "同一路网/车流/seed=42，仅信号策略不同；百分比相对感应控制"
+}

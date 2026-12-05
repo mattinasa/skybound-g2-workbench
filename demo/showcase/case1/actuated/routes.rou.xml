@@ -1,0 +1,329 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- generated on 2026-11-27T21:41:32.877047+08:00 by Eclipse SUMO duarouter 1.28.0
+<duarouterConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/duarouterConfiguration.xsd">
+
+    <input>
+        <net-file value="C:\Users\13025\WorkBuddy\Claw\ChatSUMO-Agent\scenes\single_tls\net.net.xml"/>
+        <route-files value="C:\Users\13025\WorkBuddy\Claw\ChatSUMO-Agent\runs\compare\actuated\trips.trips.xml"/>
+    </input>
+
+    <output>
+        <output-file value="C:\Users\13025\WorkBuddy\Claw\ChatSUMO-Agent\runs\compare\actuated\routes.rou.xml"/>
+    </output>
+
+    <report>
+        <ignore-errors value="false"/>
+        <no-step-log value="true"/>
+    </report>
+
+    <random_number>
+        <seed value="42"/>
+    </random_number>
+
+</duarouterConfiguration>
+-->
+
+<routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/routes_file.xsd">
+    <vType id="car" length="5.00" minGap="2.50" maxSpeed="13.89" vClass="passenger" accel="2.6" decel="4.5" sigma="0.5"/>
+    <vehicle id="f1_right0A0_A0left0.0" type="car" depart="0.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.0" type="car" depart="0.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.0" type="car" depart="0.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.0" type="car" depart="0.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.1" type="car" depart="24.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.1" type="car" depart="24.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.1" type="car" depart="24.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.1" type="car" depart="24.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.2" type="car" depart="48.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.2" type="car" depart="48.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.2" type="car" depart="48.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.2" type="car" depart="48.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.3" type="car" depart="72.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.3" type="car" depart="72.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.3" type="car" depart="72.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.3" type="car" depart="72.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.4" type="car" depart="96.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.4" type="car" depart="96.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.4" type="car" depart="96.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.4" type="car" depart="96.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.5" type="car" depart="120.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.5" type="car" depart="120.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.5" type="car" depart="120.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.5" type="car" depart="120.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.6" type="car" depart="144.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.6" type="car" depart="144.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.6" type="car" depart="144.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.6" type="car" depart="144.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.7" type="car" depart="168.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.7" type="car" depart="168.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.7" type="car" depart="168.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.7" type="car" depart="168.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.8" type="car" depart="192.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.8" type="car" depart="192.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.8" type="car" depart="192.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.8" type="car" depart="192.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.9" type="car" depart="216.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.9" type="car" depart="216.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.9" type="car" depart="216.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.9" type="car" depart="216.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.10" type="car" depart="240.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.10" type="car" depart="240.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.10" type="car" depart="240.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.10" type="car" depart="240.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.11" type="car" depart="264.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.11" type="car" depart="264.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.11" type="car" depart="264.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.11" type="car" depart="264.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.12" type="car" depart="288.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.12" type="car" depart="288.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.12" type="car" depart="288.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.12" type="car" depart="288.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.13" type="car" depart="312.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.13" type="car" depart="312.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.13" type="car" depart="312.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.13" type="car" depart="312.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.14" type="car" depart="336.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.14" type="car" depart="336.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.14" type="car" depart="336.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.14" type="car" depart="336.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.15" type="car" depart="360.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.15" type="car" depart="360.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.15" type="car" depart="360.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.15" type="car" depart="360.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.16" type="car" depart="384.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.16" type="car" depart="384.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.16" type="car" depart="384.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.16" type="car" depart="384.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.17" type="car" depart="408.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.17" type="car" depart="408.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.17" type="car" depart="408.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.17" type="car" depart="408.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.18" type="car" depart="432.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.18" type="car" depart="432.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.18" type="car" depart="432.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.18" type="car" depart="432.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.19" type="car" depart="456.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.19" type="car" depart="456.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.19" type="car" depart="456.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.19" type="car" depart="456.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.20" type="car" depart="480.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.20" type="car" depart="480.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.20" type="car" depart="480.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.20" type="car" depart="480.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.21" type="car" depart="504.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.21" type="car" depart="504.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.21" type="car" depart="504.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.21" type="car" depart="504.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.22" type="car" depart="528.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.22" type="car" depart="528.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.22" type="car" depart="528.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.22" type="car" depart="528.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.23" type="car" depart="552.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.23" type="car" depart="552.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.23" type="car" depart="552.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.23" type="car" depart="552.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+    <vehicle id="f1_right0A0_A0left0.24" type="car" depart="576.00" departLane="best" departSpeed="max">
+        <route edges="right0A0 A0left0"/>
+    </vehicle>
+    <vehicle id="f2_top0A0_A0bottom0.24" type="car" depart="576.00" departLane="best" departSpeed="max">
+        <route edges="top0A0 A0bottom0"/>
+    </vehicle>
+    <vehicle id="f3_bottom0A0_A0top0.24" type="car" depart="576.00" departLane="best" departSpeed="max">
+        <route edges="bottom0A0 A0top0"/>
+    </vehicle>
+    <vehicle id="f4_left0A0_A0right0.24" type="car" depart="576.00" departLane="best" departSpeed="max">
+        <route edges="left0A0 A0right0"/>
+    </vehicle>
+</routes>

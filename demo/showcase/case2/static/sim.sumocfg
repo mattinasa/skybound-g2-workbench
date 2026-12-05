@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <input>
+        <net-file value="net.net.xml"/>
+        <route-files value="routes.rou.xml"/>
+        <additional-files value="tls_static.add.xml,tls_dump.add.xml,workzone.add.xml"/>
+    </input>
+    <time><begin value="0"/><end value="600"/></time>
+    <output>
+        <tripinfo-output value="tripinfo.xml"/>
+        <summary-output value="summary.xml"/>
+        <fcd-output value="fcd.xml"/>
+        <queue-output value="queue.xml"/>
+    </output>
+    <processing><time-to-teleport value="300"/><seed value="42"/></processing>
+    <report><no-step-log value="true"/></report>
+</configuration>

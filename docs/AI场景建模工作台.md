@@ -306,14 +306,12 @@ zoom=2 中心放大（200%，HUD 正常）、zoom=2 带平移（放大到单个�
 车道虚线 / 车身 / 信号灯盒清晰可辨）。`test_workbench` + `test_grid_scene`
 214 项全过，`tools/precheck.py` 全绿。
 
-**底部回放栏独立固定（同日第四轮）**：工作台 iframe 只有 340px 高，原先
-`.demo-mode .canvas-wrap` 的 `min-height: 320px` 会把播放条挤出视口，导致
-进度条、倍速、UAV 开关全部看不见。现 `.demo-mode .playback-bar` 改
-`position: fixed` 钉在 iframe 视口底部、`canvas-wrap` 用 `calc(100vh - 52px)`
-留出空间，控制栏脱离地图文档流、不随缩放/平移滚动，与宿主卡片顶部
-「感应控制 / 固定配时」标题上下呼应。**UAV 勾选框按需求保留**：此前一度
-为精简控制条在 demo 模式隐藏，现已恢复。宽视口显示完整「开启 UAV 无人机
-巡检视野」；双地图窄 iframe（≤620px）把长文案收成「UAV」短标签、时钟只留
-当前时间、各控件压紧，保证单行固定栏不溢出；独立地图页同样保留该开关。
-基础 `.map-card` 的 `backdrop-filter` 会为 fixed 子元素创建包含块，已在
-demo 规则里置 `none`。
+**底部回放栏与 UAV 开关（合并宋的修复后定稿）**：工作台 iframe 只有 340px 高，
+早期版本会把播放条挤出视口。最终统一采用两行 flex 方案：`.demo-mode` 是
+`height:100vh + overflow:hidden` 的纵向 flex 容器，`.canvas-wrap` 用 `flex:1`
+吃掉剩余空间，`.playback-bar` 作为 `flex:0 0 auto` 的独立栏钉在底部——不与地图
+一起滚动/缩放，也不再需要 `calc(100vh - Npx)` 硬编码。底栏内部拆成
+`.playback-controls`（播放 / 倍速 / UAV 三者同排）和 `.playback-track`（进度条 +
+完整时钟 `00:00 / 09:59`）两行，**UAV 勾选框完整保留**，显示「🚁 开启 UAV
+无人机巡检视野」，任何宽度下都不再收成短标签。本地曾短暂采用
+`position:fixed` 单行 + 窄屏短标签方案，合并时以本方案为准，避免两套布局互斥。
