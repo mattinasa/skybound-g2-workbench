@@ -39,9 +39,11 @@ LLM_MODEL=qwen3.8-flash
 2. 车辆跟驰、换道、公交发车、信号控制全部使用 SUMO 内置默认 rule-based 模型：
    - 不写 `carFollowModel` / `laneChangeModel`（默认 Krauss + 默认换道）
    - 公交只声明 `vClass="bus"`，用 `period` 固定发车，其余车型参数全默认
-   - 信号用场景自带的 `tls_actuated.add.xml` / `tls_static.add.xml`
-     （SUMO 原生感应控制 / 固定配时）
-3. 所有 `.rou.xml` / `.add.xml` / `.sumocfg` 由 Python 后端按白名单模板生成。
+   - 信号用 SUMO 原生感应控制 / 固定配时：预设单路口复制自带的
+     `tls_actuated.add.xml` / `tls_static.add.xml`；动态网格按周期/绿信比生成，
+     相位灯色复用 `netgenerate` 路网模板，不手写灯色
+3. 所有 `.net.xml` / `.rou.xml` / `.add.xml` / `.sumocfg` 由 Python 后端按
+   白名单模板生成（路网用 `netgenerate --grid` 动态生成）。
    参数越界一律钳制，不信任模型输出。
 
 ## 参数契约
@@ -51,20 +53,42 @@ LLM_MODEL=qwen3.8-flash
 
 ```json
 {
-  "ns_vph": 600,        "南北向合计流量 veh/h，均分到北/南两个进口",
-  "ew_vph": 400,        "东西向合计流量 veh/h，均分到东/西两个进口",
+  "ns_vph": 600,        "南北向合计流量 veh/h（逐方向未指定时的回退值）",
+  "ew_vph": 400,        "东西向合计流量 veh/h",
   "include_bus": true,  "是否加入默认公交（每 120 s 一辆，vClass=bus）",
   "duration_s": 600,    "仿真时长秒，60~1800",
   "event_type": "workzone",  "none | workzone | congestion",
-  "event_edge": "N2C",  "N2C / S2C / E2C / W2C",
+  "event_edge": "N2C",  "N2C / S2C / E2C / W2C（预设单路口）",
+  "event_position": "北第一个进口",  "占道/拥堵位置语义（网格支持第 N 个进口）",
   "event_start_s": 200,
   "event_end_s": 400,
-  "template": "cross_1x1",  "cross_1x1 | grid_2x2（后者【规划】）"
+  "template": "cross_1x1",  "cross_1x1 | grid_2x2 | grid_3x3 | grid_4x4",
+  "grid_length_m": 200, "网格相邻路口间距米，80~500（默认 200）",
+  "flow_north": 1600,   "逐进口方向合计流量 veh/h（北/南/东/西，默认 -1 回退 ns_vph/2 等）",
+  "flow_south": 600,
+  "flow_east": 1400,
+  "flow_west": 400,
+  "cycle_s": 90,        "信号周期秒，30~180（作用于网格所有路口）",
+  "green_split": 0.5    "主相位绿信比，0.25~0.75"
 }
 ```
 
 固定值（不由模型改写，保住可复现契约）：`left="actuated"`、`right="static"`、
 `seed=42`。
+
+**路网两种模式**：
+- `cross_1x1`：预设校验好的单路口 `single_tls`（可复现基准 600vph）。
+- `grid_NxN`（N=2~4）：`netgenerate --grid` **动态生成**带信号网格，
+  路网几何/信号相位/进口边全部从真实 `net.net.xml` 读取，非预设拼装。
+  N×N 路口各有 4 相位信号，双策略对比覆盖全部路口。
+
+**逐进口流量**：`flow_north/south/east/west` 是**该方向合计**，均分到该方向
+每条进口边。如 2×2 网格「北 1600、南 600、东 1400、西 400」→ 北侧两条进口
+各 800、南侧各 300、东侧各 700、西侧各 200。
+
+**占道位置语义**（`event_position`，动态网格）：
+`北第一个进口` / `北2` / `N1` / `南进口二` / `W2` / 直接 edge id（如 `top0A1`），
+解析到真实进口边；预设单路口仍可用 `event_edge` 的 N2C/S2C/E2C/W2C 别名。
 
 | 设计稿 JSON 键 | 内部键 | 说明 |
 |---|---|---|
@@ -74,10 +98,9 @@ LLM_MODEL=qwen3.8-flash
 | `start_s` / `end_s` | `event_start_s` / `event_end_s` | 事件时间窗 |
 | `t: [a,b]` | 同上 | 数组形式时间窗 |
 
-`grid_2x2` 会显式回退到 `cross_1x1` 并在 `agent_log` 记原因：2x2 网格场景
-（`single_test`）`has_tls=false`、`strategies=[]`，没有 actuated/static 信号
-附加文件，接入后第 4 阶段双策略对比跑不通。按《方案讨论稿》V3
-「不以接口占位冒充已完成」，不加假参数。
+> 早期版本 `grid_2x2` 会回退到 `cross_1x1`（旧网格场景无信号策略文件）。
+> 现已由 `grid_scene.py` 动态生成带信号网格替代，不再回退；`_template_fallback`
+> 恒为 `null`。
 
 `event_edge` 语义别名 → `single_tls` 路网真实进口道：
 
@@ -92,10 +115,10 @@ LLM_MODEL=qwen3.8-flash
 
 | 阶段 | 作用 | 产物 |
 |---|---|---|
-| `select_road_net` | 选预设校验好的 `single_tls.net.xml`；`grid_2x2` 标【规划】 | `net.net.xml` |
-| `set_traffic_demand` | 分向 flow + 可选默认公交（period 120s） | `trips.trips.xml` → `routes.rou.xml` |
-| `inject_road_event` | `workzone` 双车道 VSS 限速（0.5 / 2.0 m/s）；`congestion` 两车道缓行限速（3.0 / 4.0 m/s），均带前端标注坐标 | `workzone.add.xml` |
-| `run_dual_and_explain` | 同种子跑 actuated / static 两次命令行 sumo、打包双侧完整轨迹 + `compare.json`、千问基于真实指标写 100 字点评 | 全部轨迹与指标 |
+| `select_road_net` | 预设复制 `single_tls.net.xml`，或 `netgenerate` 动态生成 N×N 信号网格 | `net.net.xml` |
+| `set_traffic_demand` | 逐进口 flow（预设为分向均分）+ 可选默认公交（period 120s） | `trips.trips.xml` → `routes.rou.xml` |
+| `inject_road_event` | `workzone` VSS 限速（双车道 0.5/2.0；网格单车道 0.5）；`congestion` 缓行限速（3.0/4.0）；位置解析到真实进口边 + 真实几何标注坐标 | `workzone.add.xml` |
+| `run_dual_and_explain` | 同种子跑 actuated / static 两次命令行 sumo（网格每路口信号 + 周期/绿信比参数）、打包双侧完整轨迹 + `compare.json`、千问基于真实指标写 100 字点评 | 全部轨迹与指标 |
 
 内部仍保留 4 个原子 Skill（已实现的更强能力不降级、不重写）：
 `skill_set_demand` / `skill_add_default_bus` / `skill_inject_workzone` /
@@ -112,8 +135,14 @@ LLM_MODEL=qwen3.8-flash
 
 请求：
 
+单路口：
 ```json
 {"text": "南北 800 东西 500，跑 600 秒，加公交，东进口 100~200 秒占道施工"}
+```
+
+动态 2×2 网格（逐进口流量 + 占道位置 + 配时）：
+```json
+{"text": "创建2x2路口，北进口1600南进口600，东进口1400西进口400，跑600秒，加公交，北第一个进口100到400秒占道施工，信号周期60秒"}
 ```
 
 响应（一次性全量，支持 gzip）：
@@ -181,3 +210,36 @@ LLM_MODEL=qwen3.8-flash
 
 每次请求写入 `runs/chat_sim/<时间戳>/{actuated,static}/`，含 fcd / tripinfo /
 queue / sumo.log / result.json / compare.json（`runs/` 不入库）。
+
+## 动态网格能力（任务A，2026-12-05）
+
+新增 `grid_scene.py`（夏元益负责），让「选路网」Skill 真正随 prompt 生效，
+不再回退单路口：
+
+- **任意 N×N 信号网格**（N=2/3/4）：`netgenerate --grid --grid.number N
+  --grid.length L --grid.attach-length A --tls.set <全部路口>` 动态生成；
+  路网几何、tlLogic 相位模板、进口边/方向/车道数全部从真实 net.xml 解析。
+- **逐进口流量**：方向合计均分到该方向每条进口边；2×2/3×3 真跑验证过。
+- **占道位置**：「北第一个进口」「N1」「南2」「W2」或直接 edge id → 真实进口边，
+  标注坐标从该边车道 shape 距路口约 45 m 处计算。
+- **信号配时**：`cycle_s` / `green_split` 写入所有路口，actuated 加 minDur/maxDur
+  走 SUMO 内置感应控制；state 灯色复用路网模板，不手写。
+- **SUMO_HOME 修复**：后台服务进程缺 `SUMO_HOME` 会让 netgenerate 静默 rc=5，
+  已在子进程 env 显式注入（含 3 次重试兜底）。
+
+验证（2026-12-05）：
+
+- 端到端真跑 2×2 / 3×3：HTTP 200，双侧各 600 / 300 帧，参数全对
+  （template=grid_2x2、flow 四向、占道 edge=top0A1、cycle=60），
+  两策略完成车辆/指标真实不同；单路口 cross_1x1 回归正常。
+- Edge headless 截图：2×2 网格 4 路口 + 车辆 + 施工时段 🚧 占道标注正常；
+  `dist/` 与 `web/` 两份前端产物均已同步（web 为提交版）。
+- 前端聚焦健壮性：`TrafficCanvas.createTransform` 原按路网几何中心 ±60 m
+  聚焦，多路口时中心落在路口空档；现按内部路口分布自动放大视野覆盖全网格，
+  单路口行为不变。
+- `python -m unittest test_grid_scene`：7 项全过；`test_workbench` 207 项全过；
+  `tools/precheck.py` 全绿（63 文件）。
+
+边界：本能力面向**参数化正交网格**（N×N，路口等距）。真正不规则拓扑
+（环形/T 形混合/任意折线）需导入外部 net，不在「LLM 只出参数、不写 XML」
+的受控 Skill 范围内。

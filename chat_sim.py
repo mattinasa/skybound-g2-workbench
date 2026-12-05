@@ -56,6 +56,7 @@ from t5.run_case import (  # noqa: E402
     tls_ids_in_net,
 )
 import t3_replay_server as rp  # noqa: E402
+import grid_scene as gs  # noqa: E402  动态 N×N 网格路网
 
 # --------------------------------------------------------------------------
 # 环境与模型配置：从 .env 读取（用户指定变量名），兼容旧 local_env.bat
@@ -147,9 +148,29 @@ PARAM_SCHEMA: dict[str, dict[str, Any]] = {
                       "desc": "施工开始时刻（秒）"},
     "event_end_s": {"type": "number", "min": 0, "max": 1800, "default": 400,
                     "desc": "施工结束时刻（秒）"},
-    "template": {"type": "enum", "values": ["cross_1x1", "grid_2x2"],
+    "template": {"type": "enum",
+                 "values": ["cross_1x1", "grid_2x2", "grid_3x3", "grid_4x4"],
                  "default": "cross_1x1",
-                 "desc": "路网模板；grid_2x2 当前标【规划】，自动回退 cross_1x1"},
+                 "desc": "路网模板：cross_1x1 预设单路口（可复现基准）；grid_NxN 动态生成信号网格"},
+    # --- 动态网格（template=grid_* 时生效）---
+    "grid_n": {"type": "number", "min": 2, "max": 4, "default": 2,
+               "desc": "网格规模 N×N（2~4）；由 template 推断，无需用户显式给出"},
+    "grid_length_m": {"type": "number", "min": 80, "max": 500, "default": 200,
+                      "desc": "网格相邻路口间距（米）"},
+    "flow_north": {"type": "number", "min": 0, "max": 8000, "default": -1,
+                   "desc": "北侧进口合计流量 veh/h（-1 表示回退 ns_vph/2）"},
+    "flow_south": {"type": "number", "min": 0, "max": 8000, "default": -1,
+                   "desc": "南侧进口合计流量 veh/h（-1 表示回退 ns_vph/2）"},
+    "flow_east": {"type": "number", "min": 0, "max": 8000, "default": -1,
+                  "desc": "东侧进口合计流量 veh/h（-1 表示回退 ew_vph/2）"},
+    "flow_west": {"type": "number", "min": 0, "max": 8000, "default": -1,
+                  "desc": "西侧进口合计流量 veh/h（-1 表示回退 ew_vph/2）"},
+    "cycle_s": {"type": "number", "min": 30, "max": 180, "default": 90,
+                "desc": "信号周期（秒），作用于动态网格的所有路口"},
+    "green_split": {"type": "number", "min": 0.25, "max": 0.75, "default": 0.5,
+                    "desc": "主相位绿信比（0.25~0.75），作用于动态网格"},
+    "event_position": {"type": "str", "default": "",
+                       "desc": "占道位置语义，如「北第一个进口」「南2」「N1」；缺省用 event_edge"},
 }
 
 PARSE_SYSTEM_PROMPT = """你是交通仿真参数解析器。把用户的自然语言需求转成**一个** JSON 对象。
@@ -161,7 +182,7 @@ PARSE_SYSTEM_PROMPT = """你是交通仿真参数解析器。把用户的自然�
 - 用户没提到的字段用默认值；不要臆造场景或道路名。
 
 字段定义：
-  ns_vph        数字，南北向合计车流 veh/h，范围 0~4000，默认 600
+  ns_vph        数字，南北向合计车流 veh/h，范围 0~4000，默认 600（未逐向指定时的回退值）
   ew_vph        数字，东西向合计车流 veh/h，范围 0~4000，默认 600
   include_bus   布尔，是否加默认公交线路，默认 false
   duration_s    数字，仿真时长秒，60~1800，默认 600
@@ -169,18 +190,41 @@ PARSE_SYSTEM_PROMPT = """你是交通仿真参数解析器。把用户的自然�
   event_edge    字符串枚举 "N2C"|"S2C"|"E2C"|"W2C"，事件进口方向，默认 "N2C"
   event_start_s 数字，事件开始秒，默认 200
   event_end_s   数字，事件结束秒，默认 400
-  template      字符串枚举 "cross_1x1"|"grid_2x2"，默认 "cross_1x1"
+  template      字符串枚举 "cross_1x1"|"grid_2x2"|"grid_3x3"|"grid_4x4"，默认 "cross_1x1"
+  grid_length_m 数字，网格相邻路口间距米，80~500，默认 200
+  flow_north    数字，北进口合计流量 veh/h，默认 -1（表示用 ns_vph/2）
+  flow_south    数字，南进口合计流量 veh/h，默认 -1
+  flow_east     数字，东进口合计流量 veh/h，默认 -1
+  flow_west     数字，西进口合计流量 veh/h，默认 -1
+  cycle_s       数字，信号周期秒 30~180，默认 90
+  green_split   数字，主相位绿信比 0.25~0.75，默认 0.5
+  event_position 字符串，占道/拥堵位置的语义描述，如 "北第一个进口" "南2" "东进口二"
 
 方向语义：N2C=北进口、S2C=南进口、E2C=东进口、W2C=西进口。
 「早高峰/车多」暗示提高流量；「加公交/有公交车/开一条公交线」暗示 include_bus=true；
-「施工/占道/封路/围挡/修路」暗示 event_type=workzone，并从「北/南/东/西」判断 event_edge；
+「施工/占道/封路/围挡/修路」暗示 event_type=workzone；
 「缓行拥堵/通行缓慢/路段拥堵事件」暗示 event_type=congestion；
-「2x2 网格/网格路网」暗示 template=grid_2x2（当前会回退到 cross_1x1）。
+「2x2/2*2 网格/网格路网/四个路口」暗示 template=grid_2x2；「3x3 九宫格」暗示 grid_3x3。
 
-示例：
+逐进口流量：当用户分别给出每个方向的数字时，用 flow_north/south/east/west。
+如「南北向：北进口 1600、南进口 600；东西向：东 1400、西 400」
+  -> flow_north=1600, flow_south=600, flow_east=1400, flow_west=400。
+如「南北 1600 和 600，东西 1400 和 400」按 北/南=1600/600、东/西=1400/400 理解。
+占道位置：从「北第一个进口」「北侧第一个」「南进口二」「东2」等提取 event_position；
+  纯方向「北进口施工」则 event_position="北第一个进口"。
+配时：如「周期 60 秒」「绿信比 0.6」分别填 cycle_s、green_split。
+
+示例（单路口）：
   "南北 800，东西 400，跑 10 分钟，加一路公交，北进口 150~300 秒占道施工"
   -> {"ns_vph":800,"ew_vph":400,"include_bus":true,"duration_s":600,
-      "event_type":"workzone","event_edge":"N2C","event_start_s":150,"event_end_s":300}
+      "event_type":"workzone","event_position":"北第一个进口","event_start_s":150,"event_end_s":300}
+
+示例（2x2 网格 + 逐进口流量 + 占道）：
+  "创建2x2路口，北进口1600南进口600，东进口1400西进口400，跑600秒，加公交，
+   北第一个进口100到400秒占道施工，信号周期60秒"
+  -> {"template":"grid_2x2","flow_north":1600,"flow_south":600,"flow_east":1400,
+      "flow_west":400,"include_bus":true,"duration_s":600,"event_type":"workzone",
+      "event_position":"北第一个进口","event_start_s":100,"event_end_s":400,"cycle_s":60}
 
 只输出 JSON 对象本身。"""
 
@@ -226,6 +270,8 @@ def _coerce(value: Any, spec: dict[str, Any]) -> Any:
             if v == allowed.upper():
                 return allowed
         return default
+    if kind == "str":
+        return str(value).strip() if value is not None else default
     # number
     try:
         num = float(value)
@@ -271,13 +317,36 @@ def validate_params(raw: dict[str, Any] | None) -> dict[str, Any]:
         # 无事件时保留字段但标记未激活，前端不画标注
         p["event_start_s"] = 0
         p["event_end_s"] = 0
-    # grid_2x2 场景没有 tls 策略文件，显式回退而非假占位
-    if TEMPLATE_ALIAS.get(p["template"]) is None:
-        p["_template_fallback"] = (
-            "grid_2x2 场景无 actuated/static 信号策略，已回退 cross_1x1（【规划】）")
-        p["template"] = "cross_1x1"
-    else:
+    # 动态网格：从 template 推断规模；不再强制回退（已支持真跑，见 grid_scene）
+    if p["template"].startswith("grid_"):
+        m = re.search(r"(\d)", p["template"].split("_", 1)[-1])
+        p["grid_n"] = int(m.group(1)) if m else 2
+        p["grid_n"] = int(max(2, min(4, p["grid_n"])))
         p["_template_fallback"] = None
+    else:
+        p["grid_n"] = 1
+        p["_template_fallback"] = None
+    p["grid_length_m"] = round(p["grid_length_m"], 1)
+    p["cycle_s"] = int(round(p["cycle_s"]))
+    p["green_split"] = round(p["green_split"], 2)
+
+    # 逐方向流量：模型给的 -1 回退到方向总量的一半（与 cross_1x1 均分口径一致）
+    dir_flows = {
+        "北": p["flow_north"] if p["flow_north"] >= 0 else p["ns_vph"] / 2,
+        "南": p["flow_south"] if p["flow_south"] >= 0 else p["ns_vph"] / 2,
+        "东": p["flow_east"] if p["flow_east"] >= 0 else p["ew_vph"] / 2,
+        "西": p["flow_west"] if p["flow_west"] >= 0 else p["ew_vph"] / 2,
+    }
+    p["direction_flows"] = {k: round(float(v), 1) for k, v in dir_flows.items()}
+
+    # 占道位置：优先 event_position 语义，回退 event_edge 别名（转中文方向）
+    pos = (p.get("event_position") or "").strip()
+    if not pos:
+        alias_side = {"N2C": "北", "S2C": "南", "E2C": "东", "W2C": "西"}
+        side = alias_side.get(p["event_edge"], "北")
+        pos = f"{side}第一个进口"
+    p["event_position"] = pos
+
     # 设计稿第 4 阶段参数：固定值，不交给模型改写（保住可复现契约）
     p["left"] = "actuated"
     p["right"] = "static"
@@ -354,7 +423,8 @@ def parse_requirement(user_text: str, cfg: dict[str, str], log: list[dict]) -> d
 
 
 def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
-             log: list[dict], decision: dict | None = None) -> str:
+             log: list[dict], decision: dict | None = None,
+             marker: dict | None = None) -> str:
     """千问基于**真实指标**写 100 字左右诊断点评；失败用规则模板兜底。"""
     def brief(row: dict) -> str:
         return (f"{row['strategy']}：平均速度 {row['mean_speed_ms']} m/s，"
@@ -366,7 +436,9 @@ def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
     event_note = "无事件"
     if params["event_type"] in ("workzone", "congestion"):
         word = "占道施工" if params["event_type"] == "workzone" else "缓行拥堵"
-        event_note = (f"{EDGE_ALIAS[params['event_edge']]['side']}"
+        alias = EDGE_ALIAS.get(params["event_edge"], EDGE_ALIAS["N2C"])
+        event_side = (marker or {}).get("side") or alias["side"]
+        event_note = (f"{event_side}"
                       f" {params['event_start_s']}~{params['event_end_s']} s {word}")
     decision_line = ""
     if decision:
@@ -433,15 +505,25 @@ def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
 # 四个受控 SUMO Skill
 # --------------------------------------------------------------------------
 def skill_set_demand(params: dict[str, Any], pairs: list[tuple[str, str]],
-                     out_dir: Path, log: list[dict]) -> Path:
-    """Skill 1 改流量：按南/北、东/西分向写 trips（不指定跟驰/换道模型）。
+                     out_dir: Path, log: list[dict],
+                     runtime: dict | None = None) -> Path:
+    """Skill 1 改流量：逐进口写 trips（不指定跟驰/换道模型）。
 
     SUMO 默认 Krauss 跟驰 + 默认换道模型在此完全保留：vType 只给几何与
     速度上限，不写 carFollowModel / laneChangeModel。
+    动态网格用 runtime.edge_flows（逐进口），预设单路口用方向均分回退。
     """
-    side_of: dict[str, str] = {}
-    for entry in load_scene(SCENE_ID).get("entry_edges", []):
-        side_of[entry["id"]] = (entry.get("side") or "").strip()
+    if runtime is not None and runtime.get("edge_flows"):
+        side_of: dict[str, str] = {}
+        for entry in runtime["scene"].get("entry_edges", []):
+            side_of[entry["id"]] = (entry.get("side") or "").strip()
+        edge_flows = runtime["edge_flows"]
+    else:
+        side_of = {
+            entry["id"]: (entry.get("side") or "").strip()
+            for entry in load_scene(SCENE_ID).get("entry_edges", [])
+        }
+        edge_flows = None
     duration = params["duration_s"]
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -451,9 +533,12 @@ def skill_set_demand(params: dict[str, Any], pairs: list[tuple[str, str]],
         'maxSpeed="13.89" accel="2.6" decel="4.5" sigma="0.5"/>',
     ]
     for idx, (src, dst) in enumerate(pairs, 1):
-        side = side_of.get(src, "")
-        total = params["ns_vph"] if side in {"北", "南"} else params["ew_vph"]
-        per = total / 2.0  # 同一方向的两个进口均分
+        if edge_flows is not None and src in edge_flows:
+            per = edge_flows[src]
+        else:
+            side = side_of.get(src, "")
+            total = params["ns_vph"] if side in {"北", "南"} else params["ew_vph"]
+            per = total / 2.0  # 预设单路口：同一方向两个进口均分
         lines.append(
             f'    <flow id="f{idx}_{src}_{dst}" type="car" begin="0" '
             f'end="{duration}" vehsPerHour="{per:g}" from="{src}" to="{dst}" '
@@ -464,12 +549,15 @@ def skill_set_demand(params: dict[str, Any], pairs: list[tuple[str, str]],
     lines.append("</routes>")
     path = out_dir / "trips.trips.xml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    flow_note = ("逐进口 flow（来自 direction_flows）" if edge_flows is not None
+                 else "分向 flow（方向均分）")
     log.append({
         "stage": "skill", "name": "set_demand",
-        "params": {"ns_vph": params["ns_vph"], "ew_vph": params["ew_vph"],
+        "params": {"direction_flows": params.get("direction_flows"),
+                   "ns_vph": params["ns_vph"], "ew_vph": params["ew_vph"],
                    "duration_s": duration, "seed": SEED},
         "outputs": ["trips.trips.xml"],
-        "note": "分向 flow；跟驰/换道沿用 SUMO 默认模型，未写任何行为模型参数",
+        "note": f"{flow_note}；跟驰/换道沿用 SUMO 默认模型，未写任何行为模型参数",
     })
     return path
 
@@ -501,15 +589,24 @@ def skill_add_default_bus(params: dict[str, Any], pairs: list[tuple[str, str]],
     })
 
 
-def workzone_marker(params: dict[str, Any]) -> dict[str, Any] | None:
-    """施工标注坐标：取距路口中心 45 m 处的进口道中心，保证聚焦视野内可见。"""
+def workzone_marker(params: dict[str, Any],
+                    runtime: dict | None = None) -> dict[str, Any] | None:
+    """施工标注坐标。动态网格从真实路网几何算；预设单路口用固定几何。"""
     if params["event_type"] not in ("workzone", "congestion"):
         return None
+    if runtime is not None and runtime.get("dynamic"):
+        edge = gs.resolve_event_edge(runtime, params.get("event_position"))
+        if edge is None:
+            edge = gs.resolve_event_edge(runtime, params["event_edge"])
+        if edge is None:
+            return None
+        marker = gs.event_marker(runtime, edge, params)
+        marker["event_position"] = params.get("event_position", "")
+        return marker
     alias = params["event_edge"]
     info = EDGE_ALIAS[alias]
     cx, cy = 200.0, 200.0  # 路口 A0 中心（single_tls）
     d = 45.0
-    # 车道横向偏移：各进口两条车道的中心
     lateral = {"N2C": 196.8, "S2C": 203.2, "E2C": 203.2, "W2C": 196.8}[alias]
     if alias == "N2C":
         x, y = lateral, cy + d
@@ -526,32 +623,42 @@ def workzone_marker(params: dict[str, Any]) -> dict[str, Any] | None:
         "label": ("🚧 缓行拥堵区" if params["event_type"] == "congestion"
                   else "🚧 占道施工区"),
         "event_type": params["event_type"],
+        "event_position": params.get("event_position", ""),
     }
 
 
 def skill_inject_workzone(params: dict[str, Any], out_dir: Path,
-                          log: list[dict]) -> tuple[Path | None, dict | None]:
+                          log: list[dict],
+                          runtime: dict | None = None) -> tuple[Path | None, dict | None]:
     """Skill 3 占道施工：SUMO 原生 variableSpeedSign 分时段限速。
 
     一条车道近乎封闭（0.5 m/s），另一条缓行（2.0 m/s），车辆由 SUMO
-    默认换道/跟驰模型自行绕行与排队，无需手工改写车辆行为。
+    默认换道/跟驰模型自行绕行与排队，无需手工改写车辆行为。车道数从真实
+    路网读取：预设单路口每条进口 2 车道，动态网格每条 1 车道。
     """
-    marker = workzone_marker(params)
+    marker = workzone_marker(params, runtime)
     if marker is None:
         log.append({"stage": "skill", "name": "inject_workzone",
                     "params": {"event_type": "none"}, "outputs": [],
                     "note": "无事件，跳过"})
         return None, None
     edge = marker["edge"]
-    lanes = [f"{edge}_0", f"{edge}_1"]
+    if runtime is not None and runtime.get("dynamic"):
+        lane_count = 1
+        for e in runtime["scene"].get("entry_edges", []):
+            if e["id"] == edge:
+                lane_count = max(1, int(e.get("lanes") or 1))
+                break
+    else:
+        lane_count = 2
+    lanes = [f"{edge}_{i}" for i in range(lane_count)]
     t0, t1 = params["event_start_s"], params["event_end_s"]
     nominal = 13.89
-    # workzone 保留已实现更强的「准封闭 + 缓行」双车道限速；
-    # congestion 用较轻的两车道缓行限速，两条道都不封闭。
     speeds = (CONGESTION_SPEEDS if params["event_type"] == "congestion"
               else (0.5, 2.0))
     lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<additional>"]
-    for lane, slow in ((lanes[0], speeds[0]), (lanes[1], speeds[1])):
+    for i, lane in enumerate(lanes):
+        slow = speeds[0] if i == 0 else speeds[1]
         lines += [
             f'    <variableSpeedSign id="wz_{lane}" lanes="{lane}">',
             f'        <step time="0" speed="{nominal}"/>',
@@ -562,11 +669,12 @@ def skill_inject_workzone(params: dict[str, Any], out_dir: Path,
     lines.append("</additional>")
     path = out_dir / "workzone.add.xml"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    used_speeds = [speeds[0] if i == 0 else speeds[1] for i in range(lane_count)]
     log.append({
         "stage": "skill", "name": "inject_workzone",
-        "params": {"edge": edge, "alias": params["event_edge"],
-                   "event_type": params["event_type"],
-                   "lane_speeds_ms": list(speeds),
+        "params": {"edge": edge, "event_position": params.get("event_position"),
+                   "event_type": params["event_type"], "lane_count": lane_count,
+                   "lane_speeds_ms": used_speeds,
                    "start_s": t0, "end_s": t1},
         "outputs": ["workzone.add.xml"],
         "marker": marker,
@@ -576,12 +684,16 @@ def skill_inject_workzone(params: dict[str, Any], out_dir: Path,
 
 
 def skill_signal_program(strategy: str, out_dir: Path,
-                         log: list[dict]) -> Path:
-    """Skill 4 信号控制：复制场景自带的 SUMO 原生 tlLogic 附加文件。
+                         log: list[dict], params: dict | None = None,
+                         runtime: dict | None = None) -> Path:
+    """Skill 4 信号控制：预设复制原生 tlLogic；动态网格按配时参数生成。
 
-    actuated = SUMO 内置感应控制，static = 固定配时，均为 rule-based，
-    不涉及任何手写相位 XML（文件是场景交付物，非模型生成）。
+    actuated = SUMO 内置感应控制，static = 固定配时，均为 rule-based。
+    动态网格的相位灯色复用 netgenerate 路网模板，只重算时长/绿信比。
     """
+    if runtime is not None and runtime.get("dynamic"):
+        return gs.build_tls_additional(runtime, strategy, params or {},
+                                       out_dir, log)
     src = ROOT / "scenes" / SCENE_ID / f"tls_{strategy}.add.xml"
     if not src.is_file():
         raise RuntimeError(f"缺少信号策略附加文件: {src}")
@@ -729,7 +841,8 @@ def _queue_clear_time(queue_path: Path, edge: str, t0: float, t1: float,
     return float(min(last_spike + 1, duration))
 
 
-def build_decision(params: dict, rows: list[dict], base: Path) -> dict:
+def build_decision(params: dict, rows: list[dict], base: Path,
+                   marker: dict | None = None) -> dict:
     """推演结论：数字全部来自真实 tripinfo / queue.xml，不写死、不臆造。"""
     a = next((r for r in rows if r["strategy"] == "actuated"), rows[0])
     s = next((r for r in rows if r["strategy"] == "static"), rows[-1])
@@ -739,10 +852,14 @@ def build_decision(params: dict, rows: list[dict], base: Path) -> dict:
     maxq_a = a.get("max_queue_veh") or 0
     has_event = params["event_type"] in ("workzone", "congestion")
 
+    alias = EDGE_ALIAS.get(params["event_edge"], EDGE_ALIAS["N2C"])
+    event_edge = (marker or {}).get("edge") or alias["edge"]
+    event_side = (marker or {}).get("side") or alias["side"]
+
     clear_adv = None
     clear_threshold = None
     if has_event:
-        edge = EDGE_ALIAS[params["event_edge"]]["edge"]
+        edge = event_edge
         t0, t1 = params["event_start_s"], params["event_end_s"]
         # 两策略共用同一阈值（施工前排队基线的均值），保证可比；
         # 否则基线低的一方阈值更严，会得出虚假的「消散滞后」。
@@ -771,7 +888,7 @@ def build_decision(params: dict, rows: list[dict], base: Path) -> dict:
         wait_clause = "平均等待时间基本持平"
 
     if has_event:
-        side = EDGE_ALIAS[params["event_edge"]]["side"]
+        side = event_side
         word = "占道施工" if params["event_type"] == "workzone" else "缓行拥堵"
         if clear_adv is not None and clear_adv > 0:
             clear_clause = f"该进口道排队消散提前 {clear_adv} 秒"
@@ -800,28 +917,40 @@ def build_decision(params: dict, rows: list[dict], base: Path) -> dict:
 
 
 def build_tool_calls(params: dict, cases: dict, sumo_wall_s: float,
-                     sumo_version: str) -> list[dict]:
+                     sumo_version: str, runtime: dict | None = None) -> list[dict]:
     """4 阶段工具调用（设计稿口径），参数全部为真实执行值。"""
+    if runtime is not None and runtime.get("dynamic"):
+        net_args = {"net": params["template"],
+                    "grid_n": runtime["grid_n"],
+                    "junctions": runtime["scene"].get("junction_count"),
+                    "grid_length_m": params["grid_length_m"]}
+    else:
+        net_args = {"net": params["template"], "scene_id": SCENE_ID}
+    demand_args = dict(params.get("direction_flows") or {})
+    demand_args.update({"include_bus": params["include_bus"],
+                        "duration_s": params["duration_s"]})
     calls = [
-        {"phase": "select_road_net", "tool": "select_road_net",
-         "args": {"net": params["template"]}},
+        {"phase": "select_road_net", "tool": "select_road_net", "args": net_args},
         {"phase": "set_traffic_demand", "tool": "set_traffic_demand",
-         "args": {"ns_vph": params["ns_vph"], "ew_vph": params["ew_vph"],
-                  "include_bus": params["include_bus"],
-                  "duration_s": params["duration_s"]}},
+         "args": demand_args},
     ]
     if params["event_type"] != "none":
         calls.append({"phase": "inject_road_event", "tool": "inject_road_event",
                       "args": {"type": params["event_type"],
+                               "position": params.get("event_position"),
                                "edge": params["event_edge"],
                                "t": [params["event_start_s"],
                                       params["event_end_s"]]}})
     else:
         calls.append({"phase": "inject_road_event", "tool": "inject_road_event",
                       "args": {"type": "none"}})
+    dual_args = {"left": params["left"], "right": params["right"],
+                 "seed": params["seed"]}
+    if runtime is not None and runtime.get("dynamic"):
+        dual_args.update({"cycle_s": params["cycle_s"],
+                          "green_split": params["green_split"]})
     calls.append({"phase": "run_dual_and_explain", "tool": "run_dual_and_explain",
-                  "args": {"left": params["left"], "right": params["right"],
-                           "seed": params["seed"]}})
+                  "args": dual_args})
     frames = sum(int(c.get("frame_count") or 0) for c in cases.values())
     calls.append({
         "phase": "sumo", "tool": "sumo",
@@ -833,41 +962,40 @@ def build_tool_calls(params: dict, cases: dict, sumo_wall_s: float,
 
 
 def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
-    """主入口：解析 -> 4 Skill -> 双策略真跑 -> 一次性完整结果。"""
+    """主入口：解析 -> 选路网 -> 4 Skill -> 双策略真跑 -> 一次性完整结果。"""
     started = time.time()
     cfg = load_llm_config()
     log: list[dict[str, Any]] = []
 
     params = parse_requirement(user_text, cfg, log)
-    scene = load_scene(SCENE_ID)
-    pairs = pair_demand(scene)
-    log.append({
-        "stage": "skill", "name": "select_road_net", "phase": "select_road_net",
-        "params": {"template": params["template"], "scene_id": SCENE_ID,
-                   "net": "net.net.xml"},
-        "outputs": ["net.net.xml"],
-        "note": ("选用预设校验好的十字路口 single_tls.net.xml，不现场拼拓扑"
-                 + (f"；{params['_template_fallback']}"
-                    if params.get("_template_fallback") else "")),
-    })
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
     base = (out_root or (ROOT / "runs" / "chat_sim")) / stamp
     base.mkdir(parents=True, exist_ok=True)
 
-    sumo, duarouter, _ = find_sumo_tools()
-    net_src = ROOT / "scenes" / SCENE_ID / "net.net.xml"
+    sumo, duarouter, sumo_home = find_sumo_tools()
+    netgenerate = Path(sumo_home) / "bin" / "netgenerate.exe"
+    if not netgenerate.is_file():
+        netgenerate = Path(shutil.which("netgenerate") or "")
+    tools = {"sumo": sumo, "duarouter": duarouter, "netgenerate": netgenerate}
+
+    # Skill select_road_net：预设单路口 或 动态 N×N 网格（真实生成）
+    runtime = gs.resolve_runtime(params, base, tools, log)
+    scene = runtime["scene"]
+    pairs = runtime["pairs"]
+    net_src = Path(runtime["net"])
     if not net_src.is_file():
         raise RuntimeError(f"路网不存在: {net_src}")
+    scene_id = runtime["scene_id"]
 
     # 一次性生成车流（两次运行共用，保证只有信号策略不同）
-    trips = skill_set_demand(params, pairs, base, log)
+    trips = skill_set_demand(params, pairs, base, log, runtime)
     routes = base / "routes.rou.xml"
     run_duarouter(duarouter, net_src, trips, routes, SEED)
     log.append({"stage": "duarouter", "seed": SEED,
                 "outputs": ["routes.rou.xml"],
                 "note": "一次生成、两次共用，车流完全一致"})
-    _, marker = skill_inject_workzone(params, base, log)
+    _, marker = skill_inject_workzone(params, base, log, runtime)
 
     cases: dict[str, dict] = {}
     rows: list[dict] = []
@@ -880,7 +1008,7 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
 
         tls_dump = _write_tls_dump(out_dir, tls_ids_in_net(net_src))
         additionals: list[str] = []
-        signal = skill_signal_program(strategy, out_dir, log)
+        signal = skill_signal_program(strategy, out_dir, log, params, runtime)
         additionals.append(signal.name)
         if tls_dump:
             additionals.append(tls_dump.name)
@@ -899,7 +1027,7 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
             queue_path=str(out_dir / "queue.xml"),
             approach_edges=[s for s, _ in pairs],
             duration_s=params["duration_s"],
-            meta={"scene_id": SCENE_ID,
+            meta={"scene_id": scene_id,
                   "params": {**params, "strategy": strategy},
                   "engine": {"wall_time_s": timing["elapsed_s"]}},
         )
@@ -919,10 +1047,13 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
             "avg_waiting_time_s_pct": pct(row["avg_waiting_time_s"], baseline["avg_waiting_time_s"]),
             "avg_travel_time_s_pct": pct(row["avg_travel_time_s"], baseline["avg_travel_time_s"]),
         }
+    net_desc = (f"{runtime['grid_n']}x{runtime['grid_n']} 动态信号网格"
+                if runtime["dynamic"] else "预设单路口 single_tls")
     compare = {
         "schema_version": 1, "params": params, "baseline": "actuated",
         "rows": rows,
-        "note": "同一路网/车流/seed=42，仅信号策略不同；百分比相对感应控制",
+        "net_desc": net_desc,
+        "note": f"同一路网（{net_desc}）/车流/seed=42，仅信号策略不同；百分比相对感应控制",
     }
     (base / "compare.json").write_text(
         json.dumps(compare, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -932,10 +1063,10 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
         if e.get("stage") == "skill" and e.get("name") in PHASE_OF_SKILL:
             e["phase"] = PHASE_OF_SKILL[e["name"]]
 
-    decision = build_decision(params, rows, base)
-    diagnosis = diagnose(params, rows, cfg, log, decision)
+    decision = build_decision(params, rows, base, marker)
+    diagnosis = diagnose(params, rows, cfg, log, decision, marker)
     tool_calls = build_tool_calls(params, cases, round(sumo_wall_s, 2),
-                                  _sumo_version(sumo))
+                                  _sumo_version(sumo), runtime)
     log.append({"stage": "done", "elapsed_s": round(time.time() - started, 2),
                 "out_dir": str(base.relative_to(ROOT)).replace("\\", "/")})
 
@@ -943,6 +1074,8 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
         "ok": True,
         "case_id": stamp,
         "params": params,
+        "scene_id": scene_id,
+        "net_desc": net_desc,
         "cases": cases,           # 双侧一次性完整轨迹 JSON
         "compare": compare,
         "workzone": marker,       # 施工标注坐标（无事件为 null）

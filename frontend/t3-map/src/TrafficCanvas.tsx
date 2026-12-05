@@ -54,14 +54,39 @@ function createTransform(
   // 聚焦 ±60m 后车道间距拉到约 11px，车按真实比例画也不重叠。
   let bounds = full;
   if (focusRadius && focusRadius > 0) {
-    const cx = (full.min_x + full.max_x) / 2;
-    const cy = (full.min_y + full.max_y) / 2;
-    bounds = {
-      min_x: cx - focusRadius,
-      max_x: cx + focusRadius,
-      min_y: cy - focusRadius,
-      max_y: cy + focusRadius,
-    };
+    const spanX = full.max_x - full.min_x;
+    const spanY = full.max_y - full.min_y;
+    // 内部路口 = 距路网边界明显有余量的 junction（排除 bottom0/top0 等边界节点）。
+    // 单路口只有一个内部路口 -> 保持原 ±focusRadius 聚焦，行为不变；
+    // N×N 网格有多个内部路口 -> 自动放大视野覆盖全部路口，避免几何中心
+    // 恰好落在路口间空档、只看到两段路的问题。
+    const padX = spanX * 0.1;
+    const padY = spanY * 0.1;
+    const inner = (scene.junctions ?? []).filter(
+      (j) => j.x > full.min_x + padX && j.x < full.max_x - padX &&
+             j.y > full.min_y + padY && j.y < full.max_y - padY,
+    );
+    if (inner.length > 1) {
+      const ix = inner.map((j) => j.x);
+      const iy = inner.map((j) => j.y);
+      const jx0 = Math.min(...ix), jx1 = Math.max(...ix);
+      const jy0 = Math.min(...iy), jy1 = Math.max(...iy);
+      const r = Math.max(focusRadius,
+        (jx1 - jx0) / 2 + 60, (jy1 - jy0) / 2 + 60);
+      const cx = (jx0 + jx1) / 2;
+      const cy = (jy0 + jy1) / 2;
+      bounds = {
+        min_x: cx - r, max_x: cx + r,
+        min_y: cy - r, max_y: cy + r,
+      };
+    } else {
+      const cx = inner.length ? inner[0].x : (full.min_x + full.max_x) / 2;
+      const cy = inner.length ? inner[0].y : (full.min_y + full.max_y) / 2;
+      bounds = {
+        min_x: cx - focusRadius, max_x: cx + focusRadius,
+        min_y: cy - focusRadius, max_y: cy + focusRadius,
+      };
+    }
   }
   const mapWidth = Math.max(1, bounds.max_x - bounds.min_x);
   const mapHeight = Math.max(1, bounds.max_y - bounds.min_y);
