@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import type { FrameBuffer, Point, SceneGeometry, SimulationState, Vehicle, WorkzoneMarker } from "./types";
 import { sampleBundle, type PlaybackController } from "./playback";
 
@@ -27,6 +27,17 @@ interface Transform {
   scale: number;
 }
 
+/** 视口：滚轮缩放 + 拖拽平移。zoom=1 即默认自适应视野。 */
+interface Viewport {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+const DEFAULT_VIEW: Viewport = { zoom: 1, panX: 0, panY: 0 };
+const MIN_ZOOM = 0.4;
+const MAX_ZOOM = 8;
+const clampZoom = (v: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, v));
+
 /** 浅色城市底图：配色对齐方案讨论稿的交互示意，保证车流与路面在小尺寸 iframe 里也看得清。 */
 const COLORS = {
   ground: "#eaf1eb",
@@ -46,6 +57,7 @@ function createTransform(
   width: number,
   height: number,
   focusRadius?: number,
+  view: Viewport = DEFAULT_VIEW,
 ): Transform {
   const margin = 42;
   const full = scene.bounds;
@@ -96,10 +108,16 @@ function createTransform(
   );
   const offsetX = (width - mapWidth * scale) / 2;
   const offsetY = (height - mapHeight * scale) / 2;
+  // 以画布中心为锚叠加缩放与平移：坐标、车道宽、车身尺寸全部随 zoom 一致变化。
+  const cx = width / 2;
+  const cy = height / 2;
+  const z = view.zoom;
   return {
-    x: (value: number) => offsetX + (value - bounds.min_x) * scale,
-    y: (value: number) => height - (offsetY + (value - bounds.min_y) * scale),
-    scale,
+    x: (value: number) =>
+      (offsetX + (value - bounds.min_x) * scale - cx) * z + cx + view.panX,
+    y: (value: number) =>
+      (height - (offsetY + (value - bounds.min_y) * scale) - cy) * z + cy + view.panY,
+    scale: scale * z,
   };
 }
 
@@ -628,6 +646,34 @@ export default function TrafficCanvas({
   const focusRef = useRef(focusRadius);
   focusRef.current = focusRadius;
 
+  // 视口状态放在 ref 里：rAF 每帧直接读，缩放时不会重建渲染循环。
+  const viewRef = useRef<Viewport>({ ...DEFAULT_VIEW });
+  const [zoomPct, setZoomPct] = useState(100);
+  const suppressClickRef = useRef(false);
+
+  const setView = (next: Viewport, label = true) => {
+    viewRef.current = next;
+    if (label) setZoomPct(Math.round(next.zoom * 100));
+  };
+  /** 广播给宿主页面，由它转发到另一张地图，保证双图并排时视野一致。 */
+  const broadcastView = () => {
+    if (window.parent && window.parent !== window) {
+      const v = viewRef.current;
+      window.parent.postMessage(
+        { source: "skybound-host", action: "viewport",
+          zoom: v.zoom, panX: v.panX, panY: v.panY }, "*");
+    }
+  };
+  const zoomBy = (factor: number) => {
+    const v = viewRef.current;
+    setView({ ...v, zoom: clampZoom(v.zoom * factor) });
+    broadcastView();
+  };
+  const resetView = () => {
+    setView({ ...DEFAULT_VIEW });
+    broadcastView();
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -639,6 +685,93 @@ export default function TrafficCanvas({
     });
     observer.observe(canvas);
     return () => observer.disconnect();
+  }, []);
+
+  // 滚轮缩放 / 中键(或左键)拖拽平移 / 双击复位。
+  // 必须用原生监听：wheel 需要 passive:false 才能 preventDefault 阻止父页面滚动。
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const v = viewRef.current;
+      const z1 = clampZoom(v.zoom * Math.exp(-e.deltaY * 0.0015));
+      const k = z1 / v.zoom;
+      // 以鼠标所在点为锚：缩放后该屏幕点仍对应同一路网坐标
+      setView({
+        zoom: z1,
+        panX: (mx - cx) - (mx - cx - v.panX) * k,
+        panY: (my - cy) - (my - cy - v.panY) * k,
+      });
+      broadcastView();
+    };
+
+    let drag: { x: number; y: number; panX: number; panY: number; moved: boolean } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 1 && e.button !== 0) return;
+      drag = { x: e.clientX, y: e.clientY,
+               panX: viewRef.current.panX, panY: viewRef.current.panY, moved: false };
+      if (e.button === 1) e.preventDefault();  // 阻止中键自动滚动
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;  // 与点选车辆区分
+      drag.moved = true;
+      canvas.style.cursor = "grabbing";
+      setView({ ...viewRef.current, panX: drag.panX + dx, panY: drag.panY + dy }, false);
+    };
+    const onUp = () => {
+      if (drag?.moved) {
+        suppressClickRef.current = true;  // 拖拽结束的 click 不当作选车
+        window.setTimeout(() => { suppressClickRef.current = false; }, 0);
+        broadcastView();
+      }
+      drag = null;
+      canvas.style.cursor = "crosshair";
+    };
+    const onDblClick = (e: MouseEvent) => {
+      e.preventDefault();
+      setView({ ...DEFAULT_VIEW });
+      broadcastView();
+    };
+
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    canvas.addEventListener("dblclick", onDblClick);
+    return () => {
+      canvas.removeEventListener("wheel", onWheel);
+      canvas.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("dblclick", onDblClick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 宿主转发的另一张地图视口：只应用、不再广播，避免消息回环。
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data;
+      if (!d || d.source !== "skybound-host" || d.action !== "applyViewport") return;
+      setView({
+        zoom: clampZoom(Number(d.zoom) || 1),
+        panX: Number(d.panX) || 0,
+        panY: Number(d.panY) || 0,
+      });
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -662,7 +795,7 @@ export default function TrafficCanvas({
       ctx.fillRect(0, 0, sz.width, sz.height);
       drawBlocks(ctx, sz.width, sz.height);
 
-      const transform = createTransform(scene, sz.width, sz.height, radius);
+      const transform = createTransform(scene, sz.width, sz.height, radius, viewRef.current);
       frameRef.current.transform = transform;
       const lanePx = lanePixelWidth(transform.scale);
 
@@ -721,17 +854,16 @@ export default function TrafficCanvas({
       if (canvas && context) {
         const sz = sizeRef.current;
         const dpr = window.devicePixelRatio || 1;
-        // 场景或尺寸变化时重建静态层；平时每帧只画动态层
-        if (
-          builtScene !== scene ||
-          staticKeyRef.current !== `${sz.width}x${sz.height}`
-        ) {
+        // 场景、尺寸或视口(缩放/平移)变化时重建静态层；平时每帧只画动态层。
+        const view = viewRef.current;
+        const key = `${sz.width}x${sz.height}@${view.zoom.toFixed(3)}@${view.panX.toFixed(1)}@${view.panY.toFixed(1)}`;
+        if (builtScene !== scene || staticKeyRef.current !== key) {
           canvas.width = sz.width * dpr;
           canvas.height = sz.height * dpr;
           canvas.style.width = `${sz.width}px`;
           canvas.style.height = `${sz.height}px`;
           buildStatic(sz, focusRef.current);
-          staticKeyRef.current = `${sz.width}x${sz.height}`;
+          staticKeyRef.current = key;
           builtScene = scene;
         }
         context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -809,7 +941,11 @@ export default function TrafficCanvas({
     return () => cancelAnimationFrame(raf);
   }, [scene]);
 
-  function handleClick(event: MouseEvent<HTMLCanvasElement>) {
+  function handleClick(event: ReactMouseEvent<HTMLCanvasElement>) {
+    if (suppressClickRef.current) {  // 刚拖拽完，不误选车辆
+      suppressClickRef.current = false;
+      return;
+    }
     if (!scene) return;
     const canvas = canvasRef.current;
     const transform = frameRef.current.transform;
@@ -832,12 +968,41 @@ export default function TrafficCanvas({
     onSelectVehicle(nearest?.id ?? null);
   }
 
+  const hudBtn: CSSProperties = {
+    border: "1px solid rgba(61,90,82,0.28)", background: "#fff", color: "#3d5a52",
+    borderRadius: 5, width: 22, height: 20, lineHeight: "18px", padding: 0,
+    cursor: "pointer", fontSize: 12, textAlign: "center",
+  };
   return (
-    <canvas
-      ref={canvasRef}
-      className="traffic-canvas"
-      onClick={handleClick}
-      aria-label="SUMO 车辆与信号实时地图"
-    />
+    <div style={{ position: "relative", width: "100%", height: "100%" }}>
+      <canvas
+        ref={canvasRef}
+        className="traffic-canvas"
+        onClick={handleClick}
+        aria-label="SUMO 车辆与信号实时地图（滚轮缩放、中键或左键拖动平移、双击复位）"
+      />
+      <div
+        style={{
+          position: "absolute", right: 10, bottom: 10, zIndex: 2,
+          display: "flex", alignItems: "center", gap: 4,
+          padding: "4px 7px", borderRadius: 8,
+          background: "rgba(255,255,255,0.88)",
+          border: "1px solid rgba(61,90,82,0.22)",
+          boxShadow: "0 2px 8px rgba(0,0,0,0.08)",
+          fontSize: 11, color: "#3d5a52", userSelect: "none",
+        }}
+      >
+        <button style={hudBtn} onClick={() => zoomBy(1.25)} title="放大">＋</button>
+        <span style={{ minWidth: 38, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>
+          {zoomPct}%
+        </span>
+        <button style={hudBtn} onClick={() => zoomBy(0.8)} title="缩小">－</button>
+        <button style={{ ...hudBtn, width: "auto", padding: "0 6px" }}
+                onClick={resetView} title="恢复默认视野">复位</button>
+        <span style={{ opacity: 0.68, marginLeft: 3 }}>
+          滚轮缩放 · 拖动平移 · 双击复位
+        </span>
+      </div>
+    </div>
   );
 }

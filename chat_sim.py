@@ -331,6 +331,10 @@ def validate_params(raw: dict[str, Any] | None) -> dict[str, Any]:
     p["cycle_s"] = int(round(p["cycle_s"]))
     p["green_split"] = round(p["green_split"], 2)
 
+    # 模型偶尔在「完全没提流量」时把四向全填 0（而非 -1），动态网格会生成
+    # 0 车流的空场景。四向全 0 一律按「未指定」处理，回退到默认方向总量。
+    if all(p[k] == 0 for k in ("flow_north", "flow_south", "flow_east", "flow_west")):
+        p["flow_north"] = p["flow_south"] = p["flow_east"] = p["flow_west"] = -1
     # 逐方向流量：模型给的 -1 回退到方向总量的一半（与 cross_1x1 均分口径一致）
     dir_flows = {
         "北": p["flow_north"] if p["flow_north"] >= 0 else p["ns_vph"] / 2,

@@ -223,6 +223,8 @@ def render_index() -> str:
       </div>
     </div>
     <div class="chips" id="chips">
+      <button>创建 2x2 路口，北进口 1600 南进口 600，东进口 1400 西进口 400，跑 600 秒，加公交，北第一个进口 100 到 400 秒占道施工，信号周期 60 秒</button>
+      <button>2x2 网格路网，路口间距 250 米，信号周期 60 秒</button>
       <button>南北 600 东西 400，跑 600 秒，加公交</button>
       <button>北进口 150~350 秒占道施工，南北 800 东西 600</button>
       <button>东西 900 南北 500，东进口围挡施工，加默认公交</button>
@@ -231,7 +233,7 @@ def render_index() -> str:
     <div class="composer">
       <textarea id="prompt" placeholder="描述你想要仿真的场景…">南北 600 东西 400，跑 600 秒，加公交，北进口 200 到 400 秒占道施工</textarea>
       <div class="row">
-        <span class="hint">跟驰 / 换道 / 公交发车 / 信号均用 SUMO 默认规则模型</span>
+        <span class="hint">跟驰 / 换道 / 公交发车 / 信号均用 SUMO 默认规则模型 · 支持 2x2 / 3x3 / 4x4 网格 · 地图滚轮缩放、拖动平移</span>
         <button class="send" id="send">生成仿真</button>
       </div>
     </div>
@@ -306,6 +308,13 @@ function postToMaps(payload) {
     }
   });
 }
+// 双地图视野同步：任一地图滚轮缩放/拖拽后，把视口广播给两张地图。
+// 收到 applyViewport 的地图只应用、不再广播，因此不会形成消息回环。
+window.addEventListener("message", e => {
+  const d = e.data;
+  if (!d || d.source !== "skybound-host" || d.action !== "viewport") return;
+  postToMaps({ action: "applyViewport", zoom: d.zoom, panX: d.panX, panY: d.panY });
+});
 function ctl(qs) {
   const p = new URLSearchParams(qs);
   const payload = { action: p.get("action") || "" };
