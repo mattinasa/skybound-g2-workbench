@@ -6,13 +6,14 @@
    **纯文本点评**。它绝不产出任何 SUMO XML / 代码 / 命令行。
 2. 车辆跟驰、换道、公交发车、信号控制全部使用 SUMO 内置默认 rule-based
    模型：不写 carFollowModel / laneChangeModel，公交只声明 vClass=bus，
-   信号用场景自带的 actuated / static tlLogic（SUMO 原生感应/固定配时）。
+   信号用 actuated / static tlLogic（SUMO 原生感应/固定配时）：预设场景读自带文件，
+   动态网格由 grid_scene 按路网真实相位生成，均不手写相位 XML。
 3. 四个 Skill 全部「受控」：只接受白名单里的基础类型参数，输出固定模板
    生成的 XML；参数越界一律钳制，不信任模型输出。
 
 四个受控 SUMO Skill（对外口径 = 设计稿 4 阶段）
 ------------------------------------------------
-    select_road_net        选预设路网（cross_1x1；grid_2x2 标【规划】）
+    select_road_net        选路网（cross_1x1 预设单路口 / grid_NxN 动态生成信号网格，N=2~4）
     set_traffic_demand     车流与公交生成
     inject_road_event      事件注入（workzone 占道 / congestion 缓行拥堵）
     run_dual_and_explain   同种子双策略真跑 + 指标对比 + 诊断总结
