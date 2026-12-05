@@ -602,10 +602,9 @@ button:disabled {
   background: rgba(74, 144, 217, 0.16);
 }
 
-/* 工作台演示 iframe 里 UAV 只是 V2 示意装饰，与信号对比演示无关，隐藏以精简控制条；
-   独立地图页(非 demo)仍保留该开关。 */
+/* 工作台演示 iframe 里同样保留 UAV 开关，只把配色换成浅色主题；
+   不能因为底栏改成 fixed 就把这个按键删掉。 */
 .demo-mode .drone-toggle {
-  display: none;
   color: #42645a;
   border-color: #b9cfc6;
   background: #e8f0ea;
@@ -674,4 +673,64 @@ button:disabled {
 
 .demo-mode .playback-range {
   background: linear-gradient(90deg, #2e9a72 0%, #2e9a72 var(--progress, 0%), #c9d8ce var(--progress, 0%), #c9d8ce 100%);
+}
+
+/* 双地图 iframe 宽度约 420~600px：底栏仍是固定在底部的单行，
+   这里把各控件压紧、UAV 长文案收成短标签，保证 UAV 按键保留且整条不溢出。 */
+@media (max-width: 620px) {
+  .demo-mode .playback-bar {
+    gap: 8px;
+    padding: 6px 10px;
+    overflow: hidden;
+  }
+
+  .demo-mode .playback-bar .play-toggle {
+    min-width: 32px;
+    padding: 5px 8px;
+  }
+
+  .demo-mode .speed-group {
+    gap: 3px;
+  }
+
+  .demo-mode .speed-group button {
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+
+  .demo-mode .drone-toggle {
+    gap: 4px;
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+
+  .demo-mode .drone-toggle input {
+    width: 13px;
+    height: 13px;
+  }
+
+  .demo-mode .drone-toggle .drone-label {
+    display: none;
+  }
+
+  /* 长文案收起后补一个短标签，按键依然能明确识别为 UAV */
+  .demo-mode .drone-toggle::after {
+    content: "UAV";
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .demo-mode .playback-range {
+    flex: 1 1 40px;
+    min-width: 40px;
+  }
+
+  .demo-mode .playback-clock {
+    font-size: 11px;
+  }
+
+  /* 矮 iframe 里省掉总时长，只留当前时间，给 UAV 按键腾出横向空间 */
+  .demo-mode .clock-total {
+    display: none;
+  }
 }

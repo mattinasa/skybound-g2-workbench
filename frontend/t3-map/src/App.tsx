@@ -436,7 +436,7 @@ export default function App() {
                 checked={droneOn}
                 onChange={(event) => setDroneOn(event.target.checked)}
               />
-              🚁 开启 UAV 无人机巡检视野
+              🚁 <span className="drone-label">开启 UAV 无人机巡检视野</span>
             </label>
             <input
               className="playback-range"
@@ -455,7 +455,8 @@ export default function App() {
               aria-label="回放进度"
             />
             <span className="playback-clock">
-              {formatClock(ctrl.time)} / {formatClock(duration)}
+              {formatClock(ctrl.time)}
+              <span className="clock-total"> / {formatClock(duration)}</span>
             </span>
           </div>
         </div>
