@@ -305,3 +305,13 @@ queue / sumo.log / result.json / compare.json（`runs/` 不入库）。
 zoom=2 中心放大（200%，HUD 正常）、zoom=2 带平移（放大到单个十字路口，
 车道虚线 / 车身 / 信号灯盒清晰可辨）。`test_workbench` + `test_grid_scene`
 214 项全过，`tools/precheck.py` 全绿。
+
+**底部回放栏独立固定（同日第四轮）**：工作台 iframe 只有 340px 高，原先
+`.demo-mode .canvas-wrap` 的 `min-height: 320px` 会把播放条挤出视口，导致
+进度条、倍速、UAV 开关全部看不见。现 `.demo-mode .playback-bar` 改
+`position: fixed` 钉在 iframe 视口底部、`canvas-wrap` 用 `calc(100vh - 52px)`
+留出空间，控制栏脱离地图文档流、不随缩放/平移滚动，与宿主卡片顶部
+「感应控制 / 固定配时」标题上下呼应。同时隐藏 `demo-mode` 的 UAV 勾选框
+（纯 V2 示意装饰，与信号对比演示无关；独立地图页仍保留）。
+基础 `.map-card` 的 `backdrop-filter` 会为 fixed 子元素创建包含块，已在
+demo 规则里置 `none`。

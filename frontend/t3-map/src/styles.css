@@ -405,6 +405,9 @@ button:disabled {
   border-radius: 0;
   box-shadow: none;
   background: transparent;
+  /* 去掉基础样式的 backdrop-filter：它会为 fixed 子元素创建包含块，
+     导致底部回放栏相对卡片而非视口定位 */
+  backdrop-filter: none;
 }
 
 /* 演示 iframe 只留纯大地图，与离线预览页观感一致；隐藏地图头，把空间全给画布。 */
@@ -442,9 +445,10 @@ button:disabled {
 }
 
 .demo-mode .canvas-wrap {
-  /* 给底部回放控制条留出空间，避免进度条被挤出视口 */
+  /* 地图只占视口减去底部固定栏的高度；回放栏 position:fixed 独立在下方，
+     不与地图一起滚动/缩放，也不会被 340px 矮 iframe 挤出视口 */
   height: calc(100vh - 52px);
-  min-height: 320px;
+  min-height: 0;
   border-top: 0;
 }
 
@@ -598,7 +602,10 @@ button:disabled {
   background: rgba(74, 144, 217, 0.16);
 }
 
+/* 工作台演示 iframe 里 UAV 只是 V2 示意装饰，与信号对比演示无关，隐藏以精简控制条；
+   独立地图页(非 demo)仍保留该开关。 */
 .demo-mode .drone-toggle {
+  display: none;
   color: #42645a;
   border-color: #b9cfc6;
   background: #e8f0ea;
@@ -639,8 +646,16 @@ button:disabled {
 }
 
 .demo-mode .playback-bar {
+  /* 像顶部标题一样独立成栏：固定在 iframe 视口底部，脱离地图文档流 */
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  min-height: 52px;
   background: #f7faf8;
   border-top: 1px solid #d8e3db;
+  box-shadow: 0 -3px 12px rgba(30, 60, 50, 0.08);
 }
 
 .demo-mode .speed-group button {
