@@ -296,9 +296,9 @@ def render_index() -> str:
 
     <div class="maps">
       <article class="map-card"><h2>感应控制 <span>actuated · 左路</span></h2>
-        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206a"></iframe></article>
+        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206b"></iframe></article>
       <article class="map-card"><h2>固定配时 <span>static · 右路</span></h2>
-        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206a"></iframe></article>
+        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206b"></iframe></article>
     </div>
     <div class="legend">
       <span><i class="car"></i>车辆</span>

@@ -182,12 +182,17 @@ function drawBlocks(context: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 /**
- * 一个进口道的停止线，位置按 FCD 实测的真实停车点换算。
+ * 一个进口道的停止线：位置按「真实车道末端 + 车头余量」动态换算。
  *
- * 数据依据（demo/compare/actuated 的 fcd）：红灯静止车头全部精确停在
- * 沿进口道轴向距路口中心 11.4 m（125 个样本、四个进口道一致，波动 ±0.03 m，
- * 直线距离 12.4 m 是把车道横向偏移算进去的结果）。FCD 坐标是前保险杠中心，
- * 故停止线画在 meters(11.4)，红灯时车头正好压在停止线上。
+ * FCD 实测（两种路网、四个进口道一致）：红灯静止车头(FCD 坐标 = 前保险杠中心)
+ * 全部精确停在「进口车道末端 + 1.0 m」(沿远离路口方向)。
+ *   - single_tls 1x1：车道末端距中心 10.4 m -> 车头 11.4 m（125 样本）
+ *   - netgenerate 3x3 网格：车道末端距中心 7.2 m -> 车头 8.2 m（1936 静止组）
+ * 旧版把 11.4 m 写死，套到网格上停止线会落到车后 3.2 m；车身中心
+ * (车头沿航向回退 2.5 m ≈ 10.7 m) 正好压在 11.4 m 线上，看起来「压线一半」。
+ *
+ * 现在 stopM 由 stopLineDistances() 从 scene.lanes 的真实 shape 端点推导，
+ * 不再依赖任何路网专属常量：2x2/3x3/4x4/单路口/导入路网都自动适配。
  *
  * 本场景是纯机动车仿真（FCD/tripinfo 无行人数据），不绘制人行横道：
  * 斑马线只是装饰、不参与仿真，且会在路口交叉区堆成网格、两端接不到路缘，
@@ -201,15 +206,17 @@ function drawStopLine(
   dy: number,
   scale: number,
   lanePx: number,
+  stopM: number,
 ) {
   const nx = -dy;
   const ny = dx;
   const meters = (value: number) => value * scale;
 
-  // 红灯车头停车位置（FCD 实测），沿进口道轴向距中心 11.4 m
-  const stop = meters(11.4);
-  // 横跨整个进口道：4 车道中心跨距 4.8 m（半）+ 单车道显示宽度的一半，
-  // 两端正好压到路缘；不能用被 clamp 的 lanePx 单独当半宽。
+  // 沿进口道轴向距路口中心的距离(米)，由真实 lane 几何推导后传入
+  const stop = meters(stopM);
+  // 横跨整个进口道：车道中心跨距 4.6 m + 单车道显示宽度的一半，
+  // 两端正好压到路缘；两种路网的车道横向布局一致(1.6/4.8 m，间距 3.2 m)。
+  // 不能用被 clamp 的 lanePx 单独当半宽。
   const halfSpan = meters(4.6) + lanePx / 2;
 
   context.save();
@@ -601,6 +608,50 @@ function roadLaneDividers(lanes: SceneGeometry["lanes"]): Point[][] {
   return lines;
 }
 
+/** 车头停在车道末端外侧的余量(米)，两种路网 FCD 实测均为 1.0 m。 */
+const STOP_LINE_CAR_NOSE_M = 1.0;
+/** 老数据没有可用 lane 端点时的回退(单路口口径)，保证不崩。 */
+const STOP_LINE_FALLBACK_M = 11.4;
+/** 端点距路口中心超过此值就不算该路口的车道末端(避免误收相邻路口端点)。 */
+const STOP_LINE_ENDPOINT_MAX_M = 25;
+
+/**
+ * 从真实 lane 几何推导每个内部路口、每个进口方向的停止线距离(米)。
+ *
+ * 取所有外部 lane 的 shape 首尾点中距该路口中心 1~25 m 的端点——它们
+ * 正是路口边界上的车道末端；按四个方向分桶取中位数得 junction 半径 r，
+ * 停止线 = r + 1.0 m(见 drawStopLine 的 FCD 实测说明)。
+ * 跳过 ":" 开头的路口内部连接段，否则会把 junction 内缘当成车道末端。
+ * 返回值按 innerJunctions 的顺序、方向顺序 [东, 西, 北, 南] 对齐。
+ */
+function stopLineDistances(
+  scene: SceneGeometry,
+  junctions: Array<{ x: number; y: number }>,
+): number[][] {
+  const endpoints: Point[] = [];
+  for (const [id, lane] of Object.entries(scene.lanes)) {
+    if (id.startsWith(":") || lane.shape.length < 2) continue;
+    endpoints.push(lane.shape[0], lane.shape[lane.shape.length - 1]);
+  }
+  return junctions.map((j) => {
+    const buckets: number[][] = [[], [], [], []];
+    for (const p of endpoints) {
+      const ddx = p[0] - j.x;
+      const ddy = p[1] - j.y;
+      const axial = Math.max(Math.abs(ddx), Math.abs(ddy));
+      if (axial < 1 || axial > STOP_LINE_ENDPOINT_MAX_M) continue;
+      const horizontal = Math.abs(ddx) >= Math.abs(ddy);
+      const dir = horizontal ? (ddx >= 0 ? 0 : 1) : (ddy >= 0 ? 2 : 3);
+      buckets[dir].push(axial);
+    }
+    return buckets.map((vals) => {
+      if (!vals.length) return STOP_LINE_FALLBACK_M;
+      vals.sort((a, b) => a - b);
+      return vals[Math.floor(vals.length / 2)] + STOP_LINE_CAR_NOSE_M;
+    });
+  });
+}
+
 /** 只取路网内部的路口：边界节点不画停止线，避免四周出现半截标线。 */
 function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
   const b = scene.bounds;
@@ -833,18 +884,22 @@ export default function TrafficCanvas({
       ctx.setLineDash([]);
 
       // 4) 路口停止线（纯机动车场景，不画人行横道）
-      for (const j of innerJunctions(scene).slice(0, 16)) {
+      // 距离从真实 lane 几何按路口/方向动态推导，不能写死 11.4 m——那是单路口的标定值。
+      const inner = innerJunctions(scene).slice(0, 16);
+      const stops = stopLineDistances(scene, inner);
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const;
+      inner.forEach((j, ji) => {
         const cx = transform.x(j.x);
         const cy = transform.y(j.y);
-        for (const [dx, dy] of [
-          [1, 0],
-          [-1, 0],
-          [0, 1],
-          [0, -1],
-        ] as const) {
-          drawStopLine(ctx, cx, cy, dx, dy, transform.scale, lanePx);
-        }
-      }
+        dirs.forEach(([dx, dy], di) => {
+          drawStopLine(ctx, cx, cy, dx, dy, transform.scale, lanePx, stops[ji][di]);
+        });
+      });
       staticLayerRef.current = layer;
     };
 
