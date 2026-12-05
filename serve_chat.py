@@ -245,9 +245,9 @@ def render_index() -> str:
   <section class="stage">
     <div class="playbar">
       <span class="playbar-label">回放控制</span>
-      <button onclick="ctl('pause')">暂停</button>
-      <button onclick="ctl('resume')">继续</button>
-      <button onclick="ctl('seek&amp;t=0')">从头播放</button>
+      <button onclick="ctl('action=pause')">暂停</button>
+      <button onclick="ctl('action=resume')">继续</button>
+      <button onclick="ctl('action=seek&amp;t=0')">从头播放</button>
       <div class="speed">
         <span>播放速度</span>
         <button data-speed="0.5" onclick="setSpeed(0.5)">0.5×</button>
