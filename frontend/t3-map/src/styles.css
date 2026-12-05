@@ -391,16 +391,27 @@ button:disabled {
 .demo-mode {
   width: 100%;
   max-width: none;
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
   padding: 0;
+  overflow: hidden;
   background: #eef3ee;
+  display: flex;
+  flex-direction: column;
 }
 
 .demo-mode .workspace {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .demo-mode .map-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -442,10 +453,11 @@ button:disabled {
 }
 
 .demo-mode .canvas-wrap {
-  /* 播放条改为两行（控制行 + 进度条行），约 96px；画布相应收缩，
-     否则 iframe 里 100vh 的画布会把进度条挤出视口，看起来像「进度条没了」。 */
-  height: calc(100vh - 96px);
-  min-height: 180px;
+  /* 画布吃掉剩余空间，播放条靠 flex 固定在卡片底部，
+     不再用 calc(100vh - Npx) 预留——那种算法在窄 iframe 下会把播放条挤出视口。 */
+  flex: 1;
+  min-height: 120px;
+  height: auto;
   border-top: 0;
 }
 
@@ -542,13 +554,13 @@ button:disabled {
   background: rgba(8, 17, 29, 0.72);
 }
 
-/* 第一行：播放 / 倍速 / UAV 开关；第二行：进度条 + 时钟。
-   双地图 iframe 较窄，UAV 标签很长，单行 flex 会把进度条挤没，故拆成两行。 */
+/* 第一行：播放 / 倍速 / UAV 开关（三者并排，不换行）；第二行：进度条 + 时钟。 */
 .playback-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .playback-track {
@@ -657,8 +669,30 @@ button:disabled {
 }
 
 .demo-mode .playback-bar {
+  position: relative;
+  z-index: 5;
+  flex: 0 0 auto;
   background: #f7faf8;
   border-top: 1px solid #d8e3db;
+}
+
+/* 窄 iframe：压缩控件尺寸，让播放键 / 倍速 / UAV 三者同排 */
+.demo-mode .playback-bar button {
+  padding: 5px 8px;
+}
+
+.demo-mode .playback-bar .play-toggle {
+  min-width: 34px;
+}
+
+.demo-mode .speed-group {
+  gap: 2px;
+}
+
+.demo-mode .drone-toggle {
+  padding: 5px 7px;
+  gap: 4px;
+  font-size: 11px;
 }
 
 .demo-mode .speed-group button {
