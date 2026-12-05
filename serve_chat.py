@@ -44,6 +44,7 @@ SHIPPED_DIST = ROOT / "frontend" / "t3-map" / "web"
 PRESET_DIRS = (DIST / "presets", SHIPPED_DIST / "presets")
 INITIAL_COMPARE = ROOT / "runs" / "compare"
 FALLBACK_COMPARE = ROOT / "demo" / "compare"
+SHOWCASE_DIR = ROOT / "demo" / "showcase"
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -90,8 +91,32 @@ def render_index() -> str:
           display:grid; place-items:center; font-weight:800; font-size:13px; letter-spacing:1px; }
   .eyebrow { margin:0; color:var(--green); font-size:11px; font-weight:700; letter-spacing:1px; }
   h1 { font-size:19px; margin:1px 0 0; line-height:1.3; }
-  .badge { margin-left:auto; font-size:11px; padding:4px 12px; border-radius:999px;
+  .badge { font-size:11px; padding:4px 12px; border-radius:999px;
            background:#eaf4f0; color:var(--green-d); white-space:nowrap; }
+  /* 右上角显眼模式切换：实时仿真 / 历史 case 回放 */
+  .mode-tabs { margin-left:auto; display:flex; gap:0; border:1px solid var(--green);
+               border-radius:9px; overflow:hidden; box-shadow:0 2px 8px #146b6022; }
+  .mode-tabs button { border:0; background:#fff; color:var(--green-d); cursor:pointer;
+      font-size:13px; font-weight:700; padding:9px 18px; white-space:nowrap;
+      transition:background .15s,color .15s; }
+  .mode-tabs button + button { border-left:1px solid var(--green); }
+  .mode-tabs button:hover { background:#edf5f2; }
+  .mode-tabs button.active { background:var(--green); color:#fff; }
+  /* 历史 case 列表（仅历史模式显示） */
+  .case-list { display:none; padding:12px 16px; border-bottom:1px solid var(--border);
+               background:#fbfdfc; }
+  body.showcase-mode .case-list { display:block; }
+  body.showcase-mode .composer, body.showcase-mode .chips { display:none; }
+  body.showcase-mode .chat-head p.mode-note { display:block; color:var(--green-d); font-weight:600; }
+  .chat-head p.mode-note { display:none; }
+  .case-list .list-title { font-size:11px; color:var(--sub); margin:0 0 8px; font-weight:700; }
+  .case-card { display:block; width:100%; text-align:left; cursor:pointer; margin-bottom:8px;
+      padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:#fff; }
+  .case-card:hover { border-color:var(--green); background:#f4faf7; }
+  .case-card.active { border-color:var(--green); background:#eaf4f0;
+      box-shadow:inset 3px 0 0 var(--green); }
+  .case-card b { display:block; font-size:13px; color:var(--ink); margin-bottom:3px; }
+  .case-card span { display:block; font-size:11px; color:var(--sub); line-height:1.5; }
   .layout { display:grid; grid-template-columns:35fr 65fr; height:calc(100vh - 63px); }
   /* ---------- 左：AI 场景建模对话舱 ---------- */
   .chat { border-right:1px solid var(--border); background:#fff;
@@ -206,6 +231,10 @@ def render_index() -> str:
     <h1>AI 场景建模与策略对比工作台</h1>
   </div>
   <span class="badge">真实 SUMO 双策略仿真 · 一次性完整轨迹</span>
+  <div class="mode-tabs" role="group" aria-label="演示模式切换">
+    <button id="tab-live" class="active" onclick="setMode('live')">实时仿真</button>
+    <button id="tab-showcase" onclick="setMode('showcase')">历史 case 回放</button>
+  </div>
 </header>
 
 <div class="layout">
@@ -213,7 +242,12 @@ def render_index() -> str:
   <section class="chat">
     <div class="chat-head">
       <h2><span class="dot"></span>AI 场景建模对话舱</h2>
-      <p>用自然语言描述流量、公交与施工事件；千问只解析参数，SUMO 配置由后端受控生成。</p>
+      <p class="mode-hint">用自然语言描述流量、公交与施工事件；千问只解析参数，SUMO 配置由后端受控生成。</p>
+      <p class="mode-note">历史 case 回放：左侧为当时真实输入的 prompt 原文与参数摘要，右侧双地图播放已存轨迹，不重跑 SUMO。</p>
+    </div>
+    <div class="case-list" id="caseList">
+      <p class="list-title">选择历史 case（点击即回放，无需输入）</p>
+      <div id="caseCards">正在加载历史 case…</div>
     </div>
     <div class="messages" id="messages">
       <div class="msg bot">
@@ -422,6 +456,103 @@ EXAMPLES.forEach(b => b.addEventListener("click", () => {
   document.getElementById("prompt").value = b.textContent.trim();
 }));
 
+// ---------- 历史 case 展示模式（只读已存产物，全程不调用 /api/chat_simulate） ----------
+let SHOWCASE_CASES = [];
+let currentCaseId = null;
+
+function setMode(mode) {
+  const showcase = mode === "showcase";
+  document.body.classList.toggle("showcase-mode", showcase);
+  document.getElementById("tab-live").classList.toggle("active", !showcase);
+  document.getElementById("tab-showcase").classList.toggle("active", showcase);
+  document.querySelector(".chat-head .mode-hint").style.display = showcase ? "none" : "";
+  if (showcase) {
+    loadShowcaseIndex();
+    setStatus("历史 case 回放 · 请选择左侧案例（不重跑 SUMO）", "");
+  } else {
+    currentCaseId = null;
+    document.querySelectorAll(".case-card").forEach(c => c.classList.remove("active"));
+    setStatus("内置实验回放 · 等待新仿真", "");
+  }
+}
+
+async function loadShowcaseIndex() {
+  if (SHOWCASE_CASES.length) { renderCaseCards(); return; }
+  try {
+    const res = await fetch(withSC("/api/showcase"), {cache:"no-store"});
+    const data = await res.json();
+    SHOWCASE_CASES = (data && data.cases) || [];
+    renderCaseCards();
+  } catch (err) {
+    document.getElementById("caseCards").textContent = "历史 case 加载失败：" + err.message;
+  }
+}
+
+function renderCaseCards() {
+  const box = document.getElementById("caseCards");
+  if (!SHOWCASE_CASES.length) { box.textContent = "暂无历史 case"; return; }
+  box.innerHTML = SHOWCASE_CASES.map(c =>
+    '<button class="case-card' + (c.id === currentCaseId ? ' active' : '') +
+    '" onclick="loadShowcase(\'' + esc(c.id) + '\')">' +
+    '<b>' + esc(c.title) + '</b><span>' + esc(c.prompt) + '</span></button>'
+  ).join("");
+}
+
+async function loadShowcase(id) {
+  const c = SHOWCASE_CASES.find(x => x.id === id);
+  if (!c) return;
+  currentCaseId = id;
+  renderCaseCards();
+  // 左侧：把当时真实输入的 prompt 原文 + 参数摘要完整展示给评委
+  const box = document.getElementById("messages");
+  box.innerHTML =
+    '<div class="msg user"><div class="who">我 · 历史 prompt 原文</div><div class="bubble">' +
+      esc(c.prompt) + '</div></div>' +
+    '<div class="msg bot"><div class="who">场景助手 · 已保存的仿真结果</div><div class="bubble">' +
+      '<b>' + esc(c.title) + '</b><br>' + esc(c.summary) +
+      '<br>正在回放该 case 已保存的完整轨迹（感应控制 / 固定配时双路），未重跑 SUMO。' +
+      '</div></div>';
+  // 清空上一条 case / 新仿真残留的诊断点评
+  document.getElementById("diagnosis").textContent =
+    "本 case 为历史已保存结果，指标见下方对比表（未重跑 SUMO）。";
+
+  try {
+    // 右侧：两路分别注入该 case 已保存的完整轨迹（与 run() 注入方式完全一致）
+    for (const [frame, strategy] of [["leftFrame","actuated"], ["rightFrame","static"]]) {
+      const bundle = await (await fetch(withSC(
+        "/showcase/" + encodeURIComponent(id) + "/api/replay/" + strategy
+      ), {cache:"no-store"})).json();
+      if (!bundle || !bundle.frame_count) throw new Error((frame === "leftFrame" ? "左路" : "右路") + "回放数据为空");
+      document.getElementById(frame).contentWindow.postMessage({
+        source:"skybound-host", action:"loadBundle", bundle:bundle,
+        workzone: bundle.workzone || null
+      }, "*");
+    }
+    setStatus("历史 case 回放 · " + c.title + "（未重跑 SUMO）", "");
+  } catch (err) {
+    setStatus("历史 case 回放失败 · " + err.message, "err");
+    return;
+  }
+  // 指标对比表切到该 case 的真实数据
+  try {
+    const res = await fetch(withSC(
+      "/showcase-data/" + encodeURIComponent(id) + "/compare.json"
+    ), {cache:"no-store"});
+    if (res.ok) renderCompare(await res.json());
+  } catch (err) { /* 指标表可选，失败不影响地图回放 */ }
+}
+
+// 页面加载时若 URL 带 case 参数则直接进入历史模式（方便评委直接打开）
+if (new URLSearchParams(location.search).get("mode") === "showcase") {
+  setMode("showcase");
+  const wanted = new URLSearchParams(location.search).get("case");
+  if (wanted) {
+    loadShowcaseIndex().then(() => {
+      if (SHOWCASE_CASES.some(c => c.id === wanted)) loadShowcase(wanted);
+    });
+  }
+}
+
 async function run() {
   const btn = document.getElementById("send");
   const text = document.getElementById("prompt").value.trim();
@@ -580,6 +711,66 @@ def build_handler():
                     return
                 self._send(200, target.read_bytes(), STATIC_TYPES.get(
                     target.suffix.lower(), "application/octet-stream"))
+                return
+
+            # ---------- 历史 case 展示（只读已存产物，不跑 SUMO） ----------
+            # 注意：/showcase/<id>/api/replay/<strategy> 含 "/api/replay/"，
+            # 必须放在下面通用回放分支之前，否则会被它抢先匹配。
+            if path == "/api/showcase":
+                idx = SHOWCASE_DIR / "index.json"
+                if not idx.is_file():
+                    self._json({"ok": True, "cases": []})
+                    return
+                try:
+                    meta = json.loads(idx.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"清单解析失败: {exc}"}, status=500)
+                    return
+                self._json({"ok": True, **meta})
+                return
+
+            if path.startswith("/showcase-data/"):
+                # 静态小文件（compare.json 等），限制在 showcase 目录内
+                rel = path[len("/showcase-data/"):]
+                target = (SHOWCASE_DIR / rel).resolve()
+                if (SHOWCASE_DIR.resolve() not in target.parents and
+                        target != SHOWCASE_DIR.resolve()) or not target.is_file():
+                    self._json({"ok": False, "error": "文件不存在"}, status=404)
+                    return
+                self._send(200, target.read_bytes(), STATIC_TYPES.get(
+                    target.suffix.lower(), "application/octet-stream"))
+                return
+
+            if path.startswith("/showcase/") and "/api/replay/" in path:
+                head, _, tail = path.partition("/api/replay/")
+                case_id = head.strip("/").split("/")[-1]
+                strategy = tail.strip("/")
+                idx = SHOWCASE_DIR / "index.json"
+                if not idx.is_file() or strategy not in ("actuated", "static"):
+                    self._json({"ok": False, "error": "无此 case"}, status=404)
+                    return
+                try:
+                    meta_all = json.loads(idx.read_text(encoding="utf-8"))
+                    meta = next((c for c in meta_all.get("cases", [])
+                                 if c.get("id") == case_id), None)
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"清单解析失败: {exc}"}, status=500)
+                    return
+                if meta is None:
+                    self._json({"ok": False, "error": "无此 case"}, status=404)
+                    return
+                run_dir = (ROOT / meta["dir"] / strategy).resolve()
+                if SHOWCASE_DIR.resolve() not in run_dir.parents or not (
+                        run_dir / "fcd.xml").is_file():
+                    self._json({"ok": False, "error": "回放数据缺失"}, status=404)
+                    return
+                try:
+                    bundle = rp.build_replay_bundle_from_dir(
+                        run_dir, case_id=f"{case_id}_{strategy}")
+                    bundle["workzone"] = meta.get("workzone")
+                    self._json(bundle, compact=True)
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"回放包构建失败: {exc}"}, status=500)
                 return
 
             # 整场回放包（iframe 初始加载）

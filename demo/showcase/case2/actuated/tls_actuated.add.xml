@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<additional>
+    <tlLogic id="A0" type="actuated" programID="actuated" offset="0">
+        <param key="max-gap" value="3.0"/>
+        <param key="detector-gap" value="2.0"/>
+        <param key="passing-time" value="2.0"/>
+        <phase duration="42" minDur="8"  maxDur="60" state="GGGggrrrrrGGGggrrrrr"/>
+        <phase duration="3"  minDur="3"  maxDur="3"  state="yyyyyrrrrryyyyyrrrrr"/>
+        <phase duration="42" minDur="8"  maxDur="60" state="rrrrrGGGggrrrrrGGGgg"/>
+        <phase duration="3"  minDur="3"  maxDur="3"  state="rrrrryyyyyrrrrryyyyy"/>
+    </tlLogic>
+</additional>

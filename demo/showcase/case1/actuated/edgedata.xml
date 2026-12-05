@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- generated on 2026-11-27T21:41:33.324783+08:00 by Eclipse SUMO sumo 1.28.0
+<sumoConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/sumoConfiguration.xsd">
+
+    <input>
+        <net-file value="net.net.xml"/>
+        <route-files value="routes.rou.xml"/>
+        <additional-files value="tls_actuated.add.xml,tls_dump.add.xml"/>
+    </input>
+
+    <output>
+        <fcd-output value="fcd.xml"/>
+        <queue-output value="queue.xml"/>
+        <summary-output value="summary.xml"/>
+        <tripinfo-output value="tripinfo.xml"/>
+        <edgedata-output value="edgedata.xml"/>
+    </output>
+
+    <time>
+        <begin value="0"/>
+        <end value="600"/>
+    </time>
+
+    <processing>
+        <time-to-teleport value="300"/>
+    </processing>
+
+    <report>
+        <no-warnings value="true"/>
+        <duration-log.statistics value="true"/>
+        <no-step-log value="true"/>
+    </report>
+
+</sumoConfiguration>
+-->
+
+<meandata xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/meandata_file.xsd">
+    <interval begin="0.00" end="600.00" id="DEFAULT_EDGEDATA">
+        <edge id="A0bottom0" sampledSeconds="374.72" traveltime="15.33" overlapTraveltime="15.73" density="3.23" overlapDensity="3.29" laneDensity="1.62" occupancy="0.80" waitingTime="0.00" timeLoss="24.28" speed="12.37" speedRelative="0.89" departed="0" arrived="24" entered="24" left="0" laneChangedFrom="0" laneChangedTo="0" flow="144.00" distance="4550.40"/>
+        <edge id="A0left0" sampledSeconds="372.98" traveltime="14.96" overlapTraveltime="15.36" density="3.23" overlapDensity="3.28" laneDensity="1.61" occupancy="0.80" waitingTime="0.00" timeLoss="18.52" speed="12.67" speedRelative="0.91" departed="0" arrived="24" entered="25" left="0" laneChangedFrom="0" laneChangedTo="0" flow="147.12" distance="4648.96"/>
+        <edge id="A0right0" sampledSeconds="372.57" traveltime="14.92" overlapTraveltime="15.32" density="3.21" overlapDensity="3.28" laneDensity="1.61" occupancy="0.80" waitingTime="0.00" timeLoss="18.53" speed="12.71" speedRelative="0.91" departed="0" arrived="24" entered="25" left="0" laneChangedFrom="0" laneChangedTo="0" flow="147.08" distance="4647.58"/>
+        <edge id="A0top0" sampledSeconds="365.23" traveltime="14.92" overlapTraveltime="15.31" density="3.15" overlapDensity="3.21" laneDensity="1.57" occupancy="0.78" waitingTime="0.00" timeLoss="23.74" speed="12.71" speedRelative="0.92" departed="0" arrived="24" entered="24" left="0" laneChangedFrom="0" laneChangedTo="0" flow="144.00" distance="4550.40"/>
+        <edge id="bottom0A0" sampledSeconds="546.29" traveltime="20.92" overlapTraveltime="22.44" density="4.47" overlapDensity="4.80" laneDensity="2.24" occupancy="1.17" waitingTime="73.00" timeLoss="198.11" speed="8.67" speedRelative="0.62" departed="25" arrived="0" entered="0" left="25" laneChangedFrom="0" laneChangedTo="0" flow="145.97" distance="4612.50"/>
+        <edge id="left0A0" sampledSeconds="371.67" traveltime="14.88" overlapTraveltime="15.27" density="3.18" overlapDensity="3.27" laneDensity="1.59" occupancy="0.81" waitingTime="0.00" timeLoss="17.68" speed="12.75" speedRelative="0.92" departed="25" arrived="0" entered="0" left="25" laneChangedFrom="0" laneChangedTo="0" flow="145.97" distance="4612.50"/>
+        <edge id="right0A0" sampledSeconds="374.22" traveltime="14.98" overlapTraveltime="15.37" density="3.20" overlapDensity="3.29" laneDensity="1.60" occupancy="0.81" waitingTime="0.00" timeLoss="19.15" speed="12.66" speedRelative="0.91" departed="25" arrived="0" entered="0" left="25" laneChangedFrom="0" laneChangedTo="0" flow="145.97" distance="4612.50"/>
+        <edge id="top0A0" sampledSeconds="544.52" traveltime="20.86" overlapTraveltime="22.37" density="4.46" overlapDensity="4.79" laneDensity="2.23" occupancy="1.16" waitingTime="74.00" timeLoss="185.64" speed="8.70" speedRelative="0.63" departed="25" arrived="0" entered="0" left="25" laneChangedFrom="0" laneChangedTo="0" flow="145.97" distance="4612.50"/>
+    </interval>
+</meandata>

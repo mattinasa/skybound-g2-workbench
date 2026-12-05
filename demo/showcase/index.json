@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "case1",
+      "title": "基础流量对比",
+      "prompt": "南北 600 东西 400，跑 600 秒，加公交",
+      "summary": "单路口 · 600s · seed 42 · 无事件",
+      "dir": "demo/showcase/case1"
+    },
+    {
+      "id": "case2",
+      "title": "占道施工下的信号策略对比",
+      "prompt": "南北 2200 东西 1800，跑 600 秒，加公交，北进口 100 到 400 秒占道施工",
+      "summary": "单路口 · 600s · seed 42 · 北进口 100~400s 占道施工",
+      "dir": "demo/showcase/case2",
+      "workzone": {
+        "edge": "top0A0",
+        "alias": "N2C",
+        "side": "北进口",
+        "x": 196.8,
+        "y": 245.0,
+        "start_s": 100,
+        "end_s": 400,
+        "label": "🚧 占道施工区",
+        "event_type": "workzone"
+      }
+    }
+  ]
+}
