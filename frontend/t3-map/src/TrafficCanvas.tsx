@@ -50,6 +50,11 @@ const COLORS = {
   signalBorder: "#3d5a52",
 };
 
+/** netconvert 生成的边界桩节点：位于路网四周、并非真实路口。
+ *  单路口场景里它们是 bottom0/top0/left0/right0；2x2 网格的 A0/A1/B0/B1
+ *  是真实路口，不在此列。视野判定与 innerJunctions 共用这一份定义。 */
+const BOUNDARY_JUNCTION_ID = /^(bottom|top|left|right)\d+$/i;
+
 const CAR_COLORS = ["#e0a15c", "#eef1e8", "#7f9fb0", "#6f9a86", "#d9a06a"];
 
 function createTransform(
@@ -66,21 +71,19 @@ function createTransform(
   // 聚焦 ±60m 后车道间距拉到约 11px，车按真实比例画也不重叠。
   let bounds = full;
   if (focusRadius && focusRadius > 0) {
-    const spanX = full.max_x - full.min_x;
-    const spanY = full.max_y - full.min_y;
-    // 内部路口 = 距路网边界明显有余量的 junction（排除 bottom0/top0 等边界节点）。
-    // 单路口只有一个内部路口 -> 保持原 ±focusRadius 聚焦，行为不变；
-    // N×N 网格有多个内部路口 -> 自动放大视野覆盖全部路口，避免几何中心
-    // 恰好落在路口间空档、只看到两段路的问题。
-    const padX = spanX * 0.1;
-    const padY = spanY * 0.1;
-    const inner = (scene.junctions ?? []).filter(
-      (j) => j.x > full.min_x + padX && j.x < full.max_x - padX &&
-             j.y > full.min_y + padY && j.y < full.max_y - padY,
+    // 真实路口 = 排除 netconvert 边界桩(bottom0/top0/left0/right0 等)。
+    // 单路口只有 1 个 -> 保持 ±focusRadius 聚焦，行为不变；
+    // N×N 网格有 ≥2 个 -> 按全部真实路口的包围盒自动放大视野，覆盖整个网格。
+    // 早期用「距 bounds 10%」坐标 padding 判定，2x2 网格的四个角
+    // (0,0)/(0,300)/(300,0)/(300,300) 会被全部误判成边界淘汰，视野于是
+    // 锁死在几何中心 (150,150)：现状图只剩中间空地、看不出环路骨架，
+    // 新开支路图也只剩半截对角路。改为按 id 排除后与 innerJunctions 同源。
+    const real = (scene.junctions ?? []).filter(
+      (j) => !BOUNDARY_JUNCTION_ID.test(j.id),
     );
-    if (inner.length > 1) {
-      const ix = inner.map((j) => j.x);
-      const iy = inner.map((j) => j.y);
+    if (real.length > 1) {
+      const ix = real.map((j) => j.x);
+      const iy = real.map((j) => j.y);
       const jx0 = Math.min(...ix), jx1 = Math.max(...ix);
       const jy0 = Math.min(...iy), jy1 = Math.max(...iy);
       const r = Math.max(focusRadius,
@@ -92,8 +95,8 @@ function createTransform(
         min_y: cy - r, max_y: cy + r,
       };
     } else {
-      const cx = inner.length ? inner[0].x : (full.min_x + full.max_x) / 2;
-      const cy = inner.length ? inner[0].y : (full.min_y + full.max_y) / 2;
+      const cx = real.length ? real[0].x : (full.min_x + full.max_x) / 2;
+      const cy = real.length ? real[0].y : (full.min_y + full.max_y) / 2;
       bounds = {
         min_x: cx - focusRadius, max_x: cx + focusRadius,
         min_y: cy - focusRadius, max_y: cy + focusRadius,
@@ -696,8 +699,6 @@ function roadLaneDividers(lanes: SceneGeometry["lanes"]): Point[][] {
 
 /** 车头停在车道末端外侧的余量(米)，两种路网 FCD 实测均为 1.0 m。 */
 const STOP_LINE_CAR_NOSE_M = 1.0;
-/** 老数据没有可用 lane 端点时的回退(单路口口径)，保证不崩。 */
-const STOP_LINE_FALLBACK_M = 11.4;
 /** 端点距路口中心超过此值就不算该路口的车道末端(避免误收相邻路口端点)。 */
 const STOP_LINE_ENDPOINT_MAX_M = 25;
 
@@ -708,7 +709,9 @@ const STOP_LINE_ENDPOINT_MAX_M = 25;
  * 正是路口边界上的车道末端；按四个方向分桶取中位数得 junction 半径 r，
  * 停止线 = r + 1.0 m(见 drawStopLine 的 FCD 实测说明)。
  * 跳过 ":" 开头的路口内部连接段，否则会把 junction 内缘当成车道末端。
- * 返回值按 innerJunctions 的顺序、方向顺序 [东, 西, 北, 南] 对齐。
+ * 返回值按传入 junctions 的顺序、方向顺序 [东, 西, 北, 南] 对齐；
+ * 某方向没有真实车道端点时返回 0，绘制端据此跳过，不再用固定距离
+ * 在空地上画一条悬空停止线。
  */
 function stopLineDistances(
   scene: SceneGeometry,
@@ -731,15 +734,12 @@ function stopLineDistances(
       buckets[dir].push(axial);
     }
     return buckets.map((vals) => {
-      if (!vals.length) return STOP_LINE_FALLBACK_M;
+      if (!vals.length) return 0;
       vals.sort((a, b) => a - b);
       return vals[Math.floor(vals.length / 2)] + STOP_LINE_CAR_NOSE_M;
     });
   });
 }
-
-/** netconvert 生成的边界桩节点：位于路网四周、并非真实路口，不画停止线。 */
-const BOUNDARY_JUNCTION_ID = /^(bottom|top|left|right)\d+$/i;
 
 /** 只取真实路口：排除边界桩节点，避免四周出现半截标线。 */
 function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
@@ -757,6 +757,31 @@ function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
   // 这正是 policy「现状/新开支路」中间出现假灯的根因。
   const real = junctions.filter((j) => !BOUNDARY_JUNCTION_ID.test(j.id));
   return real.length ? real : junctions;
+}
+
+/**
+ * 有信号控制(tlLogic)的路口：停止线与信号灯都只在这些路口出现。
+ *
+ * 2x2「现状/新开支路」等手工路网是 priority 让行路口，net.xml 无
+ * tlLogic、回放包 traffic_light_ids 为空。让行不停车，本就不该画停止线；
+ * 何况这四个角是封闭环路的路网端点。早期逻辑对每个路口固定画
+ * 东/西/南/北 4 条停止线，四角共 16 条，其中一半落在没有进口道的空地上，
+ * 视觉上既多余又误导（看着像有一堆受控进口）。改为与信号灯同源后，
+ * 这类场景一张停止线都不画，路网骨架本身保留，结构差异更清楚。
+ */
+function signalizedJunctions(
+  scene: SceneGeometry,
+): Array<{ id: string; x: number; y: number }> {
+  const tlsIds = scene.traffic_light_ids ?? [];
+  if (!tlsIds.length) return [];
+  const jById = new Map((scene.junctions ?? []).map((j) => [j.id, j]));
+  const fallback = innerJunctions(scene)[0];
+  const out: Array<{ id: string; x: number; y: number }> = [];
+  for (const id of tlsIds.slice(0, 16)) {
+    const j = jById.get(id) ?? (tlsIds.length === 1 ? fallback : undefined);
+    if (j) out.push({ id, x: j.x, y: j.y });
+  }
+  return out;
 }
 
 export default function TrafficCanvas({
@@ -975,20 +1000,26 @@ export default function TrafficCanvas({
       ctx.setLineDash([]);
 
       // 4) 路口停止线（纯机动车场景，不画人行横道）
-      // 距离从真实 lane 几何按路口/方向动态推导，不能写死 11.4 m——那是单路口的标定值。
-      const inner = innerJunctions(scene).slice(0, 16);
-      const stops = stopLineDistances(scene, inner);
+      // 距离从真实 lane 几何按路口/方向动态推导，不能写死 11.4 m。
+      // 只在有信号控制的路口画：priority 让行路口不设停车线，2x2 政策场景
+      // traffic_light_ids 为空 -> 一张停止线都不画（早期四角共 16 条）。
+      // 该方向没有真实进口车道端点时 stopLineDistances 返回 0，一并跳过。
+      const signed = signalizedJunctions(scene);
+      const stops = stopLineDistances(scene, signed);
       const dirs = [
         [1, 0],
         [-1, 0],
         [0, 1],
         [0, -1],
       ] as const;
-      inner.forEach((j, ji) => {
+      signed.forEach((j, ji) => {
         const cx = transform.x(j.x);
         const cy = transform.y(j.y);
         dirs.forEach(([dx, dy], di) => {
-          drawStopLine(ctx, cx, cy, dx, dy, transform.scale, lanePx, stops[ji][di]);
+          const stopM = stops[ji][di];
+          if (stopM > 0) {
+            drawStopLine(ctx, cx, cy, dx, dy, transform.scale, lanePx, stopM);
+          }
         });
       });
       staticLayerRef.current = layer;
@@ -1060,17 +1091,14 @@ export default function TrafficCanvas({
           //    traffic_light_ids 为空：此时不应画任何灯。旧逻辑用
           //    innerJunctions 的几何中心兜底画了个恒灰"假灯"，既不随
           //    相位变化也不控车，看起来正是「中间没修路却有灯、灯不起作用」。
-          const tlsIds = scene.traffic_light_ids ?? [];
-          if (tlsIds.length) {
+          // 与停止线同源：只画场景里真实声明的 tlLogic，无信号场景不画灯。
+          const signedLights = signalizedJunctions(scene);
+          if (signedLights.length) {
             const stateById = new Map(
               (viewState.traffic_lights ?? []).map((t) => [t.id, t.state ?? ""]),
             );
-            const jById = new Map((scene.junctions ?? []).map((j) => [j.id, j]));
-            const fallback = innerJunctions(scene)[0];
-            for (const id of tlsIds.slice(0, 16)) {
-              const j = jById.get(id) ?? (tlsIds.length === 1 ? fallback : undefined);
-              if (!j) continue;
-              const st = stateById.get(id) ?? viewState.traffic_lights?.[0]?.state ?? "";
+            for (const j of signedLights) {
+              const st = stateById.get(j.id) ?? viewState.traffic_lights?.[0]?.state ?? "";
               drawSignal(context, transform.x(j.x), transform.y(j.y), signalColor(st));
             }
           }
