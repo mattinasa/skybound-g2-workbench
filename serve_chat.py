@@ -270,6 +270,23 @@ def render_index() -> str:
   .sb-tag.def { background:#eef1f0; color:#7b8b88; }
   .sb-tag.exp { background:#dff1e9; color:#146b60; font-weight:700; }
   .sb-foot { margin-top:8px; font-size:11px; line-height:1.6; color:var(--sub); }
+  /* 实时仿真的事件参数说明：逐项标注「本次输入 / 系统默认 / 系统固定」 */
+  .decision .evspec { padding:9px 13px 10px; background:#fff;
+      border-top:1px solid #2b4548; }
+  .decision .evspec .sb-params td { border-bottom:1px solid #e9efec; }
+  .evhint { color:var(--sub); font-size:10px; margin-top:2px; line-height:1.5; }
+  .evspec .sb-note { font-size:10.5px; margin-top:9px; }
+  /* 常驻可折叠说明：默认收起，不占输入区面积 */
+  details.event-help { border-top:1px solid var(--border); background:#fafcfb; }
+  details.event-help summary { cursor:pointer; padding:9px 20px; font-size:12px;
+      color:var(--green-d); font-weight:600; }
+  details.event-help summary::-webkit-details-marker { display:none; }
+  details.event-help summary::before { content:"▸"; display:inline-block; margin-right:7px;
+      transition:transform .15s; }
+  details.event-help[open] summary::before { transform:rotate(90deg); }
+  .event-help .body { padding:0 20px 14px; font-size:11.5px; line-height:1.7; color:var(--ink); }
+  .event-help .body b { color:var(--green-d); }
+  .event-help .body .sb-params { margin:6px 0 8px; font-size:11px; }
   .bubble .decision { margin-top:9px; border:1px solid var(--border);
       border-radius:8px; overflow:hidden; }
   .bubble .decision .tools { line-height:1.6; padding:8px 11px; }
@@ -402,6 +419,24 @@ def render_index() -> str:
         <button class="send" id="send">生成仿真</button>
       </div>
     </div>
+    <details class="event-help" id="eventHelp">
+      <summary>施工 / 交通事件参数说明（可指定项、默认值与不可指定项）</summary>
+      <div class="body">
+        <p>实时仿真用自然语言描述实验条件，模型只解析参数，SUMO 配置由后端受控生成。
+        <b>未指定的项一律取系统默认</b>，每次生成结果里也会逐项标注来源。</p>
+        <table class="sb-params">
+          <tr><td class="k">事件类型</td><td class="v"><b>可指定</b>：占道施工 / 缓行拥堵 / 无事件（默认无事件）</td></tr>
+          <tr><td class="k">事件位置</td><td class="v"><b>可指定</b>：北 / 南 / 东 / 西进口；网格路网可用「北第一个进口」等语义位置（默认北进口 N2C）</td></tr>
+          <tr><td class="k">事件时段</td><td class="v"><b>可指定</b>：起止秒，如「150~350 秒占道施工」；超出仿真时长会被裁剪（默认 200~400 s）</td></tr>
+          <tr><td class="k">关闭 / 限速</td><td class="v"><b>不可指定</b>：实时链路固定用 SUMO variableSpeedSign <b>分时段限速</b>，作用于该进口全部车道，不物理封闭车道</td></tr>
+          <tr><td class="k">限速值</td><td class="v"><b>不可指定</b>：占道施工 0.5 / 2.0 m/s，缓行拥堵 3.0 / 4.0 m/s（系统内置）</td></tr>
+        </table>
+        <p>真正的「<b>关闭 1 条车道、保留 1 条通行</b>」只存在于沙盘库
+        <b>「北进口占道施工冲击」</b>预置场景：其 net.xml 把 <code>top0A0_0</code>
+        整条车道限速 0.1 m/s（静态几何、全程生效），同向 <code>top0A0_1</code> 保持通行；
+        橙色区域按该车道真实 shape 绘制，覆盖整条车道、不误盖通行车道。</p>
+      </div>
+    </details>
     <details class="trace" id="trace">
       <summary>Agent 调用参数与 SUMO 执行日志</summary>
       <div class="trace-body"><pre id="traceBody">尚未执行仿真。</pre></div>
@@ -435,7 +470,7 @@ def render_index() -> str:
       <span><i class="car"></i>车辆</span>
       <span><i class="slow"></i>缓行 / 排队</span>
       <span><i class="signal" id="signalLegendIcon"></i><span id="signalLegendText">信号灯</span></span>
-      <span><i class="wz"></i>🚧 占道施工区（事件时段内显示）</span>
+      <span><i class="wz"></i>🚧 施工影响车道（按真实车道几何 / 事件时段内显示）</span>
     </div>
 
     <div class="insight">
@@ -615,6 +650,24 @@ function fmtArg(v) {
   if (Array.isArray(v)) return "[" + v.map(fmtArg).join(",") + "]";
   return String(v);
 }
+function renderEventSpec(spec) {
+  if (!spec || !spec.rows || !spec.rows.length) return "";
+  let h = '<div class="evspec"><div class="sb-param-title">本次事件参数 · 逐项标注来源</div>';
+  h += '<table class="sb-params">';
+  spec.rows.forEach(function(r) {
+    var tag = r.source === "input" ? '<span class="sb-tag exp">本次输入</span>' :
+              r.source === "default" ? '<span class="sb-tag def">系统默认</span>' :
+              '<span class="sb-tag def">系统固定</span>';
+    h += '<tr><td class="k">' + esc(r.label) + '</td><td class="v">' +
+         esc(r.value) + tag +
+         (r.hint ? '<div class="evhint">' + esc(r.hint) + '</div>' : '') +
+         '</td></tr>';
+  });
+  h += '</table>';
+  if (spec.note) h += '<div class="sb-note">' + esc(spec.note) + '</div>';
+  h += '</div>';
+  return h;
+}
 function renderDecision(data, headText) {
   let tools = "";
   (data.tool_calls || []).forEach(c => {
@@ -634,6 +687,7 @@ function renderDecision(data, headText) {
   const head = headText || "已解析场景与事件参数，调用本地 SUMO 规则模型执行同种子双策略仿真";
   return '<div class="dhead">' + esc(head) + '</div>' +
          '<div class="tools">' + tools + "</div>" +
+         renderEventSpec(data.event_spec) +
          '<div class="concl"><span class="ic">◆</span><div>AI 推演结论：' + hl + "</div></div>";
 }
 function renderLog(res) {
@@ -1067,6 +1121,43 @@ _ALIAS_SIDE = {"N2C": "北进口", "S2C": "南进口",
                "E2C": "东进口", "W2C": "西进口"}
 
 
+def _workzone_lane_geometry(wz: dict, bundle: dict) -> dict:
+    """从回放包的真实车道 shape 推导受影响车道与单车道宽度。
+
+    construction 场景的 net.xml 把北进口 top0A0_0 整条车道限速 0.1 m/s
+    （等效封闭），同向 top0A0_1 保持 13.89 m/s 通行。旧版前端画一个
+    26m×7.2m 的固定矩形：长度只盖住进口道一小截，7.2m 宽又把同向两条
+    3.2m 车道一起盖住——与"只封闭 1 条车道"的真实情况完全不符。
+    这里按 lane_id 精确定位被封闭车道，并从相邻车道中心距算出单车道宽度，
+    交给前端沿整条车道 shape 绘制。
+    """
+    scene = bundle.get("scene") or {}
+    lanes = scene.get("lanes") or {}
+    edge = wz.get("edge") or wz.get("edge_id") or "top0A0"
+    owned = sorted(
+        k for k in lanes
+        if not k.startswith(":") and k.startswith(edge + "_")
+    )
+    lane_id = wz.get("lane_id") or wz.get("closed_lane_id")
+    lane_ids = [lane_id] if lane_id and lane_id in lanes else owned
+    # 单车道宽度 = 相邻同向车道中心线间距（net.xml 实测 195.2 / 198.4 -> 3.2m）
+    centers = []
+    for k in owned:
+        shape = (lanes[k] or {}).get("shape") or []
+        if shape:
+            centers.append(shape[0])
+    width = 3.2
+    gaps = []
+    for i in range(len(centers)):
+        for j in range(i + 1, len(centers)):
+            gaps.append(abs(centers[i][0] - centers[j][0]) +
+                        abs(centers[i][1] - centers[j][1]))
+    nonzero = [g for g in gaps if g > 0.1]
+    if nonzero:
+        width = round(min(nonzero), 1)
+    return {"lane_ids": lane_ids, "lane_width_m": width, "owned_lanes": owned}
+
+
 def _normalize_sandbox_workzone(wz: dict, bundle: dict) -> dict | None:
     """把沙盘包里的施工标注对齐前端 WorkzoneMarker，并移入聚焦视野内。"""
     if not isinstance(wz, dict):
@@ -1074,6 +1165,7 @@ def _normalize_sandbox_workzone(wz: dict, bundle: dict) -> dict | None:
     edge = wz.get("edge") or wz.get("edge_id") or "top0A0"
     alias = wz.get("alias") or _SANDBOX_EDGE_ALIAS.get(edge, "N2C")
     side = wz.get("side") or _ALIAS_SIDE.get(alias, "北进口")
+    geom = _workzone_lane_geometry(wz, bundle)
     junctions = (bundle.get("scene") or {}).get("junctions") or []
     center = next((j for j in junctions if j.get("id") == "A0"), None)
     if center is None:
@@ -1086,13 +1178,109 @@ def _normalize_sandbox_workzone(wz: dict, bundle: dict) -> dict | None:
                "E2C": cy + 3.2, "W2C": cy - 3.2}[alias]
     pos = {"N2C": (lateral, cy + d), "S2C": (lateral, cy - d),
            "E2C": (cx + d, lateral), "W2C": (cx - d, lateral)}[alias]
+    closed = len(geom["lane_ids"])
+    open_lanes = max(0, len(geom["owned_lanes"]) - closed)
     return {
         "edge": edge, "alias": alias, "side": side,
         "x": round(pos[0], 1), "y": round(pos[1], 1),
         "start_s": wz.get("start_s", 100), "end_s": wz.get("end_s", 400),
-        "label": wz.get("label") or "🚧 占道施工区",
+        "label": wz.get("label") or "🚧 北进口封闭 1 条车道",
         "event_type": "workzone", "event_position": side,
         "lane_id": wz.get("lane_id") or wz.get("edge_id"),
+        "lane_ids": geom["lane_ids"],
+        "lane_width_m": geom["lane_width_m"],
+        "control": "closed",
+        "lane_speeds_ms": [0.1] * closed,
+        "scope_note": (
+            f"{side}共 {len(geom['owned_lanes'])} 条车道，封闭 {closed} 条、"
+            f"保留 {open_lanes} 条通行；封闭车道路网限速 0.1 m/s（等效关闭）。"
+            "这是路网静态几何，全程生效；100~400 s 仅为标注高亮时段。"
+        ),
+    }
+
+
+# 实时仿真的事件参数口径：与 chat_sim.PARAM_SCHEMA 保持一致（只用于说明展示，
+# 不参与 SUMO 生成）。「关闭车道 / 自定义限速」当前不可指定，如实标注。
+_LIVE_EVENT_DEFAULTS = {
+    "event_type": "none",
+    "event_edge": "N2C",
+    "event_start_s": 200,
+    "event_end_s": 400,
+}
+_LIVE_EDGE_LABEL = {"N2C": "北进口", "S2C": "南进口",
+                    "E2C": "东进口", "W2C": "西进口"}
+
+
+def _enrich_live_workzone(result: dict) -> None:
+    """给实时仿真结果补事件参数说明 + 施工标注的真实车道几何（纯展示层）。
+
+    实时链路固定用 SUMO variableSpeedSign 对进口道**全部车道**分时段限速：
+    workzone -> (0.5, 2.0) m/s，congestion -> (3.0, 4.0) m/s。它不会物理
+    封闭车道，也不能由用户输入改成"关闭"或自定义限速值。这里把这些口径
+    如实写进结果，供左侧对话舱逐项标注「本次输入 / 系统默认」。
+    """
+    params = result.get("params") or {}
+    wz = result.get("workzone")
+    agent_log = result.get("agent_log") or []
+    inject = next((e for e in agent_log
+                   if e.get("stage") == "skill"
+                   and e.get("name") == "inject_workzone"), None)
+    inj = (inject or {}).get("params") or {}
+    speeds = inj.get("lane_speeds_ms") or []
+    etype = params.get("event_type", "none")
+    t0 = params.get("event_start_s", 200)
+    t1 = params.get("event_end_s", 400)
+
+    if isinstance(wz, dict):
+        scene = ((result.get("cases") or {}).get("actuated") or {}).get("scene") or {}
+        geom = _workzone_lane_geometry({"edge": wz.get("edge", ""),
+                                       "lane_id": None}, {"scene": scene})
+        wz["lane_ids"] = geom["lane_ids"]
+        wz["lane_width_m"] = geom["lane_width_m"]
+        wz["control"] = "speed_limit"
+        wz["lane_speeds_ms"] = speeds
+        n = len(geom["lane_ids"])
+        wz["scope_note"] = (
+            f"分时段限速 {t0}~{t1} s，作用于 {wz.get('side', '该进口')}全部 "
+            f"{n} 条车道" + (f"（{ ' / '.join(str(s) for s in speeds) } m/s）" if speeds else "") +
+            "；不封闭车道，车辆由 SUMO 默认跟驰/换道模型自行绕行。"
+        )
+
+    def src(key: str) -> str:
+        """标注该项是用户指定还是系统默认（对照 chat_sim 默认值）。"""
+        if key not in _LIVE_EVENT_DEFAULTS:
+            return "system"
+        return "default" if params.get(key, _LIVE_EVENT_DEFAULTS[key]) == _LIVE_EVENT_DEFAULTS[key] else "input"
+
+    edge = params.get("event_edge", "N2C")
+    pos = params.get("event_position") or ""
+    place = _LIVE_EDGE_LABEL.get(edge, edge) + ("（" + pos + "）" if pos else "")
+    etype_label = {"none": "无事件", "workzone": "占道施工",
+                   "congestion": "缓行拥堵"}.get(etype, etype)
+    result["event_spec"] = {
+        "rows": [
+            {"label": "事件类型", "value": etype_label, "source": src("event_type"),
+             "default": "无事件", "hint": "可指定：占道施工 / 缓行拥堵"},
+            {"label": "事件位置", "value": place, "source": src("event_edge"),
+             "default": "北进口 N2C", "hint": "可指定：北/南/东/西进口，或「北第一个进口」等语义位置"},
+            {"label": "事件时段", "value": f"{t0} ~ {t1} s",
+             "source": "default" if t0 == 200 and t1 == 400 else "input",
+             "default": "200 ~ 400 s", "hint": "可指定起止秒；超出仿真时长会被裁剪"},
+            {"label": "控制方式", "value": "分时段限速（variableSpeedSign）",
+             "source": "system", "default": "分时段限速（固定）",
+             "hint": "不可指定：无法切换成「关闭车道」"},
+            {"label": "限速值",
+             "value": (" / ".join(f"{s} m/s" for s in speeds) if speeds
+                       else ("3.0 / 4.0 m/s" if etype == "congestion" else "0.5 / 2.0 m/s")),
+             "source": "system", "default": "系统内置",
+             "hint": "不可指定：作用于该进口全部车道，不封闭车道"},
+        ],
+        "note": (
+            "未指定的项一律取系统默认。实时仿真用自然语言只能指定"
+            "「时间 / 地点 / 事件类型」；是否关闭车道、限速多少由后端受控生成，"
+            "不可由输入更改。真正的「关闭 1 条车道、保留 1 条通行」"
+            "只存在于沙盘库「北进口占道施工冲击」预置场景（静态路网几何）。"
+        ),
     }
 
 
@@ -1160,7 +1348,9 @@ def _sandbox_dialog(card: dict) -> dict:
         demand_args = {"ns_vph": vph, "ew_vph": vph, "include_bus": False,
                        "duration_s": duration}
         event_args = {"type": "workzone", "edge": "N2C",
-                      "position": "北第一个进口", "t": [100, 400]}
+                      "position": "北第一个进口", "t": [100, 400],
+                      "control": "closed_lane", "lane_id": "top0A0_0",
+                      "lane_speeds_ms": [0.1], "open_lanes": 1}
         headline = "观察施工时段排队溢出，以及两种信号策略的应对差异。"
         rows = [
             ("路网模型", "cross_1x1 预设单路口（construction）", True),
@@ -1170,7 +1360,9 @@ def _sandbox_dialog(card: dict) -> dict:
             ("随机种子", f"seed = {seed}", True),
             ("信号策略", "左 感应控制 / 右 固定配时", True),
             ("交通事件", "北进口占道施工 · 关闭 1 条车道", False),
-            ("事件时段", "100 ~ 400 s", False),
+            ("控制方式", "静态封闭车道：top0A0_0 限速 0.1 m/s，top0A0_1 保留通行", True),
+            ("橙色标注", "按被封闭车道真实 shape 绘制，覆盖整条车道", True),
+            ("事件时段", "100 ~ 400 s（标注高亮窗口，封闭本身全程生效）", False),
             ("跟驰/换道", "SUMO 内置默认规则模型", True),
         ]
     elif cid == "policy_split":
@@ -1199,7 +1391,8 @@ def _sandbox_dialog(card: dict) -> dict:
         rows = [
             ("路网模型", "cross_1x1 预设单路口（construction，复用）", True),
             ("四向流量", f"{vph} / {vph} veh/h（默认）", True),
-            ("交通事件", "北进口占道施工 · 100~400 s（复用）", True),
+            ("交通事件", "北进口封闭 1 条车道 · 100~400 s 标注（复用）", True),
+            ("控制方式", "静态封闭车道（非分时段限速）", True),
             ("仿真时长", f"{duration} s", True),
             ("随机种子", f"seed = {seed}", True),
             ("信号策略", "左 感应控制 / 右 固定配时", True),
@@ -1460,6 +1653,11 @@ def build_handler():
             try:
                 with _SIM_LOCK:
                     result = chat_sim.simulate(text)
+                # 展示层补事件参数说明 + 施工标注真实车道几何（不改 chat_sim 逻辑）
+                try:
+                    _enrich_live_workzone(result)
+                except Exception:
+                    pass
                 with _LATEST_LOCK:
                     globals()["_LATEST"] = result
                 self._json(result, compact=True)

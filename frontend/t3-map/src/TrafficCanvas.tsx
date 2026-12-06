@@ -265,25 +265,77 @@ function drawSignal(
 }
 
 /**
- * 占道施工标注：在事件时间窗内，于对应进口道画橙色警示区 + 🚧 标签。
- * 坐标是 SUMO 路网坐标，经 transform 换算到画布；演示模式聚焦 ±60m，
- * 标注点距路口 45m，仍在视野内。只在 [start_s, end_s] 显示，随播放头显隐。
+ * 占道施工标注：按**受影响的真实车道几何**画橙色警示区 + 🚧 标签。
+ *
+ * 父页面下发 marker.lane_ids（影响哪些车道）与 lane_width_m（单车道宽），
+ * 前端从 scene.lanes 取每条车道的 shape，沿整条车道生成带宽多边形：
+ *   - 沙盘 construction：只把 top0A0_0 一条车道限速 0.1 m/s 等效封闭，
+ *     便只画这一条、宽 3.2m、沿整条 189.6m 车道，不误盖同向仍在通行的
+ *     top0A0_1；
+ *   - 实时仿真：variableSpeedSign 作用于该进口的全部车道，便全部都画。
+ * 旧实现画一个 26m x 7.2m 的固定矩形：既只盖住进口道一小截，7.2m 宽
+ * 又把同向两条 3.2m 车道一起盖住，与真实控制范围不符。
+ * 只在 [start_s, end_s] 显示，随播放头显隐；x/y 仅作 🚧 标签锚点。
  */
 function drawWorkzone(
   context: CanvasRenderingContext2D,
   marker: WorkzoneMarker,
   transform: Transform,
   timeS: number,
+  scene: SceneGeometry | null,
 ) {
   if (timeS < marker.start_s || timeS > marker.end_s) return;
   const cx = transform.x(marker.x);
   const cy = transform.y(marker.y);
   const meter = transform.scale;
-  const vertical = marker.alias === "N2C" || marker.alias === "S2C";
-  const longPx = Math.max(30, 26 * meter); // 沿车道方向
-  const widePx = Math.max(16, 7.2 * meter); // 横跨车道
-  const w = vertical ? widePx : longPx;
-  const h = vertical ? longPx : widePx;
+  const laneWidthM = marker.lane_width_m ?? 3.2;
+  const halfM = laneWidthM / 2;
+
+  // 1) 由真实车道 shape 生成带宽多边形（SUMO 坐标算角点后投影到画布）。
+  //    lane_ids 优先由服务端下发；实时仿真的 marker 只有 edge，则按 edge
+  //    前缀从 scene.lanes 推出该进口的全部车道（VSS 作用于全部车道）。
+  const polys: Point[][] = [];
+  let laneIds = marker.lane_ids ?? [];
+  if (!laneIds.length && scene && marker.edge) {
+    const prefix = marker.edge + "_";
+    laneIds = Object.keys(scene.lanes).filter(
+      (id) => !id.startsWith(":") && id.startsWith(prefix),
+    );
+  }
+  if (scene && laneIds.length) {
+    for (const id of laneIds) {
+      const shape = scene.lanes[id]?.shape;
+      if (!shape || shape.length < 2) continue;
+      const left: Point[] = [];
+      const right: Point[] = [];
+      for (let i = 0; i < shape.length; i++) {
+        const p = shape[i];
+        const a = shape[Math.max(0, i - 1)];
+        const b = shape[Math.min(shape.length - 1, i + 1)];
+        const dx = b[0] - a[0];
+        const dy = b[1] - a[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = (-dy / len) * halfM;
+        const ny = (dx / len) * halfM;
+        left.push([transform.x(p[0] + nx), transform.y(p[1] + ny)]);
+        right.push([transform.x(p[0] - nx), transform.y(p[1] - ny)]);
+      }
+      polys.push([...left, ...right.reverse()]);
+    }
+  }
+  // 2) 兼容旧 marker（无车道几何）：退回固定矩形，但宽度收敛为单车道，
+  //    不再用 7.2m 把同向两条车道一起盖住。
+  if (!polys.length) {
+    const vertical = marker.alias === "N2C" || marker.alias === "S2C";
+    const longPx = Math.max(30, 26 * meter);
+    const widePx = Math.max(10, laneWidthM * meter);
+    const w = vertical ? widePx : longPx;
+    const h = vertical ? longPx : widePx;
+    polys.push([
+      [cx - w / 2, cy - h / 2], [cx + w / 2, cy - h / 2],
+      [cx + w / 2, cy + h / 2], [cx - w / 2, cy + h / 2],
+    ]);
+  }
 
   context.save();
   // 呼吸感：透明度随时间轻微起伏，提示这是"进行中的事件"
@@ -291,37 +343,49 @@ function drawWorkzone(
   context.fillStyle = `rgba(214, 112, 40, ${pulse})`;
   context.strokeStyle = "#c8641f";
   context.lineWidth = 1.6;
-  context.setLineDash([6, 4]);
-  context.beginPath();
-  context.roundRect(cx - w / 2, cy - h / 2, w, h, 4);
-  context.fill();
-  context.stroke();
-  context.setLineDash([]);
 
-  // 斜向警示条纹（裁进矩形内，不溢出路面）
-  context.save();
-  context.beginPath();
-  context.roundRect(cx - w / 2, cy - h / 2, w, h, 4);
-  context.clip();
-  context.strokeStyle = "rgba(255, 236, 200, 0.55)";
-  context.lineWidth = 2;
-  const step = 9;
-  for (let d = -h - w; d < w + h; d += step) {
-    context.beginPath();
-    context.moveTo(cx - w / 2 + d, cy - h / 2);
-    context.lineTo(cx - w / 2 + d + h, cy + h / 2);
+  for (const poly of polys) {
+    const trace = () => {
+      context.beginPath();
+      poly.forEach((p, i) => (i ? context.lineTo(p[0], p[1]) : context.moveTo(p[0], p[1])));
+      context.closePath();
+    };
+    trace();
+    context.setLineDash([6, 4]);
+    context.fill();
     context.stroke();
-  }
-  context.restore();
+    context.setLineDash([]);
 
-  // 🚧 标签气泡，置于警示区上方，避免盖住车辆
+    // 斜向警示条纹：裁进该车道带内，不溢出到相邻车道
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of poly) {
+      minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
+      minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]);
+    }
+    context.save();
+    trace();
+    context.clip();
+    context.strokeStyle = "rgba(255, 236, 200, 0.55)";
+    context.lineWidth = 2;
+    const step = 9;
+    const span = maxY - minY;
+    for (let d = minX - span; d < maxX + span; d += step) {
+      context.beginPath();
+      context.moveTo(d, minY);
+      context.lineTo(d + span, maxY);
+      context.stroke();
+    }
+    context.restore();
+  }
+
+  // 🚧 标签气泡，置于警示区上方（clamp 进画布，避免聚焦视野下被裁掉）
   const label = marker.label || "🚧 占道施工区";
   context.font = "600 11px -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
   const tw = context.measureText(label).width;
   const bw = tw + 16;
   const bh = 20;
   const bx = cx - bw / 2;
-  const by = cy - h / 2 - bh - 6;
+  const by = Math.max(6, cy - bh - 12);
   context.shadowColor = "rgba(80, 40, 10, 0.28)";
   context.shadowBlur = 6;
   context.shadowOffsetY = 2;
@@ -804,8 +868,8 @@ export default function TrafficCanvas({
   const staticKeyRef = useRef("");
   // 用 ref 镜像高频变化的 props/size：raf 循环每帧读最新值，
   // 但无需因 state 更新而重建循环本身。
-  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef, workzone, droneOn });
-  propsRef.current = { state, selectedVehicleId, frames, playbackRef, workzone, droneOn };
+  const propsRef = useRef({ state, selectedVehicleId, frames, playbackRef, workzone, droneOn, scene });
+  propsRef.current = { state, selectedVehicleId, frames, playbackRef, workzone, droneOn, scene };
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const focusRef = useRef(focusRadius);
@@ -1049,7 +1113,7 @@ export default function TrafficCanvas({
         if (layer) context.drawImage(layer, 0, 0, sz.width, sz.height);
 
         const transform = frameRef.current.transform;
-        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb, workzone: wz, droneOn: drone } = propsRef.current;
+        const { state: st, selectedVehicleId: sel, frames: fr, playbackRef: pb, workzone: wz, droneOn: drone, scene: sc } = propsRef.current;
         if (transform) {
           // 播放时钟只在画布的 rAF 里推进：一帧一次，60FPS，零 HTTP 轮询。
           // UI 的进度条/倍速按钮只改这个 controller 的字段，不参与渲染循环。
@@ -1113,7 +1177,7 @@ export default function TrafficCanvas({
           if (wz) {
             const ctrl = pb?.current;
             const clock = ctrl?.data ? ctrl.time : viewState.time_s;
-            drawWorkzone(context, wz, transform, clock);
+            drawWorkzone(context, wz, transform, clock, sc);
           }
 
           // 8) UAV 俯视感知框（V2 示意）：开关打开时覆盖整片路网，随播放头呼吸。
