@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "generated_by": "build_sandbox_bundles.py",
+  "jobs": [
+    {
+      "card": "morning_peak",
+      "side": "actuated",
+      "scene": "peak_bus",
+      "frames": 600,
+      "raw_kb": 3174.5,
+      "gz_kb": 296.6
+    },
+    {
+      "card": "morning_peak",
+      "side": "static",
+      "scene": "peak_bus",
+      "frames": 600,
+      "raw_kb": 2868.0,
+      "gz_kb": 288.9
+    },
+    {
+      "card": "workzone",
+      "side": "actuated",
+      "scene": "construction",
+      "frames": 600,
+      "raw_kb": 1233.2,
+      "gz_kb": 141.6
+    },
+    {
+      "card": "workzone",
+      "side": "static",
+      "scene": "construction",
+      "frames": 600,
+      "raw_kb": 1408.2,
+      "gz_kb": 144.4
+    },
+    {
+      "card": "policy_split",
+      "side": "before",
+      "scene": "policy_before",
+      "frames": 600,
+      "raw_kb": 891.7,
+      "gz_kb": 119.8
+    },
+    {
+      "card": "policy_split",
+      "side": "after",
+      "scene": "policy_after",
+      "frames": 600,
+      "raw_kb": 736.5,
+      "gz_kb": 106.8
+    }
+  ]
+}

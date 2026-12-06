@@ -230,6 +230,11 @@ export default function App() {
         return;
       }
 
+      // UAV 巡检联动：允许宿主页面直接开关俯视感知框（沙盘库 UAV 卡用）
+      if (data.action === "drone") {
+        setDroneOn(Boolean(data.value));
+        return;
+      }
       if (!controller.data) return;
       switch (data.action) {
         case "pause":

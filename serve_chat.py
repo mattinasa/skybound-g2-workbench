@@ -45,6 +45,7 @@ PRESET_DIRS = (DIST / "presets", SHIPPED_DIST / "presets")
 INITIAL_COMPARE = ROOT / "runs" / "compare"
 FALLBACK_COMPARE = ROOT / "demo" / "compare"
 SHOWCASE_DIR = ROOT / "demo" / "showcase"
+SANDBOX_DIR = ROOT / "demo" / "sandbox"
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -215,11 +216,67 @@ def render_index() -> str:
       font-size:13px; line-height:1.7; background:#fff; border-top:1px solid #2b4548; }
   .decision .concl .ic { flex:none; color:var(--gold); font-size:12px; }
   .msg.bot .bubble.decision .concl b { color:var(--gold); font-weight:700; }
+  /* ---------- 轻量视图：事件与政策沙盘库 / 开源底座与拓展插件 ---------- */
+  .view { display:none; padding:24px 30px 40px; min-height:calc(100vh - 63px); }
+  body.sandbox-mode .view-sandbox, body.opensource-mode .view-opensource { display:block; }
+  body.sandbox-mode .layout, body.opensource-mode .layout { display:none; }
+  .view-head { max-width:1180px; margin:0 auto 20px; }
+  .view-head h2 { font-size:20px; margin:0 0 6px; }
+  .view-head p { margin:0; color:var(--sub); font-size:13px; line-height:1.7; }
+  .view-inner { max-width:1180px; margin:0 auto; }
+  .view-note { max-width:1180px; margin:14px auto 0; font-size:11px; color:var(--sub); }
+  .view-note b { color:var(--green-d); }
+  /* 沙盘库卡片 */
+  .sandbox-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:16px;
+      max-width:1180px; margin:0 auto; }
+  .sandbox-card { background:#fff; border:1px solid var(--border); border-radius:10px;
+      padding:18px 20px; display:flex; flex-direction:column; gap:10px;
+      box-shadow:0 4px 16px #203c300c; transition:border-color .15s,transform .15s; }
+  .sandbox-card:hover { border-color:var(--green); transform:translateY(-2px); }
+  .sc-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+  .sc-top h3 { font-size:16px; margin:0 0 4px; }
+  .sc-top .sc-sub { font-size:12px; color:var(--sub); }
+  .sc-badge { flex:none; font-size:11px; padding:4px 10px; border-radius:999px;
+      background:#eaf4f0; color:var(--green-d); white-space:nowrap; }
+  .sc-desc { margin:0; font-size:13px; color:var(--ink); line-height:1.75; }
+  .sc-points { margin:0; padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:6px; }
+  .sc-points li { font-size:11px; color:var(--sub); background:#f5f8f6;
+      border:1px solid var(--border); border-radius:5px; padding:3px 8px; }
+  .sc-bottom { display:flex; align-items:center; gap:10px; margin-top:auto; padding-top:6px; }
+  .sc-load { background:var(--green); color:#fff; border:0; border-radius:7px;
+      padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; }
+  .sc-load:hover { background:var(--green-d); }
+  .sc-sides { font-size:11px; color:var(--sub); }
+  /* 开源底座：分层架构 */
+  .arch { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+  .arch-layer { background:#fff; border:1px solid var(--border); border-radius:9px;
+      padding:16px 15px; position:relative; box-shadow:0 4px 16px #203c3008; }
+  .arch-layer:not(:last-child)::after { content:"›"; position:absolute; right:-13px;
+      top:50%; transform:translateY(-50%); color:var(--green); font-size:22px; z-index:1; }
+  .arch-step { font:700 11px/1 Consolas,monospace; color:var(--green); }
+  .arch-layer h3 { font-size:14px; margin:8px 0 8px; }
+  .arch-layer p { margin:0; font-size:12px; color:var(--sub); line-height:1.7; }
+  .arch-tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:12px; }
+  .arch-tags span { font-size:10px; padding:2px 7px; border-radius:4px;
+      background:#f1f5f3; color:var(--green-d); }
+  .section-title { font-size:15px; margin:26px 0 12px; color:var(--ink);
+      display:flex; align-items:center; gap:8px; }
+  .section-title::before { content:""; width:3px; height:15px; background:var(--green);
+      border-radius:2px; }
+  /* V2 拓展方向 */
+  .ext-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  .ext-card { background:#fff; border:1px solid var(--border); border-radius:9px;
+      padding:17px 18px; box-shadow:0 4px 16px #203c3008; }
+  .ext-state { font-size:10px; color:var(--gold); font-weight:700; letter-spacing:.5px; }
+  .ext-card h3 { font-size:14px; margin:8px 0 8px; }
+  .ext-card p { margin:0; font-size:12px; color:var(--sub); line-height:1.75; }
   @media (max-width: 1000px) {
     .layout { grid-template-columns:1fr; height:auto; }
     .chat { border-right:0; border-bottom:1px solid var(--border); }
     .messages { max-height:280px; }
     .maps { grid-template-columns:1fr; }
+    .sandbox-grid, .arch, .ext-grid { grid-template-columns:1fr; }
+    .arch-layer:not(:last-child)::after { display:none; }
   }
 </style>
 </head>
@@ -234,6 +291,8 @@ def render_index() -> str:
   <div class="mode-tabs" role="group" aria-label="演示模式切换">
     <button id="tab-live" class="active" onclick="setMode('live')">实时仿真</button>
     <button id="tab-showcase" onclick="setMode('showcase')">历史 case 回放</button>
+    <button id="tab-sandbox" onclick="setMode('sandbox')">事件与政策沙盘库</button>
+    <button id="tab-opensource" onclick="setMode('opensource')">开源底座与拓展插件</button>
   </div>
 </header>
 
@@ -296,9 +355,9 @@ def render_index() -> str:
 
     <div class="maps">
       <article class="map-card"><h2>感应控制 <span>actuated · 左路</span></h2>
-        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206b"></iframe></article>
+        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206c"></iframe></article>
       <article class="map-card"><h2>固定配时 <span>static · 右路</span></h2>
-        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206b"></iframe></article>
+        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206c"></iframe></article>
     </div>
     <div class="legend">
       <span><i class="car"></i>车辆</span>
@@ -319,6 +378,30 @@ def render_index() -> str:
     </section>
   </section>
 </div>
+
+<!-- ============ 视图一：事件与政策沙盘库（单页切换，不跳网址） ============ -->
+<section class="view view-sandbox">
+  <div class="view-head">
+    <h2>事件与政策沙盘库</h2>
+    <p>四套预设场景基于真实 SUMO 预跑生成，点击卡片即可把完整轨迹载入主工作台流畅回放，无需手动输入、无需重新仿真。</p>
+  </div>
+  <div class="sandbox-grid" id="sandboxGrid">正在加载沙盘场景…</div>
+  <p class="view-note">说明：<b>早高峰</b>与<b>占道施工</b>为同一路网的感应/固定配时双策略对比；<b>新开支路</b>为现状与新路网结构对比（非信号策略）；<b>UAV 巡检</b>复用施工场景并自动打开俯视感知框作功能示意。</p>
+</section>
+
+<!-- ============ 视图二：开源底座与拓展插件（单页切换，不跳网址） ============ -->
+<section class="view view-opensource">
+  <div class="view-head">
+    <h2>开源底座与拓展插件</h2>
+    <p>本平台以开源 SUMO 为仿真内核，向上分层封装为可复现、可对比、可交互的可视化底座；各层解耦，便于后续以插件方式拓展。</p>
+  </div>
+  <div class="view-inner">
+    <h3 class="section-title">分层架构</h3>
+    <div class="arch" id="archLayers">正在加载架构数据…</div>
+    <h3 class="section-title">V2 拓展方向</h3>
+    <div class="ext-grid" id="extGrid">正在加载拓展方向…</div>
+  </div>
+</section>
 
 <script>
 const SHARECODE = new URLSearchParams(location.search).get("sharecode") || "";
@@ -471,13 +554,24 @@ let currentCaseId = null;
 
 function setMode(mode) {
   const showcase = mode === "showcase";
+  const sandbox = mode === "sandbox";
+  const opensource = mode === "opensource";
   document.body.classList.toggle("showcase-mode", showcase);
-  document.getElementById("tab-live").classList.toggle("active", !showcase);
+  document.body.classList.toggle("sandbox-mode", sandbox);
+  document.body.classList.toggle("opensource-mode", opensource);
+  document.getElementById("tab-live").classList.toggle("active", mode === "live");
   document.getElementById("tab-showcase").classList.toggle("active", showcase);
+  document.getElementById("tab-sandbox").classList.toggle("active", sandbox);
+  document.getElementById("tab-opensource").classList.toggle("active", opensource);
   document.querySelector(".chat-head .mode-hint").style.display = showcase ? "none" : "";
   if (showcase) {
     loadShowcaseIndex();
     setStatus("历史 case 回放 · 请选择左侧案例（不重跑 SUMO）", "");
+  } else if (sandbox) {
+    loadSandboxIndex();
+    setStatus("事件与政策沙盘库 · 选择卡片载入回放", "");
+  } else if (opensource) {
+    loadSandboxIndex();
   } else {
     currentCaseId = null;
     document.querySelectorAll(".case-card").forEach(c => c.classList.remove("active"));
@@ -562,6 +656,93 @@ async function loadShowcase(id) {
     ), {cache:"no-store"});
     if (res.ok) renderCompare(await res.json());
   } catch (err) { /* 指标表可选，失败不影响地图回放 */ }
+}
+
+// ---------- 事件与政策沙盘库 / 开源底座与拓展插件（单页轻量视图） ----------
+let SANDBOX_CARDS = [];
+let currentSandboxId = null;
+
+async function loadSandboxIndex() {
+  if (SANDBOX_CARDS.length) { renderSandbox(); return; }
+  try {
+    const res = await fetch(withSC("/api/sandbox"), {cache:"no-store"});
+    const data = await res.json();
+    SANDBOX_CARDS = (data && data.cards) || [];
+    renderSandbox();
+    renderArchitecture(data);
+  } catch (err) {
+    document.getElementById("sandboxGrid").textContent = "沙盘场景加载失败：" + err.message;
+  }
+}
+
+function renderSandbox() {
+  const box = document.getElementById("sandboxGrid");
+  if (!SANDBOX_CARDS.length) { box.textContent = "暂无沙盘场景"; return; }
+  box.innerHTML = SANDBOX_CARDS.map(c => {
+    const sides = (c.sides || []).map(s => esc(s.label)).join(" / ");
+    const points = (c.points || []).map(p => '<li>' + esc(p) + '</li>').join("");
+    return '<article class="sandbox-card' + (c.id === currentSandboxId ? ' active' : '') + '">' +
+      '<div class="sc-top"><div><h3>' + esc(c.title) + '</h3>' +
+      '<div class="sc-sub">' + esc(c.subtitle || '') + ' · ' + esc(c.scene || '') + '</div></div>' +
+      '<span class="sc-badge">' + esc(c.badge || '') + '</span></div>' +
+      '<p class="sc-desc">' + esc(c.desc || '') + '</p>' +
+      '<ul class="sc-points">' + points + '</ul>' +
+      '<div class="sc-bottom"><button class="sc-load" onclick="loadSandbox(\'' + esc(c.id) + '\')">' +
+      '载入主工作台回放</button><span class="sc-sides">' + esc(sides) + '</span></div></article>';
+  }).join("");
+}
+
+function renderArchitecture(data) {
+  const layers = (data && data.layers) || [];
+  const exts = (data && data.extensions) || [];
+  document.getElementById("archLayers").innerHTML = layers.map(l =>
+    '<article class="arch-layer"><div class="arch-step">' + esc(l.step) + '</div>' +
+    '<h3>' + esc(l.title) + '</h3><p>' + esc(l.desc) + '</p>' +
+    '<div class="arch-tags">' + (l.tags || []).map(t => '<span>' + esc(t) + '</span>').join('') +
+    '</div></article>').join("") || "暂无架构数据";
+  document.getElementById("extGrid").innerHTML = exts.map(e =>
+    '<article class="ext-card"><div class="ext-state">' + esc(e.state || '') + '</div>' +
+    '<h3>' + esc(e.title) + '</h3><p>' + esc(e.desc) + '</p></article>').join("") || "暂无拓展数据";
+}
+
+async function loadSandbox(id) {
+  const c = SANDBOX_CARDS.find(x => x.id === id);
+  if (!c) return;
+  currentSandboxId = id;
+  // 切回主工作台（live 布局）承载回放，不跳转网址
+  setMode("live");
+  setStatus("沙盘回放载入中 · " + c.title, "busy");
+  const replayCard = c.replayCard || c.id;
+  try {
+    for (const s of (c.sides || [])) {
+      const url = "/sandbox/" + encodeURIComponent(replayCard) +
+                  "/api/replay/" + encodeURIComponent(s.side);
+      const bundle = await (await fetch(withSC(url), {cache:"no-store"})).json();
+      if (!bundle || !bundle.frame_count) throw new Error("回放数据为空");
+      const frame = s.side === "static" || s.side === "after" ? "rightFrame" : "leftFrame";
+      document.getElementById(frame).contentWindow.postMessage({
+        source:"skybound-host", action:"loadBundle", bundle:bundle,
+        workzone: c.workzone ? bundle.workzone : null
+      }, "*");
+    }
+    // UAV 卡：两张地图都打开俯视感知框
+    if (c.uav) postToMaps({action:"drone", value:true});
+    // 左侧对话舱同步展示该沙盘的场景说明
+    const box = document.getElementById("messages");
+    box.innerHTML =
+      '<div class="msg user"><div class="who">我 · 沙盘预设</div><div class="bubble">' +
+        esc(c.title) + '</div></div>' +
+      '<div class="msg bot"><div class="who">场景助手 · 已载入预跑轨迹</div><div class="bubble">' +
+        '<b>' + esc(c.subtitle || c.title) + '</b><br>' + esc(c.desc) +
+        '<br>双地图正在回放预生成轨迹（' + esc((c.sides || []).map(s => s.label).join(" / ")) +
+        '），未重新运行 SUMO。' + (c.uav ? ' 已打开 UAV 俯视感知框。' : '') +
+        '</div></div>';
+    document.getElementById("diagnosis").textContent =
+      "本沙盘为预生成轨迹回放：" + (c.badge || c.title) + "。指标见下方对比表。";
+    setStatus("沙盘回放 · " + c.title + "（预生成轨迹，未重跑 SUMO）", "");
+  } catch (err) {
+    setStatus("沙盘回放失败 · " + err.message, "err");
+  }
 }
 
 // 页面加载时若 URL 带 case 参数则直接进入历史模式（方便评委直接打开）
@@ -793,6 +974,36 @@ def build_handler():
                     self._json(bundle, compact=True)
                 except Exception as exc:
                     self._json({"ok": False, "error": f"回放包构建失败: {exc}"}, status=500)
+                return
+
+            # ---------- 事件与政策沙盘库（预生成回放包，秒开不重跑 SUMO） ----------
+            # 同样含 "/api/replay/"，必须放在通用回放分支之前。
+            if path == "/api/sandbox":
+                idx = SANDBOX_DIR / "index.json"
+                if not idx.is_file():
+                    self._json({"ok": True, "cards": [], "layers": [], "extensions": []})
+                    return
+                try:
+                    self._json({"ok": True,
+                                **json.loads(idx.read_text(encoding="utf-8"))})
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"沙盘清单解析失败: {exc}"},
+                               status=500)
+                return
+
+            if path.startswith("/sandbox/") and "/api/replay/" in path:
+                head, _, tail = path.partition("/api/replay/")
+                card_id = head.strip("/").split("/")[-1]
+                side = tail.strip("/")
+                if side not in ("actuated", "static", "before", "after"):
+                    self._json({"ok": False, "error": "无此侧别"}, status=404)
+                    return
+                target = (SANDBOX_DIR / card_id / (side + ".json.gz")).resolve()
+                if (SANDBOX_DIR.resolve() not in target.parents or not target.is_file()):
+                    self._json({"ok": False, "error": "回放数据缺失"}, status=404)
+                    return
+                self._send(200, target.read_bytes(), "application/json; charset=utf-8",
+                           encoding="gzip")
                 return
 
             # 整场回放包（iframe 初始加载）

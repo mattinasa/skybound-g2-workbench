@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-06",
+  "cards": [
+    {
+      "id": "morning_peak",
+      "title": "早高峰基准对比",
+      "subtitle": "早高峰 + 公交优先",
+      "scene": "peak_bus",
+      "badge": "双策略 · 感应 vs 配时",
+      "desc": "四个方向各 1200 veh/h，直行、左转、右转三条公交线路每 300 秒发车。对比感应控制与固定配时在高峰公交混行下的表现。",
+      "points": ["四向各 1200 veh/h", "3 条公交线路 · 300s 发车", "600 秒 · 固定种子 42"],
+      "sides": [
+        {"side": "actuated", "label": "感应控制"},
+        {"side": "static", "label": "固定配时"}
+      ],
+      "workzone": null,
+      "uav": false
+    },
+    {
+      "id": "workzone",
+      "title": "北进口占道施工冲击",
+      "subtitle": "占道施工事件",
+      "scene": "construction",
+      "badge": "事件 · 🚧 100~400s",
+      "desc": "北进口一条车道占道施工，仅保留一条车道通行，车流维持 600 veh/h。观察施工时段排队溢出与信号策略的应对差异。",
+      "points": ["北进口关闭 1 条车道", "施工 100~400 秒", "车流 600 veh/h"],
+      "sides": [
+        {"side": "actuated", "label": "感应控制"},
+        {"side": "static", "label": "固定配时"}
+      ],
+      "workzone": true,
+      "uav": false
+    },
+    {
+      "id": "policy_split",
+      "title": "2x2 路网新开支路政策分流对比",
+      "subtitle": "政策 · 新开支路",
+      "scene": "policy_before / policy_after",
+      "badge": "政策 · 现状 vs 新开",
+      "desc": "2x2 网格路网车流 800 veh/h。在 B0 与 A1 之间新增一条双向对角支路，左右两图分别回放现状与新开支路后的车流分流。此卡为路网结构对比，非信号策略对比。",
+      "points": ["车流 800 veh/h", "新增双向对角支路", "左=现状 右=新开"],
+      "sides": [
+        {"side": "before", "label": "现状路网"},
+        {"side": "after", "label": "新开支路"}
+      ],
+      "workzone": null,
+      "uav": false
+    },
+    {
+      "id": "uav_patrol",
+      "title": "UAV 巡检联动先锋示意",
+      "subtitle": "UAV 低空感知联动",
+      "scene": "construction（复用）",
+      "badge": "示意 · 自动开 UAV 视野",
+      "desc": "复用北进口占道施工场景，点击后自动打开 UAV 俯视感知框，展示低空巡检视野与地面事件的联动示意。此处为功能演示，感知数据为可视化叠加。",
+      "points": ["复用施工场景轨迹", "自动开启 UAV 感知框", "低空-地面事件联动示意"],
+      "sides": [
+        {"side": "actuated", "label": "感应控制"},
+        {"side": "static", "label": "固定配时"}
+      ],
+      "replayCard": "workzone",
+      "workzone": true,
+      "uav": true
+    }
+  ],
+  "layers": [
+    {
+      "step": "01",
+      "title": "路网与需求层",
+      "desc": "SUMO net.xml / rou.xml 双格式导入；预设场景库与动态 N×N 网格生成，全部经白名单受控生成。",
+      "tags": ["net.xml", "rou.xml", "预设场景库", "动态网格"]
+    },
+    {
+      "step": "02",
+      "title": "仿真内核层",
+      "desc": "duarouter + sumo 固定种子双跑；感应控制与固定配时同车流对比，输出 fcd 逐帧轨迹与 tls 信号状态。",
+      "tags": ["duarouter", "sumo", "固定种子", "双策略"]
+    },
+    {
+      "step": "03",
+      "title": "回放与可视化层",
+      "desc": "整场导出为一次性 bundle；前端 rAF 本地插值 60FPS 播放，支持倍速与进度拖动，双地图视野同步。",
+      "tags": ["bundle", "rAF 插值", "60FPS", "双地图"]
+    },
+    {
+      "step": "04",
+      "title": "智能交互层",
+      "desc": "自然语言解析为受控参数；四个原子 Skill 编排，指标口径统一，自动生成诊断点评与实验小结。",
+      "tags": ["自然语言", "参数白名单", "Skill 编排", "指标诊断"]
+    }
+  ],
+  "extensions": [
+    {
+      "title": "UAV 低空视觉感知接入",
+      "desc": "将无人机俯视感知框升级为真实视觉流接入，实现施工区、拥堵段的自动识别与地图标注联动。",
+      "state": "V2 规划"
+    },
+    {
+      "title": "城市级施工与新开线路政策评估",
+      "desc": "从单路口扩展到城市级路网，批量评估占道施工与新增道路对全网分流、排队与行程时间的影响。",
+      "state": "V2 规划"
+    },
+    {
+      "title": "信号灯集群协同与车路混行控制算法插槽",
+      "desc": "提供可插拔的控制算法接口，支持多路口信号集群协同、车路与公交混行策略的对比验证。",
+      "state": "V2 规划"
+    }
+  ]
+}
