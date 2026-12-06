@@ -457,12 +457,96 @@ function drawVehicle(
 }
 
 /**
+ * 斜向道路（如政策分流新增的 B0↔A1 双向对角支路）方向判定。
+ * 正交网格的 roadCenterLines/roadLaneDividers 只按「水平/垂直」聚类，
+ * 斜车道会被误判成水平，在网格中间画出一条并不存在的横向虚线，
+ * 而对角路沿线反而没有任何标线。这里单独识别斜向车道，返回单位主方向。
+ */
+function diagonalDirection(shape: Point[]): Point | null {
+  if (shape.length < 2) return null;
+  const first = shape[0];
+  const last = shape[shape.length - 1];
+  const dx = last[0] - first[0];
+  const dy = last[1] - first[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 20) return null;
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  // 太接近轴向的仍交给水平/垂直逻辑；两轴位移都显著才算斜向路
+  if (Math.min(ax, ay) / Math.max(ax, ay) < 0.25) return null;
+  let ux = dx / len;
+  let uy = dy / len;
+  // 统一主方向，保证双向车道的法向截距可比
+  if (ux < 0 || (ux === 0 && uy < 0)) { ux = -ux; uy = -uy; }
+  return [ux, uy];
+}
+
+/** 斜向道路标线：沿道路走向的中央虚线 + 同向分道线。
+ *
+ * 用 (主方向 d, 法向 n) 正交基把车道点投影为「沿路坐标 t / 横向截距 c」，
+ * 于是 P(t,c) = d*t + n*c。中央线取簇内 c 的中值，分道线取相邻车道中点，
+ * 与正交道路「中央 1 条 + 同向分道 2 条」的口径保持一致。
+ */
+function diagonalRoadLines(lanes: SceneGeometry["lanes"]): {
+  centers: Point[][];
+  dividers: Point[][];
+} {
+  interface Entry { dir: Point; c: number; tMin: number; tMax: number; }
+  const groups: Array<{ dir: Point; entries: Entry[] }> = [];
+  for (const [id, lane] of Object.entries(lanes)) {
+    if (id.startsWith(":")) continue; // 路口内部连接段不画
+    const dir = diagonalDirection(lane.shape);
+    if (!dir) continue;
+    const n: Point = [-dir[1], dir[0]];
+    let cSum = 0;
+    let tMin = Infinity;
+    let tMax = -Infinity;
+    for (const p of lane.shape) {
+      cSum += p[0] * n[0] + p[1] * n[1];
+      const t = p[0] * dir[0] + p[1] * dir[1];
+      tMin = Math.min(tMin, t);
+      tMax = Math.max(tMax, t);
+    }
+    const entry: Entry = { dir, c: cSum / lane.shape.length, tMin, tMax };
+    const g = groups.find(
+      (x) => x.dir[0] * dir[0] + x.dir[1] * dir[1] > 0.95
+    );
+    if (g) g.entries.push(entry);
+    else groups.push({ dir, entries: [entry] });
+  }
+
+  const centers: Point[][] = [];
+  const dividers: Point[][] = [];
+  for (const g of groups) {
+    const d = g.dir;
+    const n: Point = [-d[1], d[0]];
+    const tMin = Math.min(...g.entries.map((e) => e.tMin));
+    const tMax = Math.max(...g.entries.map((e) => e.tMax));
+    const cs = [...new Set(g.entries.map((e) => Math.round(e.c * 100) / 100))]
+      .sort((a, b) => a - b);
+    if (!cs.length) continue;
+    const at = (c: number): Point[] => [
+      [d[0] * tMin + n[0] * c, d[1] * tMin + n[1] * c],
+      [d[0] * tMax + n[0] * c, d[1] * tMax + n[1] * c],
+    ];
+    const center = (cs[0] + cs[cs.length - 1]) / 2;
+    centers.push(at(center));
+    for (let i = 1; i < cs.length; i += 1) {
+      const mid = (cs[i - 1] + cs[i]) / 2;
+      if (Math.abs(mid - center) > 0.2) dividers.push(at(mid));
+    }
+  }
+  return { centers, dividers };
+}
+
+/**
  * 每条道路只画 1 条中央虚线（分隔对向车流）。
  * 单路口的一条臂含「进口 + 出口」两条 edge、每条 edge 2 车道，
  * 若按车道或按 edge 画线，一条路就会出现 2～4 条虚线。
  * 这里把外部车道按走向 + 垂直坐标聚类，一簇就是一条完整道路，
  * 取簇内车道横向坐标的平均值作为路中线：正好落在对向车流之间的空隙，
  * 车不会压线，且条数与方案讨论稿的示意一致（一条路一条虚线）。
+ * 斜向道路由 diagonalRoadLines 单独处理，此处剔除，避免误画出假横虚线。
  */
 function roadCenterLines(lanes: SceneGeometry["lanes"]): Point[][] {
   interface Entry {
@@ -475,6 +559,7 @@ function roadCenterLines(lanes: SceneGeometry["lanes"]): Point[][] {
     if (id.startsWith(":")) continue; // 路口内部连接段不画
     const shape = lane.shape;
     if (shape.length < 2) continue;
+    if (diagonalDirection(shape)) continue; // 斜向路交给 diagonalRoadLines
     const first = shape[0];
     const last = shape[shape.length - 1];
     const isHorizontal =
@@ -549,6 +634,7 @@ function roadLaneDividers(lanes: SceneGeometry["lanes"]): Point[][] {
   const vertical: Entry[] = [];
   for (const [id, lane] of Object.entries(lanes)) {
     if (id.startsWith(":") || lane.shape.length < 2) continue;
+    if (diagonalDirection(lane.shape)) continue; // 斜向路交给 diagonalRoadLines
     const first = lane.shape[0];
     const last = lane.shape[lane.shape.length - 1];
     const isHorizontal =
@@ -652,22 +738,25 @@ function stopLineDistances(
   });
 }
 
-/** 只取路网内部的路口：边界节点不画停止线，避免四周出现半截标线。 */
+/** netconvert 生成的边界桩节点：位于路网四周、并非真实路口，不画停止线。 */
+const BOUNDARY_JUNCTION_ID = /^(bottom|top|left|right)\d+$/i;
+
+/** 只取真实路口：排除边界桩节点，避免四周出现半截标线。 */
 function innerJunctions(scene: SceneGeometry): Array<{ x: number; y: number }> {
   const b = scene.bounds;
-  const spanX = Math.max(1, b.max_x - b.min_x);
-  const spanY = Math.max(1, b.max_y - b.min_y);
-  const inner = (scene.junctions ?? []).filter(
-    (j) =>
-      j.x > b.min_x + spanX * 0.12 &&
-      j.x < b.max_x - spanX * 0.12 &&
-      j.y > b.min_y + spanY * 0.12 &&
-      j.y < b.max_y - spanY * 0.12,
-  );
-  if (inner.length) return inner;
-  return [
-    { x: (b.min_x + b.max_x) / 2, y: (b.min_y + b.max_y) / 2 },
-  ];
+  const junctions = scene.junctions ?? [];
+  if (!junctions.length) {
+    // 旧版服务不带 junctions：单路口场景，几何中心即路口，保留原兜底。
+    return [
+      { x: (b.min_x + b.max_x) / 2, y: (b.min_y + b.max_y) / 2 },
+    ];
+  }
+  // 用 id 排除边界桩，而非按「距 bounds 12%」的坐标比例过滤：2x2 网格
+  // 的 A0/A1/B0/B1 恰好贴近路网四角，比例过滤会把它们全部误杀，进而
+  // fallback 到几何中心 (150,150)，在空地上凭空造出停止线和信号灯——
+  // 这正是 policy「现状/新开支路」中间出现假灯的根因。
+  const real = junctions.filter((j) => !BOUNDARY_JUNCTION_ID.test(j.id));
+  return real.length ? real : junctions;
 }
 
 export default function TrafficCanvas({
@@ -864,11 +953,13 @@ export default function TrafficCanvas({
         tracePath(ctx, lane.shape, transform);
         ctx.stroke();
       }
-      // 3) 道路中央虚线：每条道路一条，分隔对向车流
+      // 3) 道路中央虚线：每条道路一条，分隔对向车流；
+      //    斜向对角支路沿其走向单独补线（正交聚类画不出斜线）
+      const diag = diagonalRoadLines(scene.lanes);
       ctx.strokeStyle = COLORS.laneMark;
       ctx.lineWidth = 1.2;
       ctx.setLineDash([10, 10]);
-      for (const line of roadCenterLines(scene.lanes)) {
+      for (const line of [...roadCenterLines(scene.lanes), ...diag.centers]) {
         tracePath(ctx, line, transform);
         ctx.stroke();
       }
@@ -877,7 +968,7 @@ export default function TrafficCanvas({
       ctx.strokeStyle = "rgba(227, 236, 225, 0.55)";
       ctx.lineWidth = 0.8;
       ctx.setLineDash([6, 8]);
-      for (const line of roadLaneDividers(scene.lanes)) {
+      for (const line of [...roadLaneDividers(scene.lanes), ...diag.dividers]) {
         tracePath(ctx, line, transform);
         ctx.stroke();
       }
@@ -963,10 +1054,25 @@ export default function TrafficCanvas({
             }
           }
 
-          // 5) 信号灯：相位取当前采样帧
-          const lightColor = signalColor(viewState.traffic_lights[0]?.state ?? "");
-          for (const j of innerJunctions(scene).slice(0, 16)) {
-            drawSignal(context, transform.x(j.x), transform.y(j.y), lightColor);
+          // 5) 信号灯：只画场景里真实声明的 tlLogic（traffic_light_ids 与
+          //    junction id 一一对应），颜色取当前帧该灯自己的相位状态。
+          //    2x2「现状/新开支路」等 priority 让行路口没有 tlLogic，
+          //    traffic_light_ids 为空：此时不应画任何灯。旧逻辑用
+          //    innerJunctions 的几何中心兜底画了个恒灰"假灯"，既不随
+          //    相位变化也不控车，看起来正是「中间没修路却有灯、灯不起作用」。
+          const tlsIds = scene.traffic_light_ids ?? [];
+          if (tlsIds.length) {
+            const stateById = new Map(
+              (viewState.traffic_lights ?? []).map((t) => [t.id, t.state ?? ""]),
+            );
+            const jById = new Map((scene.junctions ?? []).map((j) => [j.id, j]));
+            const fallback = innerJunctions(scene)[0];
+            for (const id of tlsIds.slice(0, 16)) {
+              const j = jById.get(id) ?? (tlsIds.length === 1 ? fallback : undefined);
+              if (!j) continue;
+              const st = stateById.get(id) ?? viewState.traffic_lights?.[0]?.state ?? "";
+              drawSignal(context, transform.x(j.x), transform.y(j.y), signalColor(st));
+            }
           }
 
           // 6) 车辆：相邻两秒之间按 vehicle_id 线性插值后的结果

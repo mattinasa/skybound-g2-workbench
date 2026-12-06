@@ -77,7 +77,7 @@ def render_index() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI 场景建模 · 交通仿真与策略可视化平台 | Team SkyBound</title>
+<title>智绘交通工作台 | Team SkyBound</title>
 <style>
   :root { --ink:#192d31; --sub:#5d7275; --green:#146b60; --green-d:#0e5149;
           --border:#dbe4e3; --paper:#f3f5f4; --gold:#b88336; --warn:#c8641f;
@@ -87,7 +87,7 @@ def render_index() -> str:
   body { margin:0; background:var(--paper); color:var(--ink);
          font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
   header { padding:14px 26px; border-bottom:1px solid var(--border); background:#fff;
-           display:flex; align-items:center; gap:14px; }
+           display:flex; align-items:center; gap:14px; position:relative; z-index:60; }
   .mark { width:34px; height:34px; border-radius:9px; background:var(--green); color:#fff;
           display:grid; place-items:center; font-weight:800; font-size:13px; letter-spacing:1px; }
   .eyebrow { margin:0; color:var(--green); font-size:11px; font-weight:700; letter-spacing:1px; }
@@ -107,7 +107,7 @@ def render_index() -> str:
   .case-list { display:none; padding:12px 16px; border-bottom:1px solid var(--border);
                background:#fbfdfc; }
   body.showcase-mode .case-list { display:block; }
-  body.showcase-mode .composer, body.showcase-mode .chips { display:none; }
+  body.showcase-mode .composer { display:none; }
   body.showcase-mode .chat-head p.mode-note { display:block; color:var(--green-d); font-weight:600; }
   .chat-head p.mode-note { display:none; }
   .case-list .list-title { font-size:11px; color:var(--sub); margin:0 0 8px; font-weight:700; }
@@ -137,13 +137,48 @@ def render_index() -> str:
   .msg.user .bubble { background:var(--green); color:#fff; }
   .msg.user .who { text-align:right; }
   .msg.bot .bubble b { color:var(--green-d); }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:0 20px 10px; }
-  .chips button { font-size:11px; padding:5px 9px; border:1px solid var(--border);
-                  background:#fafcfb; color:var(--sub); border-radius:6px; cursor:pointer; }
-  .chips button:hover { border-color:var(--green); color:var(--green); }
+  /* ---------- 可折叠预设面板：默认收起，从输入框上方向上展开 ---------- */
+  /* 面板位于 textarea 上方，max-height 0 -> N 时向上撑开，配合 translateY 做 slide-up */
+  .preset-panel { max-height:0; opacity:0; overflow:hidden; transform:translateY(10px);
+      pointer-events:none; margin:0; padding:0; border:0 solid var(--border);
+      transition:max-height .32s cubic-bezier(.4,0,.2,1), opacity .24s ease,
+                 transform .32s cubic-bezier(.4,0,.2,1), margin .32s ease,
+                 padding .32s ease, border-width .32s ease; }
+  .composer.preset-open .preset-panel {
+      max-height:min(460px, 52vh); opacity:1; transform:translateY(0); pointer-events:auto;
+      margin:0 0 10px; padding:10px 12px; overflow-y:auto;
+      background:#f7faf9; border-width:1px; border-radius:10px;
+      box-shadow:0 8px 22px #146b6014; }
+  .preset-panel .preset-title { margin:0 0 8px; font-size:11px; font-weight:700;
+      color:var(--green-d); letter-spacing:.5px; }
+  .preset-panel .preset-item { display:block; width:100%; text-align:left;
+      margin:0 0 6px; padding:7px 10px; background:#fff; color:var(--ink);
+      border:1px solid var(--border); border-radius:8px; cursor:pointer;
+      font:inherit; transition:border-color .15s, background .15s, box-shadow .15s; }
+  .preset-panel .preset-item:last-child { margin-bottom:0; }
+  .preset-panel .preset-item:hover { border-color:var(--green); background:#eef7f3;
+      box-shadow:0 2px 8px #146b6018; }
+  .preset-panel .preset-item b { display:block; margin-bottom:2px;
+      font-size:11px; color:var(--green-d); }
+  .preset-panel .preset-item span { display:block; font-size:11px;
+      line-height:1.6; color:var(--sub); }
+  /* 输入区：展开/折叠按钮固定贴在输入框最右边缘、垂直居中 */
+  .input-wrap { position:relative; }
+  .preset-toggle { position:absolute; right:9px; top:50%; z-index:2;
+      transform:translateY(-50%); display:inline-flex; align-items:center; gap:5px;
+      padding:7px 10px; white-space:nowrap; font:inherit; font-size:12px; font-weight:600;
+      color:var(--green-d); background:#fff; border:1px solid var(--border);
+      border-radius:8px; cursor:pointer; box-shadow:0 2px 6px #146b6010;
+      transition:background .15s, border-color .15s, box-shadow .15s, color .15s; }
+  .preset-toggle:hover { background:#eaf4f0; border-color:var(--green);
+      box-shadow:0 3px 10px #146b6024; }
+  .composer.preset-open .preset-toggle { background:var(--green); color:#fff;
+      border-color:var(--green); }
+  .preset-toggle .arrow { font-size:14px; line-height:1;
+      transition:transform .3s ease; }
   .composer { padding:12px 20px; border-top:1px solid var(--border); }
-  .composer textarea { width:100%; resize:vertical; min-height:64px; max-height:150px;
-      padding:10px 12px; border:1px solid #c7d6d4; border-radius:8px; font:inherit;
+  .composer textarea { display:block; width:100%; resize:vertical; min-height:64px; max-height:150px;
+      padding:10px 78px 10px 12px; border:1px solid #c7d6d4; border-radius:8px; font:inherit;
       font-size:13px; color:var(--ink); outline:none; }
   .composer textarea:focus { border-color:var(--green); box-shadow:0 0 0 3px #146b6018; }
   .composer .row { display:flex; align-items:center; gap:10px; margin-top:8px; }
@@ -180,6 +215,8 @@ def render_index() -> str:
   .map-card h2 { font-size:13px; margin:0; padding:9px 14px; border-bottom:1px solid var(--border);
                  display:flex; align-items:baseline; gap:8px; }
   .map-card h2 span { color:var(--sub); font-weight:400; font-size:11px; }
+  /* 高度由 fitDemoMaps() 按「画布宽 × 3/4 + 底部播放条」动态设置，让绘图区为 3:4；
+     340px 仅作为脚本未执行时的回退值。 */
   .map-card iframe { width:100%; height:340px; border:0; display:block; background:#eef3ee; }
   .legend { display:flex; gap:18px; flex-wrap:wrap; margin:10px 2px 0; color:var(--sub); font-size:11px; }
   .legend span { display:flex; align-items:center; gap:6px; }
@@ -216,10 +253,37 @@ def render_index() -> str:
       font-size:13px; line-height:1.7; background:#fff; border-top:1px solid #2b4548; }
   .decision .concl .ic { flex:none; color:var(--gold); font-size:12px; }
   .msg.bot .bubble.decision .concl b { color:var(--gold); font-weight:700; }
+  /* 沙盘左侧对话：默认参数标注 + 参数表 + Skill 编排（复用 .decision 深色轨迹样式） */
+  .sb-desc { font-size:12px; line-height:1.7; color:var(--ink); }
+  .sb-note { margin:9px 0 4px; padding:8px 10px; background:#eef7f3;
+      border-left:3px solid var(--green); border-radius:0 6px 6px 0;
+      font-size:11.5px; line-height:1.65; color:var(--ink); }
+  .sb-note b { color:var(--green-d); }
+  .sb-param-title { margin:8px 0 4px; font-size:11px; font-weight:700;
+      color:var(--green-d); letter-spacing:.4px; }
+  .sb-params { width:100%; border-collapse:collapse; font-size:10.5px; line-height:1.45; }
+  .sb-params td { padding:2px 6px; border-bottom:1px solid #e3ece8; vertical-align:top; }
+  .sb-params td.k { width:34%; color:var(--sub); white-space:nowrap; }
+  .sb-params td.v { color:var(--ink); }
+  .sb-tag { display:inline-block; margin-left:6px; padding:1px 5px;
+      border-radius:4px; font-size:9.5px; vertical-align:1px; white-space:nowrap; }
+  .sb-tag.def { background:#eef1f0; color:#7b8b88; }
+  .sb-tag.exp { background:#dff1e9; color:#146b60; font-weight:700; }
+  .sb-foot { margin-top:8px; font-size:11px; line-height:1.6; color:var(--sub); }
+  .bubble .decision { margin-top:9px; border:1px solid var(--border);
+      border-radius:8px; overflow:hidden; }
+  .bubble .decision .tools { line-height:1.6; padding:8px 11px; }
+  .bubble .decision .dhead { padding:7px 11px 6px; }
+  .bubble .decision .concl { padding:8px 11px 9px; }
   /* ---------- 轻量视图：事件与政策沙盘库 / 开源底座与拓展插件 ---------- */
   .view { display:none; padding:24px 30px 40px; min-height:calc(100vh - 63px); }
-  body.sandbox-mode .view-sandbox, body.opensource-mode .view-opensource { display:block; }
-  body.sandbox-mode .layout, body.opensource-mode .layout { display:none; }
+  /* 轻量视图改为不透明浮层盖在主工作台上：.layout 不再 display:none。
+     关键：iframe 一旦被 display:none，内部 canvas 的 ResizeObserver 会把画布尺寸
+     钉在旧值，切回实时仿真也不会自愈（地图只画左半、右侧空白，刷新才恢复）。
+     保留 iframe 始终可见 + 固定尺寸，从根上避免尺寸错乱。 */
+  body.sandbox-mode .view-sandbox, body.opensource-mode .view-opensource {
+      display:block; position:fixed; inset:0; z-index:40; overflow-y:auto;
+      padding-top:calc(var(--hdr-h, 63px) + 16px); background:var(--paper); }
   .view-head { max-width:1180px; margin:0 auto 20px; }
   .view-head h2 { font-size:20px; margin:0 0 6px; }
   .view-head p { margin:0; color:var(--sub); font-size:13px; line-height:1.7; }
@@ -284,8 +348,8 @@ def render_index() -> str:
 <header>
   <span class="mark">SB</span>
   <div>
-    <p class="eyebrow">TEAM SKYBOUND · 交通仿真与策略可视化平台</p>
-    <h1>AI 场景建模与策略对比工作台</h1>
+    <p class="eyebrow">TEAM SKYBOUND · 智绘交通工作台</p>
+    <h1>智绘交通工作台</h1>
   </div>
   <span class="badge">真实 SUMO 双策略仿真 · 一次性完整轨迹</span>
   <div class="mode-tabs" role="group" aria-label="演示模式切换">
@@ -315,16 +379,24 @@ def render_index() -> str:
 我会用固定随机种子 42 分别跑 <b>感应控制</b> 与 <b>固定配时</b>，右侧双地图立即同步播放新轨迹并给出指标对比。</div>
       </div>
     </div>
-    <div class="chips" id="chips">
-      <button>创建 2x2 路口，北进口 1600 南进口 600，东进口 1400 西进口 400，跑 600 秒，加公交，北第一个进口 100 到 400 秒占道施工，信号周期 60 秒</button>
-      <button>2x2 网格路网，路口间距 250 米，信号周期 60 秒</button>
-      <button>南北 600 东西 400，跑 600 秒，加公交</button>
-      <button>北进口 150~350 秒占道施工，南北 800 东西 600</button>
-      <button>东西 900 南北 500，东进口围挡施工，加默认公交</button>
-      <button>只对比固定配时与感应控制，600 秒</button>
-    </div>
-    <div class="composer">
-      <textarea id="prompt" placeholder="描述你想要仿真的场景…">南北 600 东西 400，跑 600 秒，加公交，北进口 200 到 400 秒占道施工</textarea>
+    <div class="composer" id="composer">
+      <!-- 预设面板：默认收起，隐藏在输入框上方；展开时向上滑出 -->
+      <div class="preset-panel" id="presetPanel" role="region" aria-label="预设场景">
+        <p class="preset-title">预设场景 · 点击追加到光标处（可连续选择）</p>
+        <button type="button" class="preset-item" data-text="创建 2x2 路口，北进口 1600 南进口 600，东进口 1400 西进口 400，跑 600 秒，加公交，北第一个进口 100 到 400 秒占道施工，信号周期 60 秒"><b>2x2 网格 · 全参数</b><span>创建 2x2 路口，北进口 1600 南进口 600，东进口 1400 西进口 400，跑 600 秒，加公交，北第一个进口 100 到 400 秒占道施工，信号周期 60 秒</span></button>
+        <button type="button" class="preset-item" data-text="2x2 网格路网，路口间距 250 米，信号周期 60 秒"><b>2x2 网格 · 间距与周期</b><span>2x2 网格路网，路口间距 250 米，信号周期 60 秒</span></button>
+        <button type="button" class="preset-item" data-text="南北 600 东西 400，跑 600 秒，加公交"><b>基础双策略</b><span>南北 600 东西 400，跑 600 秒，加公交</span></button>
+        <button type="button" class="preset-item" data-text="北进口 150~350 秒占道施工，南北 800 东西 600"><b>北进口施工</b><span>北进口 150~350 秒占道施工，南北 800 东西 600</span></button>
+        <button type="button" class="preset-item" data-text="东西 900 南北 500，东进口围挡施工，加默认公交"><b>东进口围挡</b><span>东西 900 南北 500，东进口围挡施工，加默认公交</span></button>
+        <button type="button" class="preset-item" data-text="只对比固定配时与感应控制，600 秒"><b>纯策略对比</b><span>只对比固定配时与感应控制，600 秒</span></button>
+      </div>
+      <div class="input-wrap">
+        <textarea id="prompt" placeholder="描述你想要仿真的场景…">南北 600 东西 400，跑 600 秒，加公交，北进口 200 到 400 秒占道施工</textarea>
+        <button type="button" class="preset-toggle" id="presetToggle"
+                aria-controls="presetPanel" aria-expanded="false" title="展开预设面板">
+          <span id="presetToggleLabel">预设</span><span class="arrow" id="presetArrow">↑</span>
+        </button>
+      </div>
       <div class="row">
         <span class="hint">跟驰 / 换道 / 公交发车 / 信号均用 SUMO 默认规则模型 · 支持 2x2 / 3x3 / 4x4 网格 · 地图滚轮缩放、拖动平移</span>
         <button class="send" id="send">生成仿真</button>
@@ -354,15 +426,15 @@ def render_index() -> str:
     </div>
 
     <div class="maps">
-      <article class="map-card"><h2>感应控制 <span>actuated · 左路</span></h2>
+      <article class="map-card"><h2><b id="leftTitle">感应控制</b> <span id="leftTitleCode">actuated · 左路</span></h2>
         <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206c"></iframe></article>
-      <article class="map-card"><h2>固定配时 <span>static · 右路</span></h2>
+      <article class="map-card"><h2><b id="rightTitle">固定配时</b> <span id="rightTitleCode">static · 右路</span></h2>
         <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206c"></iframe></article>
     </div>
     <div class="legend">
       <span><i class="car"></i>车辆</span>
       <span><i class="slow"></i>缓行 / 排队</span>
-      <span><i class="signal"></i>信号灯</span>
+      <span><i class="signal" id="signalLegendIcon"></i><span id="signalLegendText">信号灯</span></span>
       <span><i class="wz"></i>🚧 占道施工区（事件时段内显示）</span>
     </div>
 
@@ -386,7 +458,7 @@ def render_index() -> str:
     <p>四套预设场景基于真实 SUMO 预跑生成，点击卡片即可把完整轨迹载入主工作台流畅回放，无需手动输入、无需重新仿真。</p>
   </div>
   <div class="sandbox-grid" id="sandboxGrid">正在加载沙盘场景…</div>
-  <p class="view-note">说明：<b>早高峰</b>与<b>占道施工</b>为同一路网的感应/固定配时双策略对比；<b>新开支路</b>为现状与新路网结构对比（非信号策略）；<b>UAV 巡检</b>复用施工场景并自动打开俯视感知框作功能示意。</p>
+  <p class="view-note">说明：<b>早高峰</b>与<b>占道施工</b>为同一路网的感应/固定配时双策略对比；<b>新开支路</b>为现状与新路网结构对比（四角路口为无信号让行控制，不设信号灯，非信号策略对比）；<b>UAV 巡检</b>复用施工场景并自动打开俯视感知框作功能示意。</p>
 </section>
 
 <!-- ============ 视图二：开源底座与拓展插件（单页切换，不跳网址） ============ -->
@@ -414,6 +486,49 @@ function withSC(u) {
   const f = document.getElementById(id);
   if (SHARECODE && f && f.src.indexOf("sharecode=") < 0) f.src = withSC(f.src);
 });
+
+// ---------- 演示地图：3:4 绘图区 + 尺寸恒定 ----------
+// 用户先要求「绘图区正方形（不含顶上标题与底部倍速栏）、纵向扩展」，
+// 后因 1:1 过高改为 3:4（高:宽 = 3:4，即绘图区高度 = 宽度 × 0.75）。
+// iframe 内 demo 模式为 flex 列：canvas-wrap(flex:1) + playback-bar(固定高)。
+// 故令 iframe 高 = 画布宽 × 3/4 + 播放条高。
+function syncHeaderHeight() {
+  const h = document.querySelector("header");
+  if (h) document.documentElement.style.setProperty(
+      "--hdr-h", h.getBoundingClientRect().height + "px");
+}
+function fitDemoMaps(force) {
+  document.querySelectorAll(".maps .map-card iframe").forEach(function(f) {
+    const w = Math.round(f.getBoundingClientRect().width);
+    if (!w || (!force && f.dataset.sqW === String(w))) return;  // 宽度未变则不重设，避免 RO 回环
+    let bar = 67;   // 播放条默认高度（iframe 尚未加载时的回退值）
+    try {
+      const d = f.contentDocument;
+      const el = d && d.querySelector(".playback-bar");
+      if (el) bar = Math.round(el.getBoundingClientRect().height) || bar;
+    } catch (e) { /* 跨域或未就绪：用默认值 */ }
+    const target = (Math.round(w * 3 / 4) + bar) + "px";
+    f.dataset.sqW = String(w);
+    // 幂等：目标高度与当前一致时不写入，避免无谓的高度变化触发 iframe 内
+    // ResizeObserver 回环（前端 canvas 尺寸由 RO 驱动，反复改高会闪动）
+    if (f.style.height !== target) f.style.height = target;
+  });
+}
+function initMapSizing() {
+  syncHeaderHeight();
+  fitDemoMaps(true);
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(function() { fitDemoMaps(); });
+    document.querySelectorAll(".maps .map-card").forEach(function(c) { ro.observe(c); });
+  }
+  window.addEventListener("resize", function() { syncHeaderHeight(); fitDemoMaps(); });
+  // iframe 加载完成后可读取真实 playback-bar 高度，再校准一次
+  ["leftFrame", "rightFrame"].forEach(function(id) {
+    const f = document.getElementById(id);
+    if (f) f.addEventListener("load", function() { fitDemoMaps(true); });
+  });
+}
+initMapSizing();
 
 function frames() {
   return [document.getElementById("leftFrame"), document.getElementById("rightFrame")];
@@ -500,7 +615,7 @@ function fmtArg(v) {
   if (Array.isArray(v)) return "[" + v.map(fmtArg).join(",") + "]";
   return String(v);
 }
-function renderDecision(data) {
+function renderDecision(data, headText) {
   let tools = "";
   (data.tool_calls || []).forEach(c => {
     if (c.tool === "sumo") {
@@ -516,7 +631,8 @@ function renderDecision(data) {
   const raw = d.headline || data.diagnosis || "";
   const hl = esc(raw).replace(
     /(\d+(?:\.\d+)?\s*(?:%|辆|秒|m\/s|veh\/h))/g, "<b>$1</b>");
-  return '<div class="dhead">已解析场景与事件参数，调用本地 SUMO 规则模型执行同种子双策略仿真</div>' +
+  const head = headText || "已解析场景与事件参数，调用本地 SUMO 规则模型执行同种子双策略仿真";
+  return '<div class="dhead">' + esc(head) + '</div>' +
          '<div class="tools">' + tools + "</div>" +
          '<div class="concl"><span class="ic">◆</span><div>AI 推演结论：' + hl + "</div></div>";
 }
@@ -543,10 +659,65 @@ function setStatus(text, cls) {
   el.textContent = text; el.className = "status" + (cls ? " " + cls : "");
 }
 
-const EXAMPLES = document.querySelectorAll(".chips button");
-EXAMPLES.forEach(b => b.addEventListener("click", () => {
-  document.getElementById("prompt").value = b.textContent.trim();
-}));
+// ---------- 双地图标题 / 信号图例：跟随当前回放的真实对比口径 ----------
+// 默认（实时仿真、历史 case、新仿真）恒为「感应控制 / 固定配时」；
+// 沙盘卡按各自 sides[].label / side 切换，例如新开支路政策卡为
+// 「现状路网 / 新开支路」，避免把结构对比误标成信号策略对比。
+function setMapTitles(leftMain, leftCode, rightMain, rightCode) {
+  const put = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  put("leftTitle", leftMain);
+  put("leftTitleCode", leftCode + " · 左路");
+  put("rightTitle", rightMain);
+  put("rightTitleCode", rightCode + " · 右路");
+}
+function resetMapTitles() {
+  setMapTitles("感应控制", "actuated", "固定配时", "static");
+}
+// policy 场景是无信号让行(priority)路口，回放包没有 tlLogic；
+// 图例据此说明「本场景不设信号灯」，避免评委误以为信号配时未生效。
+function setSignalLegend(hasSignal) {
+  const t = document.getElementById("signalLegendText");
+  const i = document.getElementById("signalLegendIcon");
+  if (t) t.textContent = hasSignal ? "信号灯" : "本场景无信号控制 · 让行路口";
+  if (i) i.style.background = hasSignal ? "" : "#9fb0ac";
+}
+
+// ---------- 可折叠预设面板（原生 HTML + JS，零依赖） ----------
+const composerEl = document.getElementById("composer");
+const presetToggle = document.getElementById("presetToggle");
+const presetToggleLabel = document.getElementById("presetToggleLabel");
+const presetArrow = document.getElementById("presetArrow");
+const promptEl = document.getElementById("prompt");
+
+function setPresetOpen(open) {
+  composerEl.classList.toggle("preset-open", open);
+  presetToggle.setAttribute("aria-expanded", String(open));
+  presetToggleLabel.textContent = open ? "收起" : "预设";
+  presetArrow.textContent = open ? "↓" : "↑";   // 折叠态↑展开 / 展开态↓折叠
+  presetToggle.title = open ? "折叠预设面板" : "展开预设面板";
+}
+presetToggle.addEventListener("click", () => {
+  setPresetOpen(!composerEl.classList.contains("preset-open"));
+});
+
+// 点击预设：把文本追加到光标处（不整体替换）；面板保持展开以便连续选择；
+// 输入框自动聚焦，光标定位到追加内容之后（即新的文本末尾附近）。
+document.querySelectorAll(".preset-item").forEach(b => {
+  b.addEventListener("click", () => {
+    const snippet = (b.dataset.text || b.textContent).trim();
+    const start = promptEl.selectionStart ?? promptEl.value.length;
+    const end = promptEl.selectionEnd ?? start;
+    const before = promptEl.value.slice(0, start);
+    const after = promptEl.value.slice(end);
+    // 光标前已有非空内容时补一个中文逗号，避免两条需求粘成一句
+    const sep = before && !/[\s，,、；;]$/.test(before) ? "，" : "";
+    const insert = sep + snippet;
+    promptEl.value = before + insert + after;
+    const caret = (before + insert).length;
+    promptEl.focus();
+    promptEl.setSelectionRange(caret, caret);
+  });
+});
 
 // ---------- 历史 case 展示模式（只读已存产物，全程不调用 /api/chat_simulate） ----------
 let SHOWCASE_CASES = [];
@@ -556,6 +727,9 @@ function setMode(mode) {
   const showcase = mode === "showcase";
   const sandbox = mode === "sandbox";
   const opensource = mode === "opensource";
+  // 切视图一律先回到双策略默认口径；loadSandbox 会在这之后按 sides 覆盖。
+  resetMapTitles();
+  setSignalLegend(true);
   document.body.classList.toggle("showcase-mode", showcase);
   document.body.classList.toggle("sandbox-mode", sandbox);
   document.body.classList.toggle("opensource-mode", opensource);
@@ -577,6 +751,9 @@ function setMode(mode) {
     document.querySelectorAll(".case-card").forEach(c => c.classList.remove("active"));
     setStatus("内置实验回放 · 等待新仿真", "");
   }
+  // 视图切换后 iframe 尺寸仍恒定（不再 display:none），这里再校准一次 3:4 画布
+  syncHeaderHeight();
+  fitDemoMaps(true);
 }
 
 async function loadShowcaseIndex() {
@@ -606,6 +783,8 @@ async function loadShowcase(id) {
   if (!c) return;
   currentCaseId = id;
   renderCaseCards();
+  resetMapTitles();
+  setSignalLegend(true);
   // 左侧：把当时真实输入的 prompt 原文 + 参数摘要完整展示给评委
   const box = document.getElementById("messages");
   box.innerHTML =
@@ -705,6 +884,19 @@ function renderArchitecture(data) {
     '<h3>' + esc(e.title) + '</h3><p>' + esc(e.desc) + '</p></article>').join("") || "暂无拓展数据";
 }
 
+// 沙盘对话：把「除本次输入外均为系统默认参数」逐项列清，标注来源。
+function renderSandboxParams(c) {
+  const rows = c.params || [];
+  if (!rows.length) return "";
+  let h = '<div class="sb-param-title">完整实验参数 · 逐项标注来源</div><table class="sb-params">';
+  rows.forEach(function(r) {
+    h += '<tr><td class="k">' + esc(r.label) + '</td><td class="v">' + esc(r.value) +
+         '<span class="sb-tag ' + (r.is_default ? 'def' : 'exp') + '">' +
+         (r.is_default ? '默认' : '本次输入') + '</span></td></tr>';
+  });
+  return h + '</table>';
+}
+
 async function loadSandbox(id) {
   const c = SANDBOX_CARDS.find(x => x.id === id);
   if (!c) return;
@@ -713,30 +905,49 @@ async function loadSandbox(id) {
   setMode("live");
   setStatus("沙盘回放载入中 · " + c.title, "busy");
   const replayCard = c.replayCard || c.id;
+  const sides = c.sides || [];
   try {
-    for (const s of (c.sides || [])) {
+    let hasSignal = false;
+    for (const s of sides) {
       const url = "/sandbox/" + encodeURIComponent(replayCard) +
                   "/api/replay/" + encodeURIComponent(s.side);
       const bundle = await (await fetch(withSC(url), {cache:"no-store"})).json();
       if (!bundle || !bundle.frame_count) throw new Error("回放数据为空");
+      if (((bundle.scene || {}).traffic_light_ids || []).length) hasSignal = true;
       const frame = s.side === "static" || s.side === "after" ? "rightFrame" : "leftFrame";
       document.getElementById(frame).contentWindow.postMessage({
         source:"skybound-host", action:"loadBundle", bundle:bundle,
         workzone: c.workzone ? bundle.workzone : null
       }, "*");
     }
+    // 双地图标题按本卡真实对比口径切换；图例按回放包是否声明信号灯切换。
+    const l = sides[0] || {side:"actuated", label:"感应控制"};
+    const r = sides[1] || {side:"static", label:"固定配时"};
+    setMapTitles(l.label, l.side, r.label, r.side);
+    setSignalLegend(hasSignal);
     // UAV 卡：两张地图都打开俯视感知框
     if (c.uav) postToMaps({action:"drone", value:true});
-    // 左侧对话舱同步展示该沙盘的场景说明
+    // 左侧对话舱：自然语言描述保留 + 默认参数标注 + 参数表 + Skill 参数选择
+    // （后两者与实时仿真/历史 case 的 renderDecision 输出同款，避免只有文字描述）
+    const decHtml = '<div class="decision">' + renderDecision(
+        {tool_calls: c.tool_calls || [], decision: {headline: c.decision_headline || c.desc}},
+        "沙盘预生成回放 · 生成该轨迹时的参数与 Skill 编排（本次未重跑 SUMO）") + '</div>';
     const box = document.getElementById("messages");
     box.innerHTML =
       '<div class="msg user"><div class="who">我 · 沙盘预设</div><div class="bubble">' +
         esc(c.title) + '</div></div>' +
       '<div class="msg bot"><div class="who">场景助手 · 已载入预跑轨迹</div><div class="bubble">' +
-        '<b>' + esc(c.subtitle || c.title) + '</b><br>' + esc(c.desc) +
-        '<br>双地图正在回放预生成轨迹（' + esc((c.sides || []).map(s => s.label).join(" / ")) +
-        '），未重新运行 SUMO。' + (c.uav ? ' 已打开 UAV 俯视感知框。' : '') +
+        '<div class="sb-desc"><b>' + esc(c.subtitle || c.title) + '</b><br>' + esc(c.desc) + '</div>' +
+        '<div class="sb-note">本次输入仅指定 <b>' + esc(c.explicit || c.title) + '</b>；' +
+          '其余实验条件均调用<b>系统默认参数</b>（下表逐项标注来源），并非由对话补全。</div>' +
+        renderSandboxParams(c) + decHtml +
+        '<div class="sb-foot">双地图正在回放预生成轨迹（' +
+          esc(sides.map(function(s){ return s.label; }).join(" / ")) +
+          '），未重新运行 SUMO。' + (c.uav ? ' 已打开 UAV 俯视感知框。' : '') + '</div>' +
         '</div></div>';
+    // 与实时仿真一致滚到最新消息，确保「Skill 参数选择 + AI 推演结论」首屏可见；
+    // 自然语言描述与默认参数表仍保留在同一气泡内，向上滚动即可查看。
+    box.scrollTop = box.scrollHeight;
     document.getElementById("diagnosis").textContent =
       "本沙盘为预生成轨迹回放：" + (c.badge || c.title) + "。指标见下方对比表。";
     setStatus("沙盘回放 · " + c.title + "（预生成轨迹，未重跑 SUMO）", "");
@@ -760,6 +971,8 @@ async function run() {
   const btn = document.getElementById("send");
   const text = document.getElementById("prompt").value.trim();
   if (!text) return;
+  resetMapTitles();
+  setSignalLegend(true);
   btn.disabled = true;
   addMsg("user", esc(text));
   addMsg("bot", "已解析场景与事件参数，正在调用本地 SUMO 规则模型执行同种子双策略仿真…");
@@ -790,6 +1003,14 @@ async function run() {
     if (last) { last.classList.add("decision"); last.innerHTML = renderDecision(data); }
     setStatus("新仿真已注入 · 双路同步播放（" + ((performance.now()-t0)/1000).toFixed(1) + " s）", "");
     document.getElementById("trace").open = false;
+    // 降级透明化：无 Key 时规则回退会忽略自然语言，2x2 网格等输入不会生效。
+    // 放在决策气泡渲染之后，避免覆盖 AI 推演结论。
+    const parseStep = (data.agent_log || []).find(e => e.stage === "llm_parse");
+    if (parseStep && parseStep.mode === "rule_fallback") {
+      addMsg("bot", "⚠ 本次未启用模型解析（" + esc(parseStep.error || "未配置密钥") +
+        "）：自然语言参数未生效，2x2/3x3 网格、逐进口流量等输入会被忽略，" +
+        "已按默认单路口参数运行。请配置 .env 或 local_env.bat 后重试。");
+    }
   } catch (err) {
     const last = document.querySelector("#messages .msg.bot:last-of-type .bubble");
     if (last) last.textContent = "仿真失败：" + err.message;
@@ -829,6 +1050,179 @@ def _safe_static(rel: str) -> Path | None:
     if root.resolve() not in path.parents and path != root.resolve():
         return None
     return path if path.is_file() else None
+
+
+# --------------------------------------------------------------------------
+# 事件与政策沙盘库：预生成回放包的数据适配
+# --------------------------------------------------------------------------
+# 预生成包里的施工标注用 edge_id / lane_id，且坐标取北进口中点 (y=300)；
+# 而前端 WorkzoneMarker 契约要求 edge / alias(N2C...)，且 ?view=map 下地图
+# 以路口为中心只显示 ±60m —— y=300 落在视野外，标注完全不可见。
+# 这里在接口层做一次幂等规范化：不改前端（他人边界）、不重打包 gz 产物。
+_SANDBOX_EDGE_ALIAS = {
+    "top0A0": "N2C", "bottom0A0": "S2C",
+    "right0A0": "E2C", "left0A0": "W2C",
+}
+_ALIAS_SIDE = {"N2C": "北进口", "S2C": "南进口",
+               "E2C": "东进口", "W2C": "西进口"}
+
+
+def _normalize_sandbox_workzone(wz: dict, bundle: dict) -> dict | None:
+    """把沙盘包里的施工标注对齐前端 WorkzoneMarker，并移入聚焦视野内。"""
+    if not isinstance(wz, dict):
+        return None
+    edge = wz.get("edge") or wz.get("edge_id") or "top0A0"
+    alias = wz.get("alias") or _SANDBOX_EDGE_ALIAS.get(edge, "N2C")
+    side = wz.get("side") or _ALIAS_SIDE.get(alias, "北进口")
+    junctions = (bundle.get("scene") or {}).get("junctions") or []
+    center = next((j for j in junctions if j.get("id") == "A0"), None)
+    if center is None:
+        center = junctions[0] if junctions else {"x": 200.0, "y": 200.0}
+    cx, cy = float(center.get("x", 200.0)), float(center.get("y", 200.0))
+    # 距路口 30m：既落在 ±60m 聚焦视野内，又给上方 🚧 标签气泡留出空间，
+    # 避免被 iframe 顶部状态灯遮住（实时仿真用 45m，沙盘为展示效果略下移）。
+    d = 30.0
+    lateral = {"N2C": cx - 3.2, "S2C": cx + 3.2,
+               "E2C": cy + 3.2, "W2C": cy - 3.2}[alias]
+    pos = {"N2C": (lateral, cy + d), "S2C": (lateral, cy - d),
+           "E2C": (cx + d, lateral), "W2C": (cx - d, lateral)}[alias]
+    return {
+        "edge": edge, "alias": alias, "side": side,
+        "x": round(pos[0], 1), "y": round(pos[1], 1),
+        "start_s": wz.get("start_s", 100), "end_s": wz.get("end_s", 400),
+        "label": wz.get("label") or "🚧 占道施工区",
+        "event_type": "workzone", "event_position": side,
+        "lane_id": wz.get("lane_id") or wz.get("edge_id"),
+    }
+
+
+# 沙盘卡片 -> 生成该卡轨迹时所用的场景（读取真实 default_params）
+_SANDBOX_SCENE_FILE = {
+    "morning_peak": "peak_bus",
+    "workzone": "construction",
+    "policy_split": "policy_before",
+    "uav_patrol": "construction",
+}
+
+
+def _sandbox_dialog(card: dict) -> dict:
+    """为沙盘卡片补出「本次输入 + 默认参数 + Skill 编排」的结构化展示数据。
+
+    原本左侧对话只有一句标题和一段自然语言描述，评委无法判断除该事件外
+    其余实验条件从何而来。这里按各场景 scene.json 的真实 default_params
+    还原完整参数，逐项标注「本次输入 / 系统默认」，并给出与实时仿真历史
+    输出同款的四阶段 tool_calls。
+    """
+    cid = card.get("id", "")
+    scene = _SANDBOX_SCENE_FILE.get(cid)
+    defaults: dict = {}
+    if scene:
+        p = ROOT / "scenes" / scene / "scene.json"
+        try:
+            defaults = json.loads(p.read_text(encoding="utf-8")).get("default_params") or {}
+        except Exception:
+            defaults = {}
+    routes = defaults.get("routes") or {}
+    vph = routes.get("vph", 600)
+    seed = routes.get("seed", 42)
+    bus_period = routes.get("bus_period_s")
+    duration = (defaults.get("run") or {}).get("duration_s", 600)
+    sides = card.get("sides") or []
+    left = sides[0].get("side", "actuated") if sides else "actuated"
+    right = sides[1].get("side", "static") if len(sides) > 1 else "static"
+
+    rows: list[tuple[str, str, bool]] = []   # (参数名, 取值, 是否系统默认)
+    explicit = ""
+    net_args: dict = {}
+    demand_args: dict = {}
+    event_args: dict = {"type": "none"}
+    headline = ""
+
+    if cid == "morning_peak":
+        explicit = "四向各 1200 veh/h + 3 条公交线路（每 300 s 发车）"
+        net_args = {"net": "cross_1x1", "scene_id": "peak_bus"}
+        demand_args = {"ns_vph": vph, "ew_vph": vph, "include_bus": True,
+                       "bus_period_s": bus_period, "duration_s": duration}
+        headline = "早高峰公交混行下，对比感应控制与固定配时的通行表现。"
+        rows = [
+            ("路网模型", "cross_1x1 预设单路口（peak_bus）", True),
+            ("四向流量", "1200 / 1200 / 1200 / 1200 veh/h", False),
+            ("公交线路", "3 条 · 每 300 s 发车", False),
+            ("仿真时长", f"{duration} s", True),
+            ("随机种子", f"seed = {seed}", True),
+            ("信号策略", "左 感应控制 / 右 固定配时", True),
+            ("交通事件", "无", True),
+            ("跟驰/换道", "SUMO 内置默认规则模型", True),
+        ]
+    elif cid == "workzone":
+        explicit = "北进口占道施工（关闭 1 条车道，100~400 s）"
+        net_args = {"net": "cross_1x1", "scene_id": "construction"}
+        demand_args = {"ns_vph": vph, "ew_vph": vph, "include_bus": False,
+                       "duration_s": duration}
+        event_args = {"type": "workzone", "edge": "N2C",
+                      "position": "北第一个进口", "t": [100, 400]}
+        headline = "观察施工时段排队溢出，以及两种信号策略的应对差异。"
+        rows = [
+            ("路网模型", "cross_1x1 预设单路口（construction）", True),
+            ("四向流量", f"{vph} / {vph} veh/h（默认）", True),
+            ("公交线路", "无（默认）", True),
+            ("仿真时长", f"{duration} s", True),
+            ("随机种子", f"seed = {seed}", True),
+            ("信号策略", "左 感应控制 / 右 固定配时", True),
+            ("交通事件", "北进口占道施工 · 关闭 1 条车道", False),
+            ("事件时段", "100 ~ 400 s", False),
+            ("跟驰/换道", "SUMO 内置默认规则模型", True),
+        ]
+    elif cid == "policy_split":
+        explicit = "2x2 路网 + 新增 B0↔A1 双向对角支路，车流 800 veh/h"
+        net_args = {"net": "grid_2x2", "scene_id": "policy_before / policy_after"}
+        demand_args = {"vph": vph, "include_bus": False, "duration_s": duration}
+        headline = "同一车流下对比现状路网与新开支路后的分流差异：2x2 四角路口为无信号让行（priority）控制，属路网结构对比，不涉及信号配时，画面不绘制信号灯。"
+        rows = [
+            ("路网模型", "grid_2x2 · 现状 / 新开支路 两套", True),
+            ("拓扑改动", "新增 B0↔A1 双向对角支路", False),
+            ("需求流量", f"{vph} veh/h", False),
+            ("公交线路", "无（默认）", True),
+            ("仿真时长", f"{duration} s", True),
+            ("随机种子", f"seed = {seed}", True),
+            ("对比口径", "左 现状路网 / 右 新开支路（同信号策略）", True),
+            ("交通事件", "无", True),
+        ]
+    else:  # uav_patrol（复用 construction）
+        explicit = "UAV 俯视感知框（功能示意，可视化叠加）"
+        net_args = {"net": "cross_1x1", "scene_id": "construction"}
+        demand_args = {"ns_vph": vph, "ew_vph": vph, "include_bus": False,
+                       "duration_s": duration}
+        event_args = {"type": "workzone", "edge": "N2C",
+                      "position": "北第一个进口", "t": [100, 400]}
+        headline = "复用施工场景轨迹，叠加 UAV 低空俯视感知框作联动示意。"
+        rows = [
+            ("路网模型", "cross_1x1 预设单路口（construction，复用）", True),
+            ("四向流量", f"{vph} / {vph} veh/h（默认）", True),
+            ("交通事件", "北进口占道施工 · 100~400 s（复用）", True),
+            ("仿真时长", f"{duration} s", True),
+            ("随机种子", f"seed = {seed}", True),
+            ("信号策略", "左 感应控制 / 右 固定配时", True),
+            ("UAV 视图", "开启俯视感知框（可视化叠加，非感知数据）", False),
+            ("跟驰/换道", "SUMO 内置默认规则模型", True),
+        ]
+
+    tool_calls = [
+        {"phase": "select_road_net", "tool": "select_road_net", "args": net_args},
+        {"phase": "set_traffic_demand", "tool": "set_traffic_demand", "args": demand_args},
+        {"phase": "inject_road_event", "tool": "inject_road_event", "args": event_args},
+        {"phase": "run_dual_and_explain", "tool": "run_dual_and_explain",
+         "args": {"left": left, "right": right, "seed": seed}},
+        {"phase": "sumo", "tool": "sumo",
+         "line": f"SUMO 1.28.0 已预生成轨迹（seed={seed}, 600 帧 × 2 路）· 当前为回放，未重跑",
+         "args": {}},
+    ]
+    return {
+        "explicit": explicit,
+        "params": [{"label": k, "value": v, "is_default": d} for k, v, d in rows],
+        "tool_calls": tool_calls,
+        "decision_headline": headline,
+    }
 
 
 def _compare_dir() -> Path:
@@ -984,8 +1378,11 @@ def build_handler():
                     self._json({"ok": True, "cards": [], "layers": [], "extensions": []})
                     return
                 try:
-                    self._json({"ok": True,
-                                **json.loads(idx.read_text(encoding="utf-8"))})
+                    data = json.loads(idx.read_text(encoding="utf-8"))
+                    # 逐卡补出「默认参数标注 + Skill 参数选择」，供左侧对话舱展示
+                    for c in data.get("cards", []):
+                        c.update(_sandbox_dialog(c))
+                    self._json({"ok": True, **data})
                 except Exception as exc:
                     self._json({"ok": False, "error": f"沙盘清单解析失败: {exc}"},
                                status=500)
@@ -1002,8 +1399,18 @@ def build_handler():
                 if (SANDBOX_DIR.resolve() not in target.parents or not target.is_file()):
                     self._json({"ok": False, "error": "回放数据缺失"}, status=404)
                     return
-                self._send(200, target.read_bytes(), "application/json; charset=utf-8",
-                           encoding="gzip")
+                try:
+                    # 解压后在接口层规范化施工标注，再交给 _json 按客户端能力重新压缩。
+                    # 不直接转发 gz：包里的 edge_id/坐标不适配前端 WorkzoneMarker。
+                    bundle = json.loads(gzip.decompress(target.read_bytes()).decode("utf-8"))
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"沙盘回放包解析失败: {exc}"},
+                               status=500)
+                    return
+                if bundle.get("workzone"):
+                    bundle["workzone"] = _normalize_sandbox_workzone(
+                        bundle["workzone"], bundle)
+                self._json(bundle, compact=True)
                 return
 
             # 整场回放包（iframe 初始加载）

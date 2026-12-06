@@ -230,7 +230,7 @@ def render_index(mounts: list[tuple[str, Path]], note: str,
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>交通信号策略对比实验 · Team SkyBound</title>
+<title>智绘交通工作台 | Team SkyBound</title>
 <style>
   :root { --ink:#192d31; --sub:#5d7275; --green:#146b60; --border:#dbe4e3;
           --paper:#f3f5f4; --gold:#b88336; }
@@ -302,8 +302,8 @@ def render_index(mounts: list[tuple[str, Path]], note: str,
   <div class="brand">
     <span class="mark">SB</span>
     <div>
-      <p class="eyebrow">TEAM SKYBOUND · 交通仿真与策略可视化平台</p>
-      <h1>交通信号策略对比实验</h1>
+      <p class="eyebrow">TEAM SKYBOUND · 智绘交通工作台</p>
+      <h1>智绘交通工作台</h1>
     </div>
     <span class="badge">可复现实验 · 回放演示</span>
   </div>
