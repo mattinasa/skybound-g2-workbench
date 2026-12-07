@@ -46,6 +46,97 @@ INITIAL_COMPARE = ROOT / "runs" / "compare"
 FALLBACK_COMPARE = ROOT / "demo" / "compare"
 SHOWCASE_DIR = ROOT / "demo" / "showcase"
 SANDBOX_DIR = ROOT / "demo" / "sandbox"
+SERIES_DIR = ROOT / "demo" / "series"
+
+
+def load_series_snapshot() -> tuple[dict | None, str | None]:
+    """读 demo/series 内置多轮快照（最新一个系列），返回 (series.json 文档, 曲线 SVG)。
+
+    与 A 版同一口径：只读固定快照，工作台不做实时多轮计算，保证展示可复现。
+    读不到返回 (None, None)，视图里显示缺失提示。
+    """
+    if not SERIES_DIR.is_dir():
+        return None, None
+    for d in sorted(SERIES_DIR.glob("series_*"), reverse=True):
+        doc_path = d / "series.json"
+        if not doc_path.is_file():
+            continue
+        try:
+            doc = json.loads(doc_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or not doc.get("rows"):
+            continue
+        svg_path = d / "series_chart.svg"
+        svg = svg_path.read_text(encoding="utf-8") if svg_path.is_file() else None
+        return doc, svg
+    return None, None
+
+
+def _strip_svg_conclusion(svg: str) -> str:
+    """去掉 SVG 底部结论文字（由 HTML 完整呈现），并修掉顶部标题拥挤与横轴裁切。"""
+    lines: list[str] = []
+    for ln in svg.splitlines():
+        s = ln.lstrip()
+        if s.startswith("<text") and (
+            "结论：" in ln or "以上结论基于" in ln or "　　　" in ln
+        ):
+            continue
+        if s.startswith("<text") and 'font-size="17"' in ln and 'y="34"' in ln:
+            ln = ln.replace('y="34"', 'y="30"', 1)
+        if s.startswith("<text") and 'font-size="12"' in ln and "横轴：" in ln:
+            ln = ln.replace('y="54"', 'y="48"', 1)
+        lines.append(ln)
+    return "\n".join(lines).replace(
+        'viewBox="0 0 760 460" width="760" height="460"',
+        'viewBox="0 0 760 434" width="760" height="434"',
+    ).replace(
+        '<rect width="760" height="460" fill="#ffffff"/>',
+        '<rect width="760" height="434" fill="#ffffff"/>',
+    )
+
+
+def _bold_md(text: str) -> str:
+    """把 **加粗** 转 HTML <strong>，其余文本转义。"""
+    import html as _html
+    return "".join(
+        _html.escape(part) if i % 2 == 0 else f"<strong>{_html.escape(part)}</strong>"
+        for i, part in enumerate(str(text).split("**"))
+    )
+
+
+def render_series_html(doc: dict | None, svg: str | None) -> str:
+    """多轮实验区块：曲线（内联 SVG）+ 逐点表 + 结论，数据全部来自 series.json 快照。"""
+    import html as _html
+    from t5.series_view import series_table_rows, conclusion_lines
+
+    if not doc:
+        return '<p class="series-note">多轮实验快照缺失（demo/series/series_*/series.json），暂无法展示。</p>'
+    parts: list[str] = []
+    if svg:
+        parts.append('<div class="series-chart">' + _strip_svg_conclusion(svg) + "</div>")
+    else:
+        parts.append('<p class="series-note">曲线图缺失，请看下方逐点数据。</p>')
+
+    try:
+        rows = series_table_rows(doc)
+    except Exception:
+        rows = []
+    if rows:
+        thead = "".join(f"<th>{_html.escape(str(c))}</th>" for c in rows[0])
+        tbody = "".join(
+            "<tr>" + "".join(f"<td>{_html.escape(str(c))}</td>" for c in r) + "</tr>"
+            for r in rows[1:]
+        )
+        parts.append('<table class="series-table"><thead><tr>' + thead
+                     + "</tr></thead><tbody>" + tbody + "</tbody></table>")
+
+    try:
+        for line in conclusion_lines(doc):
+            parts.append(f"<p class='series-note'>{_bold_md(line)}</p>")
+    except Exception:
+        pass
+    return "\n".join(parts)
 
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -72,7 +163,7 @@ _SIM_LOCK = threading.Lock()
 # --------------------------------------------------------------------------
 def render_index() -> str:
     """用占位符替换而非 f-string：CSS/JS 里满是花括号，保持原样最省心。"""
-    return r"""<!DOCTYPE html>
+    html = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -98,7 +189,7 @@ def render_index() -> str:
   .mode-tabs { margin-left:auto; display:flex; gap:0; border:1px solid var(--green);
                border-radius:9px; overflow:hidden; box-shadow:0 2px 8px #146b6022; }
   .mode-tabs button { border:0; background:#fff; color:var(--green-d); cursor:pointer;
-      font-size:13px; font-weight:700; padding:9px 18px; white-space:nowrap;
+      font-size:13px; font-weight:700; padding:9px 13px; white-space:nowrap;
       transition:background .15s,color .15s; }
   .mode-tabs button + button { border-left:1px solid var(--green); }
   .mode-tabs button:hover { background:#edf5f2; }
@@ -301,6 +392,33 @@ def render_index() -> str:
   body.sandbox-mode .view-sandbox, body.opensource-mode .view-opensource {
       display:block; position:fixed; inset:0; z-index:40; overflow-y:auto;
       padding-top:calc(var(--hdr-h, 63px) + 16px); background:var(--paper); }
+  /* 多轮对比：由沙盘页右上角按钮打开，作为覆盖在沙盘之上的浮层 */
+  body.series-open .view-series {
+      display:block; position:fixed; inset:0; z-index:45; overflow-y:auto;
+      padding:calc(var(--hdr-h, 63px) + 16px) 30px 40px; background:var(--paper); }
+  .view-sandbox .view-head, .view-series .view-head { display:flex;
+      justify-content:space-between; align-items:flex-start; gap:20px; }
+  .series-open-btn, .series-close-btn { flex:0 0 auto; margin-top:2px;
+      padding:8px 14px; border:1px solid var(--green); border-radius:6px;
+      font-size:13px; cursor:pointer; white-space:nowrap; }
+  .series-open-btn { background:var(--green); color:#fff; }
+  .series-open-btn:hover { background:var(--green-d); }
+  .series-close-btn { background:#fff; color:var(--green-d); }
+  .series-close-btn:hover { background:#edf5f2; }
+  /* 多轮实验分析：曲线 + 逐点表 + 结论 */
+  .series-chart { background:#fff; border:1px solid var(--border); border-radius:10px;
+      padding:12px 16px; max-width:900px; margin:0 auto 18px; box-shadow:0 4px 16px #203c300c; }
+  .series-chart svg { display:block; width:100%; height:auto; }
+  .series-table { width:100%; max-width:900px; margin:0 auto 16px; border-collapse:collapse;
+      background:#fff; border:1px solid var(--border); border-radius:9px; overflow:hidden;
+      font-size:12px; }
+  .series-table th, .series-table td { padding:8px 12px; text-align:left;
+      border-bottom:1px solid var(--border); white-space:nowrap; }
+  .series-table th { background:#edf5f2; color:var(--green-d); font-weight:700; }
+  .series-table tr:last-child td { border-bottom:0; }
+  .view-series .series-note { max-width:900px; margin:8px auto 0; font-size:13px;
+      line-height:1.75; color:var(--ink); }
+  .view-series .series-note strong { color:var(--green-d); }
   .view-head { max-width:1180px; margin:0 auto 20px; }
   .view-head h2 { font-size:20px; margin:0 0 6px; }
   .view-head p { margin:0; color:var(--sub); font-size:13px; line-height:1.7; }
@@ -489,8 +607,11 @@ def render_index() -> str:
 <!-- ============ 视图一：事件与政策沙盘库（单页切换，不跳网址） ============ -->
 <section class="view view-sandbox">
   <div class="view-head">
-    <h2>事件与政策沙盘库</h2>
-    <p>四套预设场景基于真实 SUMO 预跑生成，点击卡片即可把完整轨迹载入主工作台流畅回放，无需手动输入、无需重新仿真。</p>
+    <div>
+      <h2>事件与政策沙盘库</h2>
+      <p>四套预设场景基于真实 SUMO 预跑生成，点击卡片即可把完整轨迹载入主工作台流畅回放，无需手动输入、无需重新仿真。</p>
+    </div>
+    <button id="btnSeries" class="series-open-btn" onclick="openSeries()">多轮实验对比</button>
   </div>
   <div class="sandbox-grid" id="sandboxGrid">正在加载沙盘场景…</div>
   <p class="view-note">说明：<b>早高峰</b>与<b>占道施工</b>为同一路网的感应/固定配时双策略对比；<b>新开支路</b>为现状与新路网结构对比（四角路口为无信号让行控制，不设信号灯，非信号策略对比）；<b>UAV 巡检</b>复用施工场景并自动打开俯视感知框作功能示意。</p>
@@ -507,6 +628,20 @@ def render_index() -> str:
     <div class="arch" id="archLayers">正在加载架构数据…</div>
     <h3 class="section-title">V2 拓展方向</h3>
     <div class="ext-grid" id="extGrid">正在加载拓展方向…</div>
+  </div>
+</section>
+
+<!-- ============ 多轮实验对比：由沙盘页按钮弹出的浮层 ============ -->
+<section class="view view-series" id="viewSeries">
+  <div class="view-head">
+    <div>
+      <h2>多轮流量实验分析</h2>
+      <p>固定场景 single_tls、seed 42、600 s，仅在 300 / 600 / 900 veh/h 三个需求梯度下重复仿真；曲线与指标全部来自真实 SUMO 输出快照，非示意数据。</p>
+    </div>
+    <button class="series-close-btn" onclick="closeSeries()">返回沙盘库 ×</button>
+  </div>
+  <div class="view-inner">
+<!-- __SERIES_HTML__ -->
   </div>
 </section>
 
@@ -777,7 +912,21 @@ document.querySelectorAll(".preset-item").forEach(b => {
 let SHOWCASE_CASES = [];
 let currentCaseId = null;
 
+function openSeries() {
+  document.body.classList.add("series-open");
+  const box = document.getElementById("viewSeries");
+  if (box) box.scrollTop = 0;
+  setStatus("多轮流量实验 · 真实 SUMO 快照回放", "");
+}
+function closeSeries() {
+  document.body.classList.remove("series-open");
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && document.body.classList.contains("series-open")) closeSeries();
+});
+
 function setMode(mode) {
+  closeSeries();
   const showcase = mode === "showcase";
   const sandbox = mode === "sandbox";
   const opensource = mode === "opensource";
@@ -1081,6 +1230,10 @@ document.getElementById("prompt").addEventListener("keydown", e => {
 </body>
 </html>
 """
+    # 注入多轮实验快照（后端渲染，曲线 SVG + 逐点表 + 结论），单页切换零请求。
+    series_doc, series_svg = load_series_snapshot()
+    page = html.replace("<!-- __SERIES_HTML__ -->", render_series_html(series_doc, series_svg))
+    return page
 
 
 # --------------------------------------------------------------------------
