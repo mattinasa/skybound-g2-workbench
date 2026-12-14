@@ -32,9 +32,10 @@ import gzip
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import t3_replay_server as rp
 
@@ -156,6 +157,24 @@ _LATEST: dict | None = None
 _LATEST_LOCK = threading.Lock()
 #: 防止并发仿真互相踩运行目录与 CPU
 _SIM_LOCK = threading.Lock()
+
+#: 前端未带 context 时的服务端兜底：把最近一轮的参数交给 chat_sim，
+#: 是否沿用 / 是否算新场景由语义判断（有模型时模型给 new_scene，降级时规则兜底）。
+def _last_run_ctx() -> dict | None:
+    """最近一次成功运行的上下文（线程安全读取）。"""
+    with _LATEST_LOCK:
+        latest = _LATEST
+        if not isinstance(latest, dict) or not isinstance(latest.get("params"), dict):
+            return None
+        return {"prev_params": latest.get("params"),
+                "prev_case_id": latest.get("case_id") or ""}
+
+
+def _auto_context(text: str) -> dict | None:
+    """前端没带 context 时，一律附带最近一轮参数；这里不做任何词面判断。"""
+    if not (text or "").strip():
+        return None
+    return _last_run_ctx()
 
 
 # --------------------------------------------------------------------------
@@ -1875,6 +1894,177 @@ def _replay_bundle_for(prefix: str, case_id: str) -> dict | None:
 
 
 # --------------------------------------------------------------------------
+# 实时进度（/api/progress）与历史会话（/api/history）
+# --------------------------------------------------------------------------
+CHAT_RUNS_DIR = ROOT / "runs" / "chat_sim"
+#: 当前仿真进度快照：由 chat_sim 的日志回调逐条更新，前端轮询它画步骤条
+_PROGRESS: dict = {"running": False, "label": "", "steps": []}
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS_MAX_STEPS = 24
+
+_SKILL_LABELS = {
+    "select_road_net": "选择并搭建路网",
+    "set_demand": "生成车流需求",
+    "add_default_bus": "加入默认公交",
+    "inject_workzone": "布设道路事件",
+    "signal_program": "生成信号方案",
+}
+
+
+def _progress_label(ev: dict) -> str:
+    """把 chat_sim 的阶段日志翻译成给人看的一句话；未知事件返回空串不展示。"""
+    stage = ev.get("stage") or ""
+    if stage == "llm_parse":
+        if ev.get("mode") == "rule_fallback":
+            return "规则解析需求（未启用大模型）"
+        if ev.get("intent") == "ask":
+            return "识别为追问 · 不重跑仿真"
+        return "理解需求（大模型解析参数）"
+    if stage == "param_patch":
+        return "应用建议修改（结构化参数）"
+    if stage == "skill":
+        name = ev.get("name") or ""
+        if name == "signal_program":
+            strat = (ev.get("params") or {}).get("strategy") or ""
+            if strat:
+                return "生成信号方案 · " + ("感应控制" if strat == "actuated" else "固定配时")
+            return "生成信号方案"
+        return _SKILL_LABELS.get(name, f"执行工具 {name}" if name else "")
+    if stage == "duarouter":
+        return "路由分配（固定种子 42）"
+    if stage == "sumo":
+        strat = ev.get("strategy") or ""
+        tail = ("感应控制" if strat == "actuated"
+                else "固定配时" if strat == "static" else strat)
+        return "SUMO 真跑 · " + tail
+    if stage == "llm_diagnose":
+        return "汇总指标与诊断点评"
+    if stage == "llm_answer":
+        return "基于上一轮结果作答"
+    if stage == "done":
+        return "完成"
+    return ""
+
+
+def _progress_start() -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS.clear()
+        _PROGRESS.update({"running": True, "label": "正在启动…",
+                          "steps": [], "started_at": time.time()})
+
+
+def _progress_cb(ev) -> None:
+    if not isinstance(ev, dict):
+        return
+    label = _progress_label(ev)
+    if not label:
+        return
+    with _PROGRESS_LOCK:
+        steps = _PROGRESS.setdefault("steps", [])
+        if steps and steps[-1].get("label") == label:
+            return
+        if len(steps) < _PROGRESS_MAX_STEPS:
+            started = float(_PROGRESS.get("started_at") or time.time())
+            steps.append({"stage": ev.get("stage"), "label": label,
+                          "t": round(time.time() - started, 2)})
+        _PROGRESS["label"] = label
+
+
+def _progress_done() -> None:
+    with _PROGRESS_LOCK:
+        _PROGRESS["running"] = False
+        _PROGRESS["label"] = "完成"
+
+
+def _read_json_file(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _history_list(limit: int = 30) -> list[dict]:
+    """列出最近的对话仿真产物（新的在前）；没有 compare.json 的半成品跳过。"""
+    items: list[dict] = []
+    if not CHAT_RUNS_DIR.is_dir():
+        return items
+    dirs = sorted((d for d in CHAT_RUNS_DIR.iterdir() if d.is_dir()),
+                  key=lambda p: p.name, reverse=True)
+    for d in dirs:
+        if len(items) >= limit:
+            break
+        cmp_ = _read_json_file(d / "compare.json")
+        if not isinstance(cmp_, dict):
+            continue
+        meta = _read_json_file(d / "meta.json") or {}
+        params = meta.get("params") or cmp_.get("params") or {}
+        by = {r.get("strategy"): r for r in (cmp_.get("rows") or [])
+              if isinstance(r, dict)}
+        act, sta = by.get("actuated") or {}, by.get("static") or {}
+        items.append({
+            "case_id": d.name,
+            "text": meta.get("text") or "",
+            "created_at": meta.get("created_at") or "",
+            "ns_vph": params.get("ns_vph"),
+            "ew_vph": params.get("ew_vph"),
+            "duration_s": params.get("duration_s"),
+            "template": params.get("template"),
+            "event_type": params.get("event_type"),
+            "wait_actuated": act.get("avg_waiting_time_s"),
+            "wait_static": sta.get("avg_waiting_time_s"),
+        })
+    return items
+
+
+def _history_detail(case_id: str) -> dict | None:
+    """取某次历史运行的完整视图 + 现场重建双侧回放包（不重跑 SUMO）。"""
+    if not case_id or any(ch in case_id for ch in ("/", "\\", "..")):
+        return None
+    d = (CHAT_RUNS_DIR / case_id).resolve()
+    if CHAT_RUNS_DIR.resolve() not in d.parents or not d.is_dir():
+        return None
+    view = _read_json_file(d / "view.json")
+    cmp_ = _read_json_file(d / "compare.json")
+    if view is None:
+        if not isinstance(cmp_, dict):
+            return None
+        view = {"params": cmp_.get("params"), "compare": cmp_,
+                "diagnosis": "", "decision": None,
+                "tool_calls": [], "agent_log": []}
+    out = {
+        "ok": True, "case_id": case_id,
+        "params": view.get("params") or (cmp_ or {}).get("params"),
+        "compare": view.get("compare") or cmp_,
+        "diagnosis": view.get("diagnosis") or "",
+        "decision": view.get("decision"),
+        "tool_calls": view.get("tool_calls") or [],
+        "agent_log": view.get("agent_log") or [],
+        "workzone": view.get("workzone"),
+        "net_desc": view.get("net_desc"),
+    }
+    for strategy in ("actuated", "static"):
+        sd = d / strategy
+        if not (sd / "fcd.xml").is_file():
+            continue
+        try:
+            out[f"bundle_{strategy}"] = rp.build_replay_bundle_from_dir(sd, case_id=strategy)
+        except Exception:
+            out[f"bundle_{strategy}"] = None
+    # 施工标注补真实车道几何（与实时链路同一套展示口径；老产物缺字段时静默跳过）
+    if isinstance(out.get("workzone"), dict):
+        try:
+            tmp = {"params": out["params"], "workzone": out["workzone"],
+                   "agent_log": out["agent_log"],
+                   "cases": {"actuated": out.get("bundle_actuated")}}
+            _enrich_live_workzone(tmp)
+            out["workzone"] = tmp.get("workzone")
+            out["event_spec"] = tmp.get("event_spec")
+        except Exception:
+            pass
+    return out
+
+
+# --------------------------------------------------------------------------
 # HTTP handler
 # --------------------------------------------------------------------------
 def build_handler():
@@ -1921,6 +2111,29 @@ def build_handler():
                 self._json({"ok": True, "mode": "chat-studio",
                             "llm": bool(os.environ.get("DASHSCOPE_API_KEY")
                                         or os.environ.get("OPENAI_API_KEY"))})
+                return
+
+            # ---------- 实时进度（对话执行过程可见） ----------
+            if path == "/api/progress":
+                with _PROGRESS_LOCK:
+                    snap = {"running": bool(_PROGRESS.get("running")),
+                            "label": _PROGRESS.get("label") or "",
+                            "steps": list(_PROGRESS.get("steps") or [])}
+                self._json({"ok": True, **snap})
+                return
+
+            # ---------- 历史会话（回看已跑过的对话，不重跑 SUMO） ----------
+            if path == "/api/history":
+                self._json({"ok": True, "items": _history_list()})
+                return
+
+            if path.startswith("/api/history/"):
+                case_id = unquote(path[len("/api/history/"):]).strip("/")
+                detail = _history_detail(case_id)
+                if detail is None:
+                    self._json({"ok": False, "error": "无此历史记录"}, status=404)
+                    return
+                self._json(detail, compact=True)
                 return
 
             if path.startswith("/data/"):
@@ -2078,22 +2291,42 @@ def build_handler():
             if not text:
                 self._json({"ok": False, "error": "缺少 text 字段"}, status=400)
                 return
+            # 多轮上下文（可选）：前端没传时用服务端最近一轮兜底，保证连续对话可用
+            context = payload.get("context")
+            if not isinstance(context, dict):
+                context = None
+            context_source = "none"
+            if context is not None:
+                context_source = "client"
+            else:
+                context = _auto_context(text)
+                if context is not None:
+                    context_source = "server_session"
 
             import chat_sim
+            if not _SIM_LOCK.acquire(blocking=False):
+                self._json({"ok": False, "error": "busy",
+                            "message": "上一个仿真还在跑，稍等几秒再试"}, status=200)
+                return
+            _progress_start()
             try:
-                with _SIM_LOCK:
-                    result = chat_sim.simulate(text)
-                # 展示层补事件参数说明 + 施工标注真实车道几何（不改 chat_sim 逻辑）
-                try:
-                    _enrich_live_workzone(result)
-                except Exception:
-                    pass
-                with _LATEST_LOCK:
-                    globals()["_LATEST"] = result
+                result = chat_sim.simulate(text, context=context, progress=_progress_cb)
+                result["context_source"] = context_source
+                if result.get("kind") != "answer":
+                    # 展示层补事件参数说明 + 施工标注真实车道几何（不改 chat_sim 逻辑）
+                    try:
+                        _enrich_live_workzone(result)
+                    except Exception:
+                        pass
+                    with _LATEST_LOCK:
+                        globals()["_LATEST"] = result
                 self._json(result, compact=True)
             except Exception as exc:
                 self._json({"ok": False,
                             "error": f"{type(exc).__name__}: {exc}"}, status=500)
+            finally:
+                _progress_done()
+                _SIM_LOCK.release()
 
         def log_message(self, fmt: str, *args) -> None:
             print(f"[serve-chat] {fmt % args}")

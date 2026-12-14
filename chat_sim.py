@@ -131,6 +131,8 @@ EDGE_ALIAS: dict[str, dict[str, Any]] = {
     "W2C": {"edge": "left0A0", "side": "西进口", "dx": 1.0, "dy": 0.0},
 }
 
+FLOW_KEYS: tuple[str, ...] = ("flow_north", "flow_south", "flow_east", "flow_west")
+
 PARAM_SCHEMA: dict[str, dict[str, Any]] = {
     "ns_vph": {"type": "number", "min": 0, "max": 4000, "default": 600,
                "desc": "南北向合计流量 veh/h，均分到北/南两个进口"},
@@ -179,8 +181,13 @@ PARSE_SYSTEM_PROMPT = """你是交通仿真参数解析器。把用户的自然�
 严格规则：
 - 只输出 JSON，不要解释、不要 Markdown 代码块、不要 XML、不要任何代码或 SUMO 配置。
 - 你只负责「参数」，所有 SUMO 路网/车流/信号 XML 都由后端 Python 生成，与你无关。
+- 你只做两件事：判断本轮是否沿用上一轮参数（仅当给出「上一轮参数」时），以及从字段定义里选出本轮参数；不承担其他工作。
+- 严禁输出任何工具/skill 名称、调用顺序、执行状态，或「已运行/已保存/已完成」之类的声明；skill 选择与执行由后端固定完成。
+- 严禁编造、补全、推断用户未给出的业务数据或结果数字；用户没提到的字段不输出、由后端取默认值，绝不臆造场景、道路名或数字。
+- 严禁输出 seed、left、right、grid_n 等固定项或派生项；这些由后端强制设定。
 - 数字必须是 JSON 数字（不要字符串、不要带单位）；布尔用 true/false。
-- 用户没提到的字段用默认值；不要臆造场景或道路名。
+- 数值必须落在字段给定范围内，超出会被后端钳制；不得为贴合语义突破范围。
+- 信息不足或前后矛盾时，宁可少输出或不输出该字段，也不要自行猜一个具体数字。
 
 字段定义：
   ns_vph        数字，南北向合计车流 veh/h，范围 0~4000，默认 600（未逐向指定时的回退值）
@@ -228,6 +235,53 @@ PARSE_SYSTEM_PROMPT = """你是交通仿真参数解析器。把用户的自然�
       "event_position":"北第一个进口","event_start_s":100,"event_end_s":400,"cycle_s":60}
 
 只输出 JSON 对象本身。"""
+
+#: 多轮续写时追加在解析 prompt 后的规则（仅当带着上一轮参数才启用）
+PARSE_CONTEXT_SUFFIX = """
+
+【多轮续写模式｜必须遵守】
+- 下面会给出「上一轮参数」。用户这句话通常只改其中几项，也可能只是在提问，或者要重建场景。
+- 先判断这句话属于哪种情况，intent 键必须出现在输出里：
+  1) 只是提问/追问（「为什么」「差在哪」「哪个更好」「瓶颈在哪」「解释一下」），
+     既没给新参数也没要求重跑 -> 只输出 {"intent":"ask"}。
+  2) 要**从头新建 / 换一个场景**（「创建…」「新建…」「来个 3x3 网格」「换成单路口跑 300 秒」），
+     不是在上一轮上改几项 -> 输出 {"intent":"run","new_scene":true, ...本轮明确给出的字段...}。
+     注意：new_scene=true 时后端会丢弃上一轮参数、未给出的字段回默认值，
+     所以只填用户这句话里给出的值，不要把上一轮的值抄进来。
+  3) 在上一轮基础上修改（「把南进口改成 900」「加公交」「周期降到 60」）->
+     输出 {"intent":"run","new_scene":false, ...只输出本轮改动字段...}，未提到的沿用上一轮。
+  4) 只要求重跑、不改参数（「再跑一遍」「重新跑」「再来一次」）->
+     输出 {"intent":"run","new_scene":false}。
+- 判据是语义，不是字面：「换个思路看看」是追问续写；「换一个 3x3 网格」才是新场景。
+- 续写修改时只输出本轮**需要改动**的字段，未提到的字段一律不要输出；不得改写、补全用户没提到的值。
+- 新场景时可以输出全部相关字段（含模板、流量、时长、公交、事件、配时）。
+- 不得输出工具名、执行声明、或对上一轮结果的改写；只需给出 intent / new_scene 与参数。"""
+
+#: 「提问不重跑」的回答 prompt
+ASK_SYSTEM_PROMPT = """你是交通仿真评审助手。用户基于上一轮真实 SUMO 仿真结果追问原因或细节。
+严格规则：
+- 只依据下面给出的指标数字作答，不得编造任何新数字、新场景、新实验。
+- 回答中出现的每个数字都必须能在下面给出的指标里找到；没有出处的数字一律不写。
+- 不得声称重新仿真、重新查询或修改了参数；你只能复述已给结果。
+- 回答控制在 150 字以内：先给结论，再给 1~2 个数字支撑，最后可给一条建议。
+- 只输出纯文本回答，不要标题、不要 Markdown、不要列表符号、不要代码。
+- 如果问的内容上一轮结果里没有，就直说「上一轮结果里没有这项数据」，不要瞎编、不要推测具体值。"""
+
+
+class _Log(list):
+    """list 子类：append 时同步回调，用作实时进度通道（不改变日志内容与结构）。"""
+
+    def __init__(self, cb=None) -> None:
+        super().__init__()
+        self._cb = cb
+
+    def append(self, item) -> None:  # type: ignore[override]
+        super().append(item)
+        if self._cb is not None:
+            try:
+                self._cb(item)
+            except Exception:
+                pass
 
 
 def _strip_think(text: str) -> str:
@@ -306,7 +360,16 @@ def validate_params(raw: dict[str, Any] | None) -> dict[str, Any]:
 
     p: dict[str, Any] = {}
     for key, spec in PARAM_SCHEMA.items():
-        p[key] = _coerce(src.get(key), spec)
+        raw_v = src.get(key)
+        # flow_* 的 -1 是「未指定、回退方向合计」的哨兵，不能被 min=0 钳成 0
+        if key in FLOW_KEYS and raw_v is not None:
+            try:
+                if float(raw_v) < 0:
+                    p[key] = -1
+                    continue
+            except (TypeError, ValueError):
+                pass
+        p[key] = _coerce(raw_v, spec)
     p["ns_vph"] = round(p["ns_vph"], 1)
     p["ew_vph"] = round(p["ew_vph"], 1)
     p["duration_s"] = int(p["duration_s"])
@@ -343,6 +406,13 @@ def validate_params(raw: dict[str, Any] | None) -> dict[str, Any]:
         "西": p["flow_west"] if p["flow_west"] >= 0 else p["ew_vph"] / 2,
     }
     p["direction_flows"] = {k: round(float(v), 1) for k, v in dir_flows.items()}
+    # 落成具体逐向流量：-1 只是「未逐向指定、回退方向合计/2」的内部哨兵，
+    # 不保留在参数与多轮上下文里；否则「南进口 300→900」会被记成「-1→900」。
+    for key, side in zip(FLOW_KEYS, ("北", "南", "东", "西")):
+        p[key] = p["direction_flows"][side]
+    # 方向合计同步为两进口之和，保证「南北 X 东西 Y」口径与真实逐向流量一致
+    p["ns_vph"] = round(p["direction_flows"]["北"] + p["direction_flows"]["南"], 1)
+    p["ew_vph"] = round(p["direction_flows"]["东"] + p["direction_flows"]["西"], 1)
 
     # 占道位置：优先 event_position 语义，回退 event_edge 别名（转中文方向）
     pos = (p.get("event_position") or "").strip()
@@ -361,6 +431,109 @@ def validate_params(raw: dict[str, Any] | None) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
+# 多轮上下文：基底收敛 / 增量合并 / 净改动字段
+# --------------------------------------------------------------------------
+#: 跨轮可沿用、也可被"本轮修改"覆盖的字段（seed/left/right 等固定项不在此列）
+MERGE_KEYS: tuple[str, ...] = (
+    "ns_vph", "ew_vph", "include_bus", "duration_s",
+    "event_type", "event_edge", "event_start_s", "event_end_s",
+    "event_position", "template", "grid_length_m",
+    "flow_north", "flow_south", "flow_east", "flow_west",
+    "cycle_s", "green_split",
+)
+
+
+def _base_from_prev(prev_params: Any) -> dict[str, Any] | None:
+    """把前端回传的上一轮参数收敛成受控基底（只取白名单字段并重新校验）。"""
+    if not isinstance(prev_params, dict) or not prev_params:
+        return None
+    clean = {k: prev_params[k] for k in MERGE_KEYS if k in prev_params}
+    if not clean:
+        return None
+    return validate_params(clean)
+
+
+def _brief_params(params: dict[str, Any] | None) -> dict[str, Any]:
+    """给模型 / 日志看的精简参数（去掉派生字段，避免模型照抄一大坨）。"""
+    if not params:
+        return {}
+    keep = {k: params.get(k) for k in MERGE_KEYS if k in params}
+    if keep.get("event_type") == "none":
+        for k in ("event_start_s", "event_end_s"):
+            keep.pop(k, None)
+    return keep
+
+
+def _normalize_changes(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """只保留白名单内的改动字段，并把设计稿别名归一到内部键名。"""
+    out: dict[str, Any] = {}
+    src = dict(raw or {})
+    for alias, key in PARAM_ALIASES.items():
+        if alias in src and key not in src:
+            src[key] = src.pop(alias)
+    for k in MERGE_KEYS:
+        if k in src and src[k] is not None:
+            out[k] = src[k]
+    return out
+
+
+def _merge_params(base: dict[str, Any] | None,
+                  changes: dict[str, Any]) -> dict[str, Any]:
+    """在基底上覆盖本轮改动，再走一遍白名单校验。"""
+    if not base:
+        return validate_params(changes)
+    merged = {**base, **changes}
+    # 网格场景里逐进口流量(flow_*)会盖过方向合计(ns_vph/ew_vph)。用户说
+    # 「南北改成 2000」而没点名某个进口时，把该轴两进口按均分显式写回，
+    # 否则合计改了却不生效（方向流量仍走旧值）。
+    def _half(v: Any) -> float | None:
+        try:
+            return max(0.0, float(v) / 2.0)
+        except (TypeError, ValueError):
+            return None
+
+    if "ns_vph" in changes and not ({"flow_north", "flow_south"} & set(changes)):
+        h = _half(changes.get("ns_vph"))
+        if h is not None:
+            merged["flow_north"] = merged["flow_south"] = h
+    if "ew_vph" in changes and not ({"flow_east", "flow_west"} & set(changes)):
+        h = _half(changes.get("ew_vph"))
+        if h is not None:
+            merged["flow_east"] = merged["flow_west"] = h
+    # 从「无事件」切到「有事件」且本轮没给时段：回填默认时段（validate 会按时长裁剪）
+    if (base.get("event_type") == "none"
+            and str(changes.get("event_type", "none")).lower() in ("workzone", "congestion")
+            and "event_start_s" not in changes and "event_end_s" not in changes):
+        merged["event_start_s"] = 200
+        merged["event_end_s"] = 400
+    return validate_params(merged)
+
+
+def _changed_fields(base: dict[str, Any] | None,
+                    params: dict[str, Any]) -> list[str]:
+    """本轮相对基底的净改动字段（给前端做「本轮修改」回显，替代确认框）。"""
+    if not base:
+        return []
+    out: list[str] = []
+    event_flipped = base.get("event_type") != params.get("event_type")
+    # 改了某一进口流量时，方向合计是被同步的派生结果，不单独报成"改了字段"
+    flow_changed = {k for k in FLOW_KEYS if base.get(k) != params.get(k)}
+    derived = set()
+    if flow_changed & {"flow_north", "flow_south"}:
+        derived.add("ns_vph")
+    if flow_changed & {"flow_east", "flow_west"}:
+        derived.add("ew_vph")
+    for k in MERGE_KEYS:
+        if base.get(k) == params.get(k) or k in derived:
+            continue
+        # 事件开关翻转时，起止时间归零/补值是连带结果，不单独报成"改了字段"
+        if event_flipped and k in ("event_start_s", "event_end_s"):
+            continue
+        out.append(k)
+    return out
+
+
+# --------------------------------------------------------------------------
 # 千问调用（只做解析与点评）
 # --------------------------------------------------------------------------
 def _client(cfg: dict[str, str]):
@@ -370,23 +543,47 @@ def _client(cfg: dict[str, str]):
                   timeout=60, max_retries=1)
 
 
-def parse_requirement(user_text: str, cfg: dict[str, str], log: list[dict]) -> dict[str, Any]:
-    """Skill 0：千问把自然语言解析成参数 JSON。失败回退到规则默认参数。"""
+def parse_requirement(user_text: str, cfg: dict[str, str], log: list[dict],
+                      base_params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Skill 0：千问把自然语言解析成参数。
+
+    - 无 base_params：与旧版完全一致（全量解析，缺省补默认）。
+    - 有 base_params：进入多轮续写模式，模型只给"本轮改动"或 intent=ask，
+      在上一轮参数上增量合并，未提到的字段沿用。
+    - 模型不可用 / 输出不可解析：退回规则解析；规则解析在多轮场景下同样只覆盖
+      文本里明确提到的字段，绝不把上一轮没提到的项冲回默认值。
+
+    返回 {"intent": "run"|"ask", "params": 合并后参数, "changes": 本轮改动, "mode": ...}
+    """
     started = time.time()
     parsed_raw: dict[str, Any] | None = None
     model_raw = ""
     error = ""
+    mode = "rule_fallback"
+    intent = "run"
+    changes: dict[str, Any] = {}
+
     if not cfg["api_key"]:
         error = "未配置 DASHSCOPE_API_KEY"
     else:
+        # 只要还握着上一轮参数就带完整的多轮指令：是续写、追问还是新建场景，
+        # 全部交给模型按语义判断（new_scene 字段），不做词面硬编码。
+        system_prompt = PARSE_SYSTEM_PROMPT + (PARSE_CONTEXT_SUFFIX if base_params else "")
+        if base_params:
+            user_content = (
+                "【上一轮参数】"
+                + json.dumps(_brief_params(base_params), ensure_ascii=False) + "\n"
+                "【本轮用户输入】" + user_text
+            )
+        else:
+            user_content = user_text
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_content},
+        ]
         try:
             resp = _client(cfg).chat.completions.create(
-                model=cfg["model"],
-                messages=[
-                    {"role": "system", "content": PARSE_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_text},
-                ],
-                temperature=0,
+                model=cfg["model"], messages=messages, temperature=0,
                 response_format={"type": "json_object"},
             )
             model_raw = _strip_think(resp.choices[0].message.content or "")
@@ -399,20 +596,50 @@ def parse_requirement(user_text: str, cfg: dict[str, str], log: list[dict]) -> d
             if "response_format" in error or "Unrecognized" in error:
                 try:
                     resp = _client(cfg).chat.completions.create(
-                        model=cfg["model"],
-                        messages=[
-                            {"role": "system", "content": PARSE_SYSTEM_PROMPT},
-                            {"role": "user", "content": user_text},
-                        ],
-                        temperature=0,
-                    )
+                        model=cfg["model"], messages=messages, temperature=0)
                     model_raw = _strip_think(resp.choices[0].message.content or "")
                     parsed_raw = _extract_json(model_raw)
                     error = "" if parsed_raw else "模型未返回可解析的 JSON"
                 except Exception as exc2:
                     error = f"{type(exc2).__name__}: {str(exc2)[:200]}"
 
-    params = validate_params(parsed_raw)
+    new_scene = False
+    if parsed_raw is not None:
+        mode = "llm"
+        iv = str(parsed_raw.get("intent") or "run").strip().lower()
+        raw_flag = parsed_raw.get("new_scene")
+        wants_new = (raw_flag if isinstance(raw_flag, bool)
+                     else str(raw_flag or "").strip().lower() in {"true", "1", "yes", "是"})
+        if iv == "ask" and base_params is not None:
+            intent = "ask"
+        elif base_params is not None and wants_new:
+            # 模型判定为新场景：丢弃上一轮基底，按本轮给出的字段全量解析（缺省回默认）
+            intent, changes, new_scene = "run", _normalize_changes(parsed_raw), True
+        else:
+            intent, changes = "run", _normalize_changes(parsed_raw)
+
+    # 模型不可用 / 输出不可解析：走规则解析（无 base 时等价于旧版"全默认"）；
+    # 规则兜底也保留一个词面判新场景，否则离线时会拿旧场景硬套新建请求。
+    if mode != "llm":
+        if base_params is not None and _rule_is_new_scene(user_text):
+            new_scene = True
+            base_params = None
+        intent, changes = _rule_parse_command(user_text, base_params)
+
+    if intent == "ask":
+        params = base_params or validate_params({})
+    elif new_scene:
+        params = validate_params(changes)
+    else:
+        params = _merge_params(base_params, changes)
+
+    # 审计：模型若输出了白名单之外的键（工具名、seed、越界字段等）记录在案，
+    # 这些键不会进入执行，但保留痕迹便于验收与排查。
+    dropped: list[str] = []
+    if parsed_raw is not None:
+        allowed = set(MERGE_KEYS) | set(PARAM_ALIASES) | {"intent", "new_scene"}
+        dropped = sorted(str(k) for k in parsed_raw if k not in allowed)
+
     log.append({
         "stage": "llm_parse",
         "model": cfg["model"],
@@ -420,11 +647,114 @@ def parse_requirement(user_text: str, cfg: dict[str, str], log: list[dict]) -> d
         "user_text": user_text,
         "raw_output": model_raw[:1200],
         "parsed_params": params,
-        "mode": "llm" if parsed_raw is not None else "rule_fallback",
+        "intent": intent,
+        "new_scene": bool(new_scene),
+        "changes": ({k: params.get(k) for k in _changed_fields(base_params, params)}
+                    if intent == "run" and base_params else {}),
+        "mode": mode,
+        "dropped_fields": dropped or None,
         "error": error or None,
-        "note": "千问仅输出参数 JSON；未参与任何 SUMO XML 生成",
+        "note": "千问仅输出参数 JSON；未参与任何 SUMO XML 生成"
+                + ("；模型判定为新场景，未沿用上一轮参数" if new_scene
+                   else ("；本轮为上一轮基础上的增量修改" if base_params else "")),
     })
-    return params
+    return {"intent": intent, "params": params, "changes": changes,
+            "mode": mode, "new_scene": new_scene}
+
+
+#: 提问 / 重跑 的规则关键词（无模型降级时用）
+_ASK_WORDS = ("为什么", "为啥", "为何", "解释", "原因", "哪个更", "谁更", "差在哪",
+              "差别", "瓶颈", "什么意思", "怎么看", "怎么理解", "分析一下", "好在哪里")
+_RERUN_WORDS = ("再跑", "重跑", "重新跑", "再来一次", "再试一次", "重来", "再来一遍", "重新来")
+_EDIT_WORDS = re.compile(r"改|调|换|设为|降到|提到|加到|增加|减少|去掉|取消|"
+                         r"加(?:上|入)?(?:一路|一个|默认)?(?:公交|施工|事件)")
+
+#: 仅用于「无模型降级」时的判新场景兜底（有模型时由模型的 new_scene 决定）
+_RULE_NEW_SCENE_RE = re.compile(
+    r"(创建|新建|新场景|重新建|重新来|从头|换个场景|换一个场景|重新开始|再来一局|"
+    r"重新开|重开一局|新开一局|另开一局)")
+_RULE_EDIT_RE = re.compile(r"(把|将|改|调|换|降到|升到|加到|去掉|取消|删掉|关闭)")
+_RULE_SPEC_NS_RE = re.compile(r"(南北|北进口|南进口)")
+_RULE_SPEC_EW_RE = re.compile(r"(东西|东进口|西进口)")
+_RULE_DURATION_RE = re.compile(r"(?:时长|时间|跑)[^\d]{0,4}\d{2,4}")
+
+
+def _rule_is_new_scene(text: str) -> bool:
+    """规则兜底：判断这句话是否在要求"从头新建场景"。
+
+    顺序：显式新建词 > 修改动词 > 成套参数（南北+东西+时长）。
+    """
+    t = (text or "").strip()
+    if _RULE_NEW_SCENE_RE.search(t):
+        return True
+    if _RULE_EDIT_RE.search(t):
+        return False
+    return bool(_RULE_SPEC_NS_RE.search(t) and _RULE_SPEC_EW_RE.search(t)
+                and _RULE_DURATION_RE.search(t))
+
+
+def _rule_parse_command(user_text: str,
+                        base_params: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """无模型 / 模型失败时的规则解析。
+
+    无 base 时与旧版完全一致：返回 ({}, 全默认)；有 base 时只覆盖文本里明确提到
+    的字段，识别不了就按"原参数重跑"，绝不把没提到的项冲回默认值。
+    """
+    text = (user_text or "").strip()
+    if base_params is None:
+        return "run", {}
+    if (any(w in text for w in _ASK_WORDS)
+            and not any(w in text for w in _RERUN_WORDS)
+            and not _EDIT_WORDS.search(text)):
+        return "ask", {}
+
+    changes: dict[str, Any] = {}
+    # 方向合计流量
+    m = re.search(r"(?:南北|ns)[^\d]{0,6}(\d{2,5})", text, re.I)
+    if m:
+        changes["ns_vph"] = m.group(1)
+    m = re.search(r"(?:东西|ew)[^\d]{0,6}(\d{2,5})", text, re.I)
+    if m:
+        changes["ew_vph"] = m.group(1)
+    # 逐进口流量
+    for word, key in (("北", "flow_north"), ("南", "flow_south"),
+                      ("东", "flow_east"), ("西", "flow_west")):
+        m = re.search(rf"{word}侧?进口[^\d]{{0,4}}(\d{{2,5}})", text)
+        if m:
+            changes[key] = m.group(1)
+    # 配时（仅动态网格生效，但参数照记）
+    m = re.search(r"(?:信号)?周期[^\d]{0,4}(\d{1,3})", text)
+    if m:
+        changes["cycle_s"] = m.group(1)
+    m = re.search(r"绿信比[^\d]{0,4}(0?\.\d+)", text)
+    if m:
+        changes["green_split"] = m.group(1)
+    # 仿真时长
+    m = re.search(r"(?:时长|时间|跑)[^\d]{0,4}(\d{2,4})", text)
+    if m:
+        changes["duration_s"] = m.group(1)
+    # 公交开关
+    if re.search(r"(?:去掉|取消|关了?|不要|不加)(?:默认)?公交", text):
+        changes["include_bus"] = False
+    elif "公交" in text:
+        changes["include_bus"] = True
+    # 道路事件
+    if re.search(r"(?:去掉|取消|移除|清除)(?:掉)?(?:施工|占道|事件|拥堵)", text):
+        changes["event_type"] = "none"
+    else:
+        m = (re.search(r"(北|南|东|西)侧?进口?[^，。；]{0,12}(?:占道|施工|围挡|封路|拥堵|缓行)", text)
+             or re.search(r"(北|南|东|西)侧?进口[^，。；]{0,6}(?:占道|施工|围挡)", text))
+        if m:
+            side = m.group(1)
+            changes["event_type"] = "workzone"
+            changes["event_edge"] = {"北": "N2C", "南": "S2C",
+                                     "东": "E2C", "西": "W2C"}[side]
+            changes["event_position"] = f"{side}第一个进口"
+    m = re.search(r"(\d{2,4})\s*秒?\s*(?:到|~|～|-|—|至)\s*(\d{2,4})\s*秒", text)
+    if m and (changes.get("event_type") or base_params.get("event_type")) in ("workzone", "congestion"):
+        changes["event_start_s"] = m.group(1)
+        changes["event_end_s"] = m.group(2)
+    return "run", changes
 
 
 def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
@@ -463,6 +793,8 @@ def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
         + decision_line
         + "请写一段约 100 字（80~130 字）的中文诊断点评：指出哪种策略更优、"
         "给出 1~2 个关键数字支撑、说明施工/公交的影响、给一条可操作建议。"
+        "只能引用上面给出的数字，不得编造新数字、新场景或未执行的实验；"
+        "不得声称重新运行或修改过参数；数据不支持某项判断时就不写该项。"
         "只输出点评正文，不要标题、不要 XML、不要代码、不要 Markdown 符号。"
     )
     started = time.time()
@@ -506,6 +838,74 @@ def diagnose(params: dict[str, Any], rows: list[dict], cfg: dict[str, str],
     return text
 
 
+def _row_line(row: dict[str, Any]) -> str:
+    name = "感应控制" if row.get("strategy") == "actuated" else "固定配时"
+    return (f"{name}：平均速度 {row.get('mean_speed_ms')} m/s，"
+            f"平均等待 {row.get('avg_waiting_time_s')} s，"
+            f"平均行程 {row.get('avg_travel_time_s')} s，"
+            f"完成车辆 {row.get('vehicles_completed')} 辆，"
+            f"平均排队 {row.get('avg_queue_veh')} 辆")
+
+
+def answer_followup(user_text: str, prev_params: dict[str, Any] | None,
+                    prev_rows: list[dict[str, Any]], prev_diagnosis: str,
+                    cfg: dict[str, str], log: list[dict]) -> str:
+    """「提问不重跑」：只基于上一轮真实指标作答；无模型时退回规则模板。"""
+    started = time.time()
+    if not prev_rows:
+        return ("目前还没有上一轮的仿真结果可以作为依据。先描述一个场景"
+                "（例如「南北 600 东西 400 跑 600 秒」）跑一次，再追问原因，"
+                "我就能基于实测指标回答。")
+    lines = "\n".join(f"- {_row_line(r)}" for r in prev_rows)
+    prompt = (
+        f"【上一轮实验条件】{json.dumps(_brief_params(prev_params), ensure_ascii=False)}\n"
+        f"【上一轮真实指标】\n{lines}\n"
+        + (f"【上一轮诊断点评】{prev_diagnosis}\n" if prev_diagnosis else "")
+        + f"【用户追问】{user_text}\n请基于以上数字回答。"
+    )
+    text = ""
+    error = ""
+    if not cfg["api_key"]:
+        error = "未配置 DASHSCOPE_API_KEY"
+    else:
+        try:
+            resp = _client(cfg).chat.completions.create(
+                model=cfg["model"],
+                messages=[{"role": "system", "content": ASK_SYSTEM_PROMPT},
+                          {"role": "user", "content": prompt}],
+                temperature=0.2, max_tokens=320,
+            )
+            text = _strip_think(resp.choices[0].message.content or "").strip()
+            text = re.sub(r"[#*`>]", "", text).strip()
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {str(exc)[:200]}"
+
+    if not text:
+        a = prev_rows[0]
+        b = prev_rows[1] if len(prev_rows) > 1 else a
+        a_name = "感应控制" if a.get("strategy") == "actuated" else "固定配时"
+        b_name = "感应控制" if b.get("strategy") == "actuated" else "固定配时"
+        text = (f"按上一轮实测（未重跑仿真）：{a_name}平均等待 "
+                f"{a.get('avg_waiting_time_s')} s、平均速度 {a.get('mean_speed_ms')} m/s、"
+                f"完成 {a.get('vehicles_completed')} 辆；{b_name}对应为 "
+                f"{b.get('avg_waiting_time_s')} s、{b.get('mean_speed_ms')} m/s、"
+                f"{b.get('vehicles_completed')} 辆。两者同车流、同种子 42，"
+                f"差异只来自信号控制策略。")
+        error = error or "模型无有效输出，已用规则模板"
+    if len(text) > 180:
+        text = text[:177] + "…"
+    log.append({
+        "stage": "llm_answer",
+        "model": cfg["model"],
+        "elapsed_s": round(time.time() - started, 2),
+        "mode": "llm" if not error else "rule_fallback",
+        "text": text,
+        "error": error or None,
+        "note": "提问不重跑：仅基于上一轮真实指标作答，未触发 SUMO",
+    })
+    return text
+
+
 # --------------------------------------------------------------------------
 # 四个受控 SUMO Skill
 # --------------------------------------------------------------------------
@@ -544,6 +944,8 @@ def skill_set_demand(params: dict[str, Any], pairs: list[tuple[str, str]],
             side = side_of.get(src, "")
             total = params["ns_vph"] if side in {"北", "南"} else params["ew_vph"]
             per = total / 2.0  # 预设单路口：同一方向两个进口均分
+        if per <= 0:
+            continue  # 该进口无车流：不写 flow，避免 duarouter 报无效 repetition rate
         lines.append(
             f'    <flow id="f{idx}_{src}_{dst}" type="car" begin="0" '
             f'end="{duration}" vehsPerHour="{per:g}" from="{src}" to="{dst}" '
@@ -966,17 +1368,155 @@ def build_tool_calls(params: dict, cases: dict, sumo_wall_s: float,
     return calls
 
 
-def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
-    """主入口：解析 -> 选路网 -> 4 Skill -> 双策略真跑 -> 一次性完整结果。"""
+def _load_prev_view(case_id: str) -> dict[str, Any] | None:
+    """读上一轮落盘结果（供「提问不重跑」取真实指标）；老产物只有 compare.json 也兼容。"""
+    cid = (case_id or "").strip()
+    if not cid or any(ch in cid for ch in ("/", "\\")) or ".." in cid:
+        return None
+    d = ROOT / "runs" / "chat_sim" / cid
+    for name in ("view.json", "compare.json"):
+        f = d / name
+        if not f.is_file():
+            continue
+        try:
+            obj = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        if name == "compare.json":
+            obj = {"params": obj.get("params"), "compare": obj}
+        return obj
+    return None
+
+
+def build_suggestions(params: dict[str, Any],
+                      rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """根据本轮结果给最多 4 条「一键续跑」建议（纯规则、不调模型）。
+
+    每条 {label, text, patch}：前端把 patch 直接回传即可确定性重跑，
+    text 是给人看的一句话（用户照着重新输入也能复现同一组参数）。
+    """
+    out: list[dict[str, Any]] = []
+    dur = int(params.get("duration_s") or 600)
+    ns = float(params.get("ns_vph") or 0)
+    ew = float(params.get("ew_vph") or 0)
+
+    def add(label: str, text: str, patch: dict[str, Any]) -> None:
+        if len(out) >= 4 or any(s["patch"] == patch for s in out):
+            return
+        try:
+            cand = validate_params({**params, **patch})
+        except Exception:
+            return
+        if all(cand.get(k) == params.get(k) for k in MERGE_KEYS):
+            return  # patch 没带来任何净变化，不推荐
+        out.append({"label": label, "text": text, "patch": patch})
+
+    # 1) 流量还没到 900：在较大的那个方向上继续加压，看会不会接近 / 越过饱和
+    if ns >= ew and ns < 900:
+        add("试 900 辆/小时 看会不会饱和",
+            f"南北 900 东西 {ew:g} 跑 {dur} 秒", {"ns_vph": 900})
+    elif ew < 900:
+        add("试 900 辆/小时 看会不会饱和",
+            f"南北 {ns:g} 东西 900 跑 {dur} 秒", {"ew_vph": 900})
+
+    # 2) 周期 / 绿信比只对动态网格生效：预设单路口改它不生效，不瞎推荐
+    if str(params.get("template") or "").startswith("grid_"):
+        if int(params.get("cycle_s") or 90) != 60:
+            add("信号周期降到 60 秒", "信号周期改成 60 秒再跑", {"cycle_s": 60})
+
+    # 3) 事件：无事件 → 加一个北进口占道；有事件 → 去掉事件跑基准
+    if params.get("event_type") == "none":
+        t0 = max(10, dur // 6)
+        t1 = min(dur - 10, t0 + max(60, dur // 2))
+        add("北进口加占道施工", f"北进口 {t0}~{t1} 秒占道施工再跑",
+            {"event_type": "workzone", "event_edge": "N2C",
+             "event_position": "北第一个进口",
+             "event_start_s": t0, "event_end_s": t1})
+    else:
+        add("去掉事件跑无事件基准", "去掉施工事件再跑", {"event_type": "none"})
+
+    # 4) 公交
+    if not params.get("include_bus"):
+        add("加一路默认公交", "加默认公交再跑", {"include_bus": True})
+    return out[:4]
+
+
+def simulate(user_text: str, out_root: Path | None = None,
+             context: dict[str, Any] | None = None,
+             progress=None) -> dict[str, Any]:
+    """主入口：解析（含多轮续写 / 意图路由）-> 选路网 -> 4 Skill -> 双策略真跑 -> 完整结果。
+
+    context 可选：{"prev_params": 上一轮 params, "prev_case_id": 上一轮 case_id,
+                   "patch": 结构化改动（建议按钮用，命中则不调模型）}
+    progress 可选：回调函数，每落一条阶段日志同步触发（serve_chat 用作实时进度）。
+    返回 kind="run"（跑完 SUMO，带 cases/compare/suggestions）或
+    kind="answer"（追问，不跑 SUMO，带 answer）。
+    """
     started = time.time()
     cfg = load_llm_config()
-    log: list[dict[str, Any]] = []
+    log: list[dict[str, Any]] = _Log(progress)
+    ctx = context if isinstance(context, dict) else {}
+    base_params = _base_from_prev(ctx.get("prev_params"))
+    prev_case_id = str(ctx.get("prev_case_id") or "").strip()
+    patch = ctx.get("patch") if isinstance(ctx.get("patch"), dict) else None
 
-    params = parse_requirement(user_text, cfg, log)
+    intent = "run"
+    new_scene = False
+    params: dict[str, Any]
+    if patch:
+        # 建议按钮 / 结构化修改：不调模型，直接在上一轮参数上覆盖（确定性路径）
+        changes = _normalize_changes(patch)
+        params = _merge_params(base_params, changes)
+        log.append({"stage": "param_patch", "mode": "patch",
+                    "base_case_id": prev_case_id or None,
+                    "changes": {k: params.get(k)
+                                for k in _changed_fields(base_params, params)},
+                    "note": "结构化修改：不调用模型，直接在上一轮参数上覆盖"})
+    else:
+        parsed = parse_requirement(user_text, cfg, log, base_params=base_params)
+        intent, params = parsed["intent"], parsed["params"]
+        new_scene = bool(parsed.get("new_scene"))
+        if new_scene:
+            # 模型判定为新场景：不沿用上一轮，改动回显与 lineage 都归零
+            base_params = None
+            prev_case_id = ""
+        if log and isinstance(log[-1], dict):
+            log[-1]["context_case_id"] = prev_case_id or None
+
+    # 提问不重跑：只基于上一轮真实结果作答，不建目录、不启动 SUMO
+    if intent == "ask":
+        prev = _load_prev_view(prev_case_id) or {}
+        prev_rows = ((prev.get("compare") or {}).get("rows") or [])
+        answer = answer_followup(user_text, params, prev_rows,
+                                 prev.get("diagnosis") or "", cfg, log)
+        log.append({"stage": "done", "elapsed_s": round(time.time() - started, 2),
+                    "out_dir": None, "note": "提问路由：未启动 SUMO"})
+        return {
+            "ok": True,
+            "kind": "answer",
+            "case_id": prev_case_id or None,
+            "params": params,
+            "answer": answer,
+            "agent_log": log,
+            "elapsed_s": round(time.time() - started, 2),
+        }
+
+    changed_fields = _changed_fields(base_params, params)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
     base = (out_root or (ROOT / "runs" / "chat_sim")) / stamp
     base.mkdir(parents=True, exist_ok=True)
+    try:
+        (base / "meta.json").write_text(json.dumps({
+            "case_id": stamp, "text": user_text,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "params": params, "context_case_id": prev_case_id or None,
+            "changed_fields": changed_fields,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
     sumo, duarouter, sumo_home = find_sumo_tools()
     netgenerate = Path(sumo_home) / "bin" / "netgenerate.exe"
@@ -1075,8 +1615,22 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
     log.append({"stage": "done", "elapsed_s": round(time.time() - started, 2),
                 "out_dir": str(base.relative_to(ROOT)).replace("\\", "/")})
 
+    elapsed = round(time.time() - started, 2)
+    # 落一份"不含轨迹"的轻量视图：历史回看时直接读它 + 现建回放包（不重跑 SUMO）
+    try:
+        (base / "view.json").write_text(json.dumps({
+            "case_id": stamp, "text": user_text, "params": params,
+            "scene_id": scene_id, "net_desc": net_desc, "compare": compare,
+            "workzone": marker, "diagnosis": diagnosis, "tool_calls": tool_calls,
+            "decision": decision, "agent_log": log,
+            "changed_fields": changed_fields, "elapsed_s": elapsed,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
     return {
         "ok": True,
+        "kind": "run",
         "case_id": stamp,
         "params": params,
         "scene_id": scene_id,
@@ -1088,7 +1642,10 @@ def simulate(user_text: str, out_root: Path | None = None) -> dict[str, Any]:
         "tool_calls": tool_calls,
         "decision": decision,
         "agent_log": log,
-        "elapsed_s": round(time.time() - started, 2),
+        "changed_fields": changed_fields,
+        "new_scene": new_scene,
+        "suggestions": build_suggestions(params, rows),
+        "elapsed_s": elapsed,
     }
 
 
