@@ -228,6 +228,17 @@ def render_index() -> str:
   .msg.user .bubble { background:var(--green); color:#fff; }
   .msg.user .who { text-align:right; }
   .msg.bot .bubble b { color:var(--green-d); }
+  /* ---------- 连续对话：改动回显 / 过程步骤 / 一键建议 ---------- */
+  .msg .change-note { font-size:11px; color:var(--sub); background:#e8f3ee;
+      border:1px solid #d5e9e0; border-radius:6px; padding:5px 8px;
+      margin:0 0 8px; white-space:normal; line-height:1.5; }
+  .msg .step-note { font-size:11px; color:var(--warn); margin-top:8px;
+      white-space:normal; }
+  .sugg-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .sugg-chip { font:inherit; font-size:11px; padding:5px 9px; cursor:pointer;
+      background:#fff; color:var(--green-d); border:1px solid var(--green);
+      border-radius:999px; transition:background .15s, box-shadow .15s; }
+  .sugg-chip:hover { background:#eef7f3; box-shadow:0 2px 8px #146b6018; }
   /* ---------- 可折叠预设面板：默认收起，从输入框上方向上展开 ---------- */
   /* 面板位于 textarea 上方，max-height 0 -> N 时向上撑开，配合 translateY 做 slide-up */
   .preset-panel { max-height:0; opacity:0; overflow:hidden; transform:translateY(10px);
@@ -289,6 +300,25 @@ def render_index() -> str:
       white-space:pre-wrap; word-break:break-all; color:#40565a; }
   .trace-body .tag { display:inline-block; font-size:10px; padding:1px 6px; border-radius:4px;
       background:#e6f0ec; color:var(--green-d); margin-right:6px; }
+  /* ---------- 历史会话侧栏（P1）：接口未上线时整块隐藏 ---------- */
+  details.history-panel { border-top:1px solid var(--border); background:#fafcfb; }
+  details.history-panel[hidden] { display:none; }
+  details.history-panel summary { cursor:pointer; padding:11px 20px; font-size:12px;
+      font-weight:600; color:var(--green-d); list-style:none; user-select:none; }
+  details.history-panel summary::-webkit-details-marker { display:none; }
+  details.history-panel summary::before { content:"▸"; display:inline-block; margin-right:7px;
+      transition:transform .15s; }
+  details.history-panel[open] summary::before { transform:rotate(90deg); }
+  .history-list { max-height:230px; overflow:auto; padding:0 20px 14px; }
+  .history-item { display:block; width:100%; text-align:left; cursor:pointer; margin-bottom:7px;
+      padding:8px 10px; background:#fff; border:1px solid var(--border); border-radius:7px;
+      font:inherit; transition:border-color .15s, background .15s; }
+  .history-item:hover { border-color:var(--green); background:#f4faf7; }
+  .history-item .hi-top { display:flex; justify-content:space-between; gap:8px; font-size:11px;
+      color:var(--sub); }
+  .history-item .hi-text { display:block; font-size:12px; color:var(--ink); margin:3px 0;
+      line-height:1.5; }
+  .history-item .hi-wait { font-size:11px; color:var(--green-d); }
   /* ---------- 右：双地图与指标对比舞台 ---------- */
   .stage { overflow-y:auto; padding:16px 22px 26px; min-height:0; }
   .playbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; background:#fff;
@@ -300,9 +330,22 @@ def render_index() -> str:
   .speed { display:flex; align-items:center; gap:5px; margin-left:auto; }
   .speed > span { font-size:12px; color:var(--sub); margin-right:3px; }
   .speed button.active { background:var(--green); border-color:var(--green); color:#fff; }
-  .maps { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .maps { display:grid; grid-template-columns:1fr 1fr; gap:14px; position:relative; }
   .map-card { background:#fff; border:1px solid var(--border); border-radius:9px;
               overflow:hidden; box-shadow:0 6px 20px #203c3010; }
+  /* 单图模式：右卡用绝对定位移出视口、但保留原宽度与 iframe 尺寸，
+     避免 display:none 让内部 canvas 的 ResizeObserver 钉死尺寸（切回会空白）。 */
+  body.single-map .maps { grid-template-columns:1fr; }
+  body.single-map .map-card.side-static {
+      position:absolute; left:-10000px; top:0;
+      width:calc((100% - 14px) / 2); visibility:hidden; pointer-events:none; }
+  /* 单图模式只有一张画布，不再区分左路/右路 */
+  body.single-map .map-card:not(.side-static) h2 span { display:none; }
+  .compare-toggle { display:inline-flex; align-items:center; gap:6px; font-size:12px;
+      color:var(--ink); cursor:pointer; user-select:none; padding:4px 9px;
+      border:1px solid #c7d6d4; border-radius:5px; background:#fff; }
+  .compare-toggle:hover { background:#edf5f2; }
+  .compare-toggle input { accent-color:var(--green); cursor:pointer; margin:0; }
   .map-card h2 { font-size:13px; margin:0; padding:9px 14px; border-bottom:1px solid var(--border);
                  display:flex; align-items:baseline; gap:8px; }
   .map-card h2 span { color:var(--sub); font-weight:400; font-size:11px; }
@@ -500,7 +543,6 @@ def render_index() -> str:
   <section class="chat">
     <div class="chat-head">
       <h2><span class="dot"></span>AI 场景建模对话舱</h2>
-      <p class="mode-hint">用自然语言描述流量、公交与施工事件；千问只解析参数，SUMO 配置由后端受控生成。</p>
       <p class="mode-note">历史 case 回放：左侧为当时真实输入的 prompt 原文与参数摘要，右侧双地图播放已存轨迹，不重跑 SUMO。</p>
     </div>
     <div class="case-list" id="caseList">
@@ -511,7 +553,7 @@ def render_index() -> str:
       <div class="msg bot">
         <div class="who">场景助手</div>
         <div class="bubble">你好。告诉我实验条件即可，例如「南北 800、东西 500，跑 10 分钟，加一路公交，北进口 150~300 秒占道施工」。
-我会用固定随机种子 42 分别跑 <b>感应控制</b> 与 <b>固定配时</b>，右侧双地图立即同步播放新轨迹并给出指标对比。</div>
+我会用固定随机种子 42 分别跑 <b>感应控制</b> 与 <b>固定配时</b>，首页先看感应控制轨迹；想对比双策略时，勾选回放控制里的「对比固定配时」即可展开右图。</div>
       </div>
     </div>
     <div class="composer" id="composer">
@@ -559,12 +601,19 @@ def render_index() -> str:
       <summary>Agent 调用参数与 SUMO 执行日志</summary>
       <div class="trace-body"><pre id="traceBody">尚未执行仿真。</pre></div>
     </details>
+    <!-- 历史会话（P1）：GET /api/history 未上线时整块隐藏，不挡主流程 -->
+    <details class="history-panel" id="historyPanel" hidden>
+      <summary>历史会话 · 点击回放任意一轮（不重跑 SUMO）</summary>
+      <div class="history-list" id="historyList"></div>
+    </details>
   </section>
 
   <!-- ============ 右 65%：双地图与指标对比舞台 ============ -->
   <section class="stage">
     <div class="playbar">
       <span class="playbar-label">回放控制</span>
+      <label class="compare-toggle" title="默认只看感应控制；勾上后并列显示固定配时做双策略对比">
+        <input type="checkbox" id="compareToggle" onchange="toggleCompare(this.checked)">对比固定配时</label>
       <button onclick="ctl('action=pause')">暂停</button>
       <button onclick="ctl('action=resume')">继续</button>
       <button onclick="ctl('action=seek&amp;t=0')">从头播放</button>
@@ -580,9 +629,9 @@ def render_index() -> str:
 
     <div class="maps">
       <article class="map-card"><h2><b id="leftTitle">感应控制</b> <span id="leftTitleCode">actuated · 左路</span></h2>
-        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261206c"></iframe></article>
-      <article class="map-card"><h2><b id="rightTitle">固定配时</b> <span id="rightTitleCode">static · 右路</span></h2>
-        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261206c"></iframe></article>
+        <iframe id="leftFrame" src="/map/index.html?api=/left&amp;view=map&amp;v=20261214a"></iframe></article>
+      <article class="map-card side-static"><h2><b id="rightTitle">固定配时</b> <span id="rightTitleCode">static · 右路</span></h2>
+        <iframe id="rightFrame" src="/map/index.html?api=/right&amp;view=map&amp;v=20261214a"></iframe></article>
     </div>
     <div class="legend">
       <span><i class="car"></i>车辆</span>
@@ -682,6 +731,18 @@ function fitDemoMaps(force) {
     // 幂等：目标高度与当前一致时不写入，避免无谓的高度变化触发 iframe 内
     // ResizeObserver 回环（前端 canvas 尺寸由 RO 驱动，反复改高会闪动）
     if (f.style.height !== target) f.style.height = target;
+    // 关键修复：地图前端把量到的尺寸写进 canvas.style.width/height，而它的
+    // ResizeObserver 观察的正是 canvas 自己——容器变宽后，这个内联尺寸会把
+    // canvas 钉死在旧宽度，RO 永远读不到新值（表现为路网只占卡片左上角一块、
+    // 右侧和下方留白）。清掉内联尺寸让 CSS 的 width/height:100% 生效，
+    // iframe 内的 RO 随即量到容器新尺寸并重建画布。
+    try {
+      const d = f.contentDocument;
+      const c = d && d.querySelector("canvas.traffic-canvas");
+      if (c && (c.style.width || c.style.height)) {
+        c.style.width = ""; c.style.height = "";
+      }
+    } catch (e) { /* 尚未加载或跨域：忽略 */ }
   });
 }
 function initMapSizing() {
@@ -690,6 +751,12 @@ function initMapSizing() {
   if (typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(function() { fitDemoMaps(); });
     document.querySelectorAll(".maps .map-card").forEach(function(c) { ro.observe(c); });
+    // 容器本身宽度变化（单图/双图切换、预览面板缩放）也要重算画布高度，
+    // 否则 iframe 会被钉在旧高度，地图只画半块。
+    const mapsEl = document.querySelector(".maps");
+    if (mapsEl) new ResizeObserver(function() {
+      requestAnimationFrame(() => fitDemoMaps(true));
+    }).observe(mapsEl);
   }
   window.addEventListener("resize", function() { syncHeaderHeight(); fitDemoMaps(); });
   // iframe 加载完成后可读取真实 playback-bar 高度，再校准一次
@@ -778,8 +845,52 @@ function addMsg(who, html) {
                 "<div class='bubble'>" + html + "</div>";
   box.appendChild(d);
   box.scrollTop = box.scrollHeight;
+  return d;   // 过程可见：拿到这条"生成中"气泡，便于原地滚动更新步骤
 }
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+// ---------- 连续对话：上下文 / 改动回显 / 建议 chips ----------
+// LAST 仅在 kind=run 成功后更新；kind=answer 不碰它，追问不会冲掉上一轮参数。
+let LAST = null;            // {params, case_id}
+let LAST_SUGGESTIONS = [];  // 当前结果气泡的建议，chip 点击时按索引取 patch
+const FIELD_CN = {
+  ns_vph: ["南北流量", " veh/h"], ew_vph: ["东西流量", " veh/h"],
+  duration_s: ["时长", " 秒"], cycle_s: ["周期", " 秒"],
+  green_split: ["绿信比", ""], include_bus: ["公交", ""],
+  event_type: ["事件类型", ""], event_edge: ["施工进口", ""],
+  event_position: ["施工位置", ""], event_start_s: ["施工开始", " s"],
+  event_end_s: ["施工结束", " s"],
+};
+const DEFAULT_NOTE = "未提及项按默认值：南北 600 · 东西 600 · 600 秒";
+function fmtField(k, v) {
+  if (v === null || v === undefined) return "—";
+  if (k === "include_bus") return v ? "开" : "关";
+  if (k === "green_split") return Number(v).toFixed(2);
+  return String(v);
+}
+function renderChangeNote(data, wasFirst) {
+  if (wasFirst) return '<div class="change-note">' + DEFAULT_NOTE + "</div>";
+  // 老后端还没有 changed_fields 时保持原样，零回归
+  const changed = Array.isArray(data.changed_fields) ? data.changed_fields : null;
+  if (!changed) return "";
+  if (!changed.length) return '<div class="change-note">沿用上一轮全部参数</div>';
+  const prev = (LAST && LAST.params) || {};
+  const cur = data.params || {};
+  const parts = changed.map(k => {
+    const meta = FIELD_CN[k] || [k.indexOf("event_") === 0 ? "施工事件" : k, ""];
+    return meta[0] + " " + fmtField(k, prev[k]) + "→" + fmtField(k, cur[k]) + meta[1];
+  });
+  return '<div class="change-note">本轮修改：' + esc(parts.join("；")) + "</div>";
+}
+function renderSuggestions(data) {
+  const list = Array.isArray(data.suggestions) ? data.suggestions : [];
+  LAST_SUGGESTIONS = list;
+  if (!list.length) return "";
+  return '<div class="sugg-chips">' + list.map((s, i) =>
+    '<button type="button" class="sugg-chip" data-si="' + i + '" title="' +
+    esc(s.text || s.label || "") + '">' + esc(s.label || s.text || "") + "</button>"
+  ).join("") + "</div>";
+}
 function fmtArg(v) {
   if (typeof v === "string") return '"' + v + '"';
   if (Array.isArray(v)) return "[" + v.map(fmtArg).join(",") + "]";
@@ -803,7 +914,10 @@ function renderEventSpec(spec) {
   h += '</div>';
   return h;
 }
-function renderDecision(data, headText) {
+function renderDecision(data, extra) {
+  // extra: {note, suggestions}。字符串形式按旧 headText 兼容。
+  const meta = (extra && typeof extra === "object") ? extra : {};
+  const headText = typeof extra === "string" ? extra : "";
   let tools = "";
   (data.tool_calls || []).forEach(c => {
     if (c.tool === "sumo") {
@@ -820,10 +934,12 @@ function renderDecision(data, headText) {
   const hl = esc(raw).replace(
     /(\d+(?:\.\d+)?\s*(?:%|辆|秒|m\/s|veh\/h))/g, "<b>$1</b>");
   const head = headText || "已解析场景与事件参数，调用本地 SUMO 规则模型执行同种子双策略仿真";
-  return '<div class="dhead">' + esc(head) + '</div>' +
+  return (meta.note || "") +
+         '<div class="dhead">' + esc(head) + '</div>' +
          '<div class="tools">' + tools + "</div>" +
          renderEventSpec(data.event_spec) +
-         '<div class="concl"><span class="ic">◆</span><div>AI 推演结论：' + hl + "</div></div>";
+         '<div class="concl"><span class="ic">◆</span><div>AI 推演结论：' + hl + "</div></div>" +
+         (meta.suggestions || "");
 }
 function renderLog(res) {
   let out = "【Agent 调用参数】\n" + JSON.stringify(res.params, null, 2) + "\n\n【SUMO 执行日志】\n";
@@ -925,6 +1041,95 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && document.body.classList.contains("series-open")) closeSeries();
 });
 
+// ---------- 双地图对比开关：默认单图只看感应控制 ----------
+// 右卡只是移出视口、尺寸不变，iframe 画布不会因宽度归零被钉死。
+let COMPARE_ON = false;
+function toggleCompare(on) {
+  COMPARE_ON = Boolean(on);
+  document.body.classList.toggle("single-map", !COMPARE_ON);
+  const cb = document.getElementById("compareToggle");
+  if (cb) cb.checked = COMPARE_ON;
+  // 布局类切换后必须等浏览器完成重排再量宽度：同一帧内 getBoundingClientRect
+  // 仍是旧宽度，会把画布高度算小（表现为地图只占卡片左上角一块、下方大片空白）。
+  syncHeaderHeight();
+  requestAnimationFrame(() => requestAnimationFrame(() => fitDemoMaps(true)));
+  if (!COMPARE_ON) setStatus("单图模式 · 仅感应控制回放（勾选「对比固定配时」看双策略）", "");
+}
+
+// ---------- 历史会话（P1）：后端 /api/history 未上线时静默隐藏 ----------
+let HISTORY_ROWS = [];
+function renderHistoryList() {
+  const box = document.getElementById("historyList");
+  if (!box) return;
+  if (!HISTORY_ROWS.length) { box.innerHTML = '<div class="hi-wait">暂无历史会话</div>'; return; }
+  box.innerHTML = HISTORY_ROWS.map(r =>
+    '<button class="history-item" onclick="loadHistoryRun(\'' + esc(r.case_id) + '\')">' +
+      '<span class="hi-top"><span>' + esc((r.created_at || "").slice(0, 16)) + '</span>' +
+      '<span>' + esc((r.ns_vph ?? "—") + " / " + (r.ew_vph ?? "—") + " veh/h") + '</span></span>' +
+      '<span class="hi-text">' + esc(r.text || "") + '</span>' +
+      '<span class="hi-wait">感应等待 ' + esc(r.wait_actuated ?? "—") +
+      ' s ｜ 固定等待 ' + esc(r.wait_static ?? "—") + ' s</span>' +
+    '</button>').join("");
+}
+async function loadHistoryIndex() {
+  const panel = document.getElementById("historyPanel");
+  try {
+    const res = await fetch(withSC("/api/history"), {cache:"no-store"});
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const rows = await res.json();
+    if (!Array.isArray(rows) || !rows.length) throw new Error("empty");
+    HISTORY_ROWS = rows.slice(0, 30);
+    renderHistoryList();
+    if (panel) panel.hidden = false;
+  } catch (e) {
+    // 接口未上线：整块隐藏，绝不挡住主流程
+    if (panel) panel.hidden = true;
+  }
+}
+async function loadHistoryRun(caseId) {
+  setMode("live");              // 用主工作台承载回放，不跳网址
+  toggleCompare(true);          // 历史会话是双策略对比，强制双图
+  setStatus("历史会话回放载入中 · " + caseId, "busy");
+  try {
+    const res = await fetch(withSC("/api/history/" + encodeURIComponent(caseId)),
+                            {cache:"no-store"});
+    const d = await res.json();
+    if (!res.ok || d.ok === false || !d.bundle_actuated || !d.bundle_static)
+      throw new Error(d.error || "回放数据缺失");
+    const l = document.getElementById("leftFrame");
+    const r = document.getElementById("rightFrame");
+    l.contentWindow.postMessage({source:"skybound-host", action:"loadBundle",
+        bundle:d.bundle_actuated, workzone:d.bundle_actuated.workzone || null}, "*");
+    r.contentWindow.postMessage({source:"skybound-host", action:"loadBundle",
+        bundle:d.bundle_static, workzone:d.bundle_static.workzone || null}, "*");
+    resetMapTitles();
+    setSignalLegend(true);
+    if (d.compare) renderCompare(d.compare);
+    if (d.diagnosis) document.getElementById("diagnosis").textContent = d.diagnosis;
+    const meta = HISTORY_ROWS.find(x => x.case_id === caseId) || {};
+    const decData = {
+      decision: d.decision || {}, diagnosis: d.diagnosis || "",
+      params: d.params || {}, agent_log: d.agent_log || [],
+      tool_calls: d.decision && d.decision.tool_calls || [],
+    };
+    const box = document.getElementById("messages");
+    box.innerHTML =
+      '<div class="msg user"><div class="who">我 · 历史会话</div><div class="bubble">' +
+        esc(meta.text || caseId) + '</div></div>' +
+      '<div class="msg bot"><div class="who">场景助手 · 已回放（未重跑 SUMO）</div>' +
+        '<div class="bubble decision">' + renderDecision(decData, {
+          note: '<div class="change-note">历史会话回放 · 双地图为当时真实轨迹，未重新运行 SUMO</div>',
+        }) + '</div></div>';
+    box.scrollTop = box.scrollHeight;
+    document.getElementById("traceBody").textContent =
+      "【历史会话参数】\n" + JSON.stringify(d.params, null, 2) +
+      "\n\n本次为已存轨迹回放，未调用 SUMO。";
+    setStatus("历史会话已载入 · " + caseId + "（未重跑 SUMO）", "");
+  } catch (err) {
+    setStatus("历史会话回放失败 · " + err.message, "err");
+  }
+}
+
 function setMode(mode) {
   closeSeries();
   const showcase = mode === "showcase";
@@ -940,7 +1145,8 @@ function setMode(mode) {
   document.getElementById("tab-showcase").classList.toggle("active", showcase);
   document.getElementById("tab-sandbox").classList.toggle("active", sandbox);
   document.getElementById("tab-opensource").classList.toggle("active", opensource);
-  document.querySelector(".chat-head .mode-hint").style.display = showcase ? "none" : "";
+  const mh = document.querySelector(".chat-head .mode-hint");
+  if (mh) mh.style.display = showcase ? "none" : "";
   if (showcase) {
     loadShowcaseIndex();
     setStatus("历史 case 回放 · 请选择左侧案例（不重跑 SUMO）", "");
@@ -985,6 +1191,7 @@ async function loadShowcase(id) {
   const c = SHOWCASE_CASES.find(x => x.id === id);
   if (!c) return;
   currentCaseId = id;
+  toggleCompare(true);   // 历史 case 是感应/固定双口径，必须双图
   renderCaseCards();
   resetMapTitles();
   setSignalLegend(true);
@@ -1106,6 +1313,7 @@ async function loadSandbox(id) {
   currentSandboxId = id;
   // 切回主工作台（live 布局）承载回放，不跳转网址
   setMode("live");
+  toggleCompare(true);   // 沙盘卡按各自 sides 呈现双侧对比
   setStatus("沙盘回放载入中 · " + c.title, "busy");
   const replayCard = c.replayCard || c.id;
   const sides = c.sides || [];
@@ -1159,6 +1367,10 @@ async function loadSandbox(id) {
   }
 }
 
+// 首屏默认单图只看感应控制；历史 case / 沙盘载入时各自切回双图。
+toggleCompare(false);
+loadHistoryIndex();
+
 // 页面加载时若 URL 带 case 参数则直接进入历史模式（方便评委直接打开）
 if (new URLSearchParams(location.search).get("mode") === "showcase") {
   setMode("showcase");
@@ -1170,25 +1382,72 @@ if (new URLSearchParams(location.search).get("mode") === "showcase") {
   }
 }
 
-async function run() {
+// opts: {text, patch, userLabel}。预设/手写直接 run()；建议 chip 带 patch 进来。
+async function run(opts) {
+  const o = opts || {};
   const btn = document.getElementById("send");
-  const text = document.getElementById("prompt").value.trim();
+  const text = (o.text || document.getElementById("prompt").value).trim();
   if (!text) return;
-  resetMapTitles();
-  setSignalLegend(true);
+  const wasFirst = LAST === null;
+  const patch = o.patch || null;
   btn.disabled = true;
-  addMsg("user", esc(text));
-  addMsg("bot", "已解析场景与事件参数，正在调用本地 SUMO 规则模型执行同种子双策略仿真…");
+  addMsg("user", esc(o.userLabel || text));
+  const waitNode = addMsg("bot", "已解析场景与事件参数，正在调用本地 SUMO 规则模型执行同种子双策略仿真…");
   setStatus("生成中 · 千问解析 → 4 个受控 Skill → 双策略 SUMO", "busy");
+
+  // 过程可见：600ms 轮询 /api/progress；后端未上线该接口时静默失败，不影响主流程。
+  let stepTimer = null, stepWrap = null, done = false;
+  stepTimer = setInterval(async () => {
+    if (done) return;
+    try {
+      const r = await fetch(withSC("/api/progress"), {cache:"no-store"});
+      if (!r.ok || done) return;
+      const p = await r.json();
+      if (!p || !p.label || done) return;
+      setStatus("步骤进行中 · " + p.label, "busy");
+      if (waitNode) {
+        const bubble = waitNode.querySelector(".bubble");
+        if (bubble) {
+          if (!stepWrap) {
+            stepWrap = document.createElement("div");
+            stepWrap.className = "step-note";
+            bubble.appendChild(stepWrap);
+          }
+          stepWrap.textContent = "▸ " + p.label;
+        }
+      }
+    } catch (e) { /* 接口未上线：静默 */ }
+  }, 600);
+
   const t0 = performance.now();
   try {
+    const body = {text: text};
+    if (LAST) body.context = {prev_params: LAST.params, prev_case_id: LAST.case_id};
+    if (patch) body.context = Object.assign({}, body.context || {}, {patch: patch});
     const resp = await fetch(withSC("/api/chat_simulate"), {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({text: text}),
+      body: JSON.stringify(body),
     });
     const data = await resp.json();
-    if (!resp.ok || !data.ok) throw new Error(data.error || ("HTTP " + resp.status));
+    if (!resp.ok || !data.ok) {
+      const e = new Error(data.error || ("HTTP " + resp.status));
+      e.busy = data.error === "busy";
+      throw e;
+    }
+
+    // 回答模式：只出文字，不碰地图 / 对比表 / 日志 / 标题。
+    if (data.kind === "answer") {
+      const bubble = document.querySelector("#messages .msg.bot:last-of-type .bubble");
+      if (bubble) bubble.textContent = data.answer || "";
+      else addMsg("bot", esc(data.answer || ""));
+      setStatus("直接回答 · 未重跑仿真", "");
+      return;
+    }
+
+    // 确认是 run 之后才重置标题：回答模式不打断当前画面。
+    resetMapTitles();
+    setSignalLegend(true);
 
     // 一次性注入两侧完整轨迹 -> iframe 内存播放器立即 60FPS 播放
     const l = document.getElementById("leftFrame");
@@ -1202,8 +1461,23 @@ async function run() {
     document.getElementById("diagnosis").textContent = data.diagnosis;
     renderLog(data);
 
+    // 改动回显要读旧值：先算 note，再更新 LAST。
     const last = document.querySelector("#messages .msg.bot:last-of-type .bubble");
-    if (last) { last.classList.add("decision"); last.innerHTML = renderDecision(data); }
+    if (last) {
+      last.classList.add("decision");
+      last.innerHTML = renderDecision(data, {
+        note: renderChangeNote(data, wasFirst),
+        suggestions: renderSuggestions(data),
+      });
+      last.querySelectorAll(".sugg-chip").forEach(chip => {
+        chip.addEventListener("click", () => {
+          const s = LAST_SUGGESTIONS[Number(chip.dataset.si)];
+          if (!s) return;
+          run({text: s.text, patch: s.patch, userLabel: s.label || s.text});
+        });
+      });
+    }
+    LAST = {params: data.params, case_id: data.case_id};
     setStatus("新仿真已注入 · 双路同步播放（" + ((performance.now()-t0)/1000).toFixed(1) + " s）", "");
     document.getElementById("trace").open = false;
     // 降级透明化：无 Key 时规则回退会忽略自然语言，2x2 网格等输入不会生效。
@@ -1215,14 +1489,17 @@ async function run() {
         "已按默认单路口参数运行。请配置 .env 或 local_env.bat 后重试。");
     }
   } catch (err) {
+    const msg = err.busy ? "上一个仿真还在跑，稍等几秒再发" : err.message;
     const last = document.querySelector("#messages .msg.bot:last-of-type .bubble");
-    if (last) last.textContent = "仿真失败：" + err.message;
-    setStatus("生成失败 · " + err.message, "err");
+    if (last) last.textContent = "仿真失败：" + msg;
+    setStatus("生成失败 · " + msg, "err");
   } finally {
+    done = true;
+    if (stepTimer) { clearInterval(stepTimer); stepTimer = null; }
     btn.disabled = false;
   }
 }
-document.getElementById("send").addEventListener("click", run);
+document.getElementById("send").addEventListener("click", () => run());
 document.getElementById("prompt").addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) run();
 });
