@@ -432,7 +432,7 @@ def render_index() -> str:
   /* 常驻可折叠说明：默认收起，不占输入区面积 */
   details.event-help { border-top:1px solid var(--border); background:#fafcfb; }
   details.event-help summary { cursor:pointer; padding:9px 20px; font-size:12px;
-      color:var(--green-d); font-weight:600; }
+      color:var(--green-d); font-weight:600; list-style:none; user-select:none; }
   details.event-help summary::-webkit-details-marker { display:none; }
   details.event-help summary::before { content:"▸"; display:inline-block; margin-right:7px;
       transition:transform .15s; }
@@ -598,8 +598,13 @@ def render_index() -> str:
         <button class="send" id="send">生成仿真</button>
       </div>
     </div>
+    <!-- 历史会话（P1）：GET /api/history 未上线时整块隐藏，不挡主流程 -->
+    <details class="history-panel" id="historyPanel" hidden>
+      <summary>历史会话 · 点击回放任意一轮</summary>
+      <div class="history-list" id="historyList"></div>
+    </details>
     <details class="event-help" id="eventHelp">
-      <summary>施工 / 交通事件参数说明（可指定项、默认值与不可指定项）</summary>
+      <summary>施工 / 交通事件参数说明</summary>
       <div class="body">
         <p>实时仿真用自然语言描述实验条件，模型只解析参数，SUMO 配置由后端受控生成。
         <b>未指定的项一律取系统默认</b>，每次生成结果里也会逐项标注来源。</p>
@@ -619,11 +624,6 @@ def render_index() -> str:
     <details class="trace" id="trace">
       <summary>Agent 调用参数与 SUMO 执行日志</summary>
       <div class="trace-body"><pre id="traceBody">尚未执行仿真。</pre></div>
-    </details>
-    <!-- 历史会话（P1）：GET /api/history 未上线时整块隐藏，不挡主流程 -->
-    <details class="history-panel" id="historyPanel" hidden>
-      <summary>历史会话 · 点击回放任意一轮（不重跑 SUMO）</summary>
-      <div class="history-list" id="historyList"></div>
     </details>
   </section>
 
@@ -879,6 +879,9 @@ const FIELD_CN = {
   event_type: ["事件类型", ""], event_edge: ["施工进口", ""],
   event_position: ["施工位置", ""], event_start_s: ["施工开始", " s"],
   event_end_s: ["施工结束", " s"],
+  // 后端逐进口流量是方向合计的派生字段；映射上以免回显露出英文键。
+  flow_north: ["北进口流量", " veh/h"], flow_south: ["南进口流量", " veh/h"],
+  flow_east: ["东进口流量", " veh/h"], flow_west: ["西进口流量", " veh/h"],
 };
 const DEFAULT_NOTE = "未提及项按默认值：南北 600 · 东西 600 · 600 秒";
 function fmtField(k, v) {
@@ -1095,8 +1098,11 @@ async function loadHistoryIndex() {
   try {
     const res = await fetch(withSC("/api/history"), {cache:"no-store"});
     if (!res.ok) throw new Error("HTTP " + res.status);
-    const rows = await res.json();
-    if (!Array.isArray(rows) || !rows.length) throw new Error("empty");
+    const payload = await res.json();
+    // 后端 /api/history 返回 {ok:true, items:[...]}；也兼容直接返回数组的旧约定。
+    const rows = Array.isArray(payload) ? payload
+               : (payload && Array.isArray(payload.items) ? payload.items : []);
+    if (!rows.length) throw new Error("empty");
     HISTORY_ROWS = rows.slice(0, 30);
     renderHistoryList();
     if (panel) panel.hidden = false;
