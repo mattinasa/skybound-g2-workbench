@@ -963,7 +963,7 @@ function renderDecision(data, extra) {
   const head = headText || "已解析场景与事件参数，调用本地 SUMO 规则模型执行同种子双策略仿真";
   return (meta.note || "") +
          '<div class="dhead">' + esc(head) + '</div>' +
-         '<div class="tools">' + tools + "</div>" +
+         (tools ? '<div class="tools">' + tools + "</div>" : "") +
          renderEventSpec(data.event_spec) +
          '<div class="concl"><span class="ic">◆</span><div>AI 推演结论：' + hl + "</div></div>" +
          (meta.suggestions || "");
@@ -1084,6 +1084,28 @@ function toggleCompare(on) {
 }
 
 // ---------- 历史会话（P1）：后端 /api/history 未上线时静默隐藏 ----------
+// 老 case（改造前只有 compare.json、没有 view.json）缺输入原文与 AI 结论，
+// 这里用保存下来的真实参数/指标现场拼出可读文案，避免列表出现空行、气泡显示编号、结论留白。
+function historyBrief(r) {
+  const ns = r.ns_vph ?? "—", ew = r.ew_vph ?? "—", dur = r.duration_s ?? "—";
+  const ev = r.event_type && r.event_type !== "none" ? " · " + r.event_type : "";
+  const tpl = r.template === "cross_1x1" ? "单路口" : (r.template || "网格路网");
+  return tpl + " · 南北 " + ns + " / 东西 " + ew + " veh/h · " + dur + " 秒" + ev;
+}
+function historyFallbackDiag(rows) {
+  const by = {};
+  (rows || []).forEach(r => { if (r && r.strategy) by[r.strategy] = r; });
+  const a = by.actuated || {}, s = by.static || {};
+  const aw = a.avg_waiting_time_s, sw = s.avg_waiting_time_s;
+  const as = a.mean_speed_ms, ss = s.mean_speed_ms;
+  if (aw == null || sw == null) return "";
+  const better = aw <= sw ? "感应控制" : "固定配时";
+  let out = "历史回放：同一车流、固定随机种子下，" + better + "平均等待更低（" +
+            aw + " s 对 " + sw + " s）";
+  if (as != null && ss != null) out += "，平均速度 " + as + " m/s 对 " + ss + " m/s";
+  out += "。该轮为改造前保存的老 case，未记录输入原文与文字结论，指标取自当时真实 SUMO 双跑，本次未重跑。";
+  return out;
+}
 let HISTORY_ROWS = [];
 function renderHistoryList() {
   const box = document.getElementById("historyList");
@@ -1093,7 +1115,7 @@ function renderHistoryList() {
     '<button class="history-item" onclick="loadHistoryRun(\'' + esc(r.case_id) + '\')">' +
       '<span class="hi-top"><span>' + esc((r.created_at || "").slice(0, 16)) + '</span>' +
       '<span>' + esc((r.ns_vph ?? "—") + " / " + (r.ew_vph ?? "—") + " veh/h") + '</span></span>' +
-      '<span class="hi-text">' + esc(r.text || "") + '</span>' +
+      '<span class="hi-text">' + esc(r.text || historyBrief(r)) + '</span>' +
       '<span class="hi-wait">感应等待 ' + esc(r.wait_actuated ?? "—") +
       ' s ｜ 固定等待 ' + esc(r.wait_static ?? "—") + ' s</span>' +
     '</button>').join("");
@@ -1135,17 +1157,18 @@ async function loadHistoryRun(caseId) {
     resetMapTitles();
     setSignalLegend(true);
     if (d.compare) renderCompare(d.compare);
-    if (d.diagnosis) document.getElementById("diagnosis").textContent = d.diagnosis;
     const meta = HISTORY_ROWS.find(x => x.case_id === caseId) || {};
+    const fallbackDiag = d.diagnosis || historyFallbackDiag(d.compare && d.compare.rows);
+    if (fallbackDiag) document.getElementById("diagnosis").textContent = fallbackDiag;
     const decData = {
-      decision: d.decision || {}, diagnosis: d.diagnosis || "",
+      decision: d.decision || {}, diagnosis: fallbackDiag,
       params: d.params || {}, agent_log: d.agent_log || [],
       tool_calls: d.decision && d.decision.tool_calls || [],
     };
     const box = document.getElementById("messages");
     box.innerHTML =
       '<div class="msg user"><div class="who">我 · 历史会话</div><div class="bubble">' +
-        esc(meta.text || caseId) + '</div></div>' +
+        esc(meta.text || historyBrief(meta)) + '</div></div>' +
       '<div class="msg bot"><div class="who">场景助手 · 已回放（未重跑 SUMO）</div>' +
         '<div class="bubble decision">' + renderDecision(decData, {
           note: '<div class="change-note">历史会话回放 · 双地图为当时真实轨迹，未重新运行 SUMO</div>',
