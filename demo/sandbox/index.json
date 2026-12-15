@@ -38,12 +38,13 @@
       "subtitle": "政策 · 新开支路",
       "scene": "policy_before / policy_after",
       "badge": "政策 · 现状 vs 新开",
-      "desc": "2x2 网格路网车流 800 veh/h。在 B0 与 A1 之间新增一条双向对角支路，左右两图分别回放现状与新开支路后的车流分流。此卡为路网结构对比，非信号策略对比。",
+      "desc": "2x2 网格路网车流 800 veh/h。在 B0 与 A1 之间新增一条双向对角支路，左右两图分别回放新开支路后与现状的车流分流。此卡为路网结构对比，非信号策略对比。",
       "points": ["车流 800 veh/h", "新增双向对角支路", "左=现状 右=新开"],
       "sides": [
-        {"side": "before", "label": "现状路网"},
-        {"side": "after", "label": "新开支路"}
+        {"side": "after", "label": "新开支路"},
+        {"side": "before", "label": "现状路网"}
       ],
+      "compare_hint": "对比现状（政策前）",
       "workzone": null,
       "uav": false
     },
