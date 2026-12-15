@@ -180,8 +180,13 @@ def _auto_context(text: str) -> dict | None:
 # --------------------------------------------------------------------------
 # 首页：左 35% 对话舱 + 右 65% 双地图指标舞台
 # --------------------------------------------------------------------------
-def render_index() -> str:
-    """用占位符替换而非 f-string：CSS/JS 里满是花括号，保持原样最省心。"""
+def render_index(offline: bool = False) -> str:
+    """用占位符替换而非 f-string：CSS/JS 里满是花括号，保持原样最省心。
+
+    offline=True（A 版对外演示复用本页）时，除把顶部角标与对话提示改为
+    「离线回放」口径外，页面功能与 B 版完全一致；沙盘库/历史 case/开源视图/
+    多轮实验/双地图对比全部保留，仅实时对话接口会返回「仿真失败」提示。
+    """
     html = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1535,6 +1540,22 @@ document.getElementById("prompt").addEventListener("keydown", e => {
     # 注入多轮实验快照（后端渲染，曲线 SVG + 逐点表 + 结论），单页切换零请求。
     series_doc, series_svg = load_series_snapshot()
     page = html.replace("<!-- __SERIES_HTML__ -->", render_series_html(series_doc, series_svg))
+    if offline:
+        # 对外离线演示：口径如实说明「预生成回放、不开放实时仿真」，页面其余
+        # 功能（沙盘库/历史 case/三视图/多轮/双地图/对比）与 B 版完全一致。
+        page = page.replace(
+            '<span class="badge">真实 SUMO 双策略仿真 · 一次性完整轨迹</span>',
+            '<span class="badge">预生成实验回放 · 不开放实时仿真</span>',
+        )
+        # 远端新版把旧 mode-hint 文案换成了 mode-note；这里在对话舱头部追加
+        # 一条离线说明，锚点用稳定的 h2（两种版本都唯一）。
+        page = page.replace(
+            '<h2><span class="dot"></span>AI 场景建模对话舱</h2>',
+            '<h2><span class="dot"></span>AI 场景建模对话舱</h2>\n'
+            '      <p class="mode-note" style="display:block;color:#b26a00;font-weight:600;">'
+            '本页为可复现实验回放：请切换「历史 case 回放」或「事件与政策沙盘库」查看预置结果；'
+            '实时对话仿真未开放，提交后会提示「仿真失败」。</p>',
+        )
     return page
 
 
@@ -2073,7 +2094,13 @@ def _history_detail(case_id: str) -> dict | None:
 # --------------------------------------------------------------------------
 # HTTP handler
 # --------------------------------------------------------------------------
-def build_handler():
+def build_handler(offline: bool = False):
+    """构造请求处理器。
+
+    offline=True 用于 A 版对外单端口演示：复用本页全部只读回放功能
+    （沙盘库 / 历史 case / 三视图 / 多轮 / 双地图对比），仅把对话真跑
+    接口降级为「仿真失败」提示，不调用 chat_sim、不启动本地 SUMO。
+    """
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: bytes, ctype: str,
                   encoding: str | None = None, cache: int = 0) -> None:
@@ -2109,7 +2136,8 @@ def build_handler():
             path = parsed.path
 
             if path == "/":
-                self._send(200, render_index().encode("utf-8"), STATIC_TYPES[".html"])
+                self._send(200, render_index(offline=offline).encode("utf-8"),
+                           STATIC_TYPES[".html"])
                 return
 
             if path in ("/api/health", "/left/api/health", "/right/api/health",
@@ -2296,6 +2324,15 @@ def build_handler():
                     or payload.get("prompt") or "").strip()
             if not text:
                 self._json({"ok": False, "error": "缺少 text 字段"}, status=400)
+                return
+            if offline:
+                # 对外离线演示：不调用 chat_sim、不启动本地 SUMO。前端 run() 的
+                # catch 分支会把这里显示为「仿真失败：<error>」，与真实失败同款。
+                self._json({
+                    "ok": False,
+                    "error": "当前为可复现回放演示，未开放实时仿真；请切换到"
+                             "「历史 case 回放」或「事件与政策沙盘库」查看预置结果。",
+                })
                 return
             # 多轮上下文（可选）：前端没传时用服务端最近一轮兜底，保证连续对话可用
             context = payload.get("context")

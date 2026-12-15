@@ -1,35 +1,21 @@
-"""A 版演示装配：一个端口对外提供完整演示（部署上线用）。
+"""对外单端口演示入口（部署上线用）。
 
-为什么需要它
-------------
-线上部署通常只给一个端口/一个网址，而本地开发是四服务分立
-（8501 工作台 / 8765+8766 回放 / 5180 地图）。这个脚本把演示要用的部分
-并成一个端口：
+对外演示页与 B 版工作台（serve_chat.py）**同一套页面与只读功能**：
+AI 对话舱 + 双地图指标舞台 + 历史 case 回放 + 事件与政策沙盘库 +
+开源底座与拓展插件 + 多轮实验浮层，全部对齐 B 版。
 
-    /                演示首页（说明 + 双地图并排 + 对比表 + 多轮实验 + 下载）
-    /map/*           地图前端静态产物（frontend/t3-map 的 npm run build 输出）
-    /left/api/*      左图回放 = runs/compare/actuated（数据源锁定）
-    /right/api/*     右图回放 = runs/compare/static（数据源锁定）
-    /data/*          compare.json 与各策略 result.json 下载
-    /data/series.json  多轮实验快照下载（demo/series 内置）
-    /api/site        演示元信息（健康状态 + 对比概要）
+唯一差异：本入口为**离线可复现回放**，不开放实时 SUMO 仿真。
+对话接口 /api/chat_simulate 会直接返回「仿真失败」提示（前端按既有
+错误分支显示），其余只读功能读 demo/ 下预生成轨迹快照，不重跑仿真。
+需要现场真跑时改用 serve_chat.py（本地 start_chat.bat / 内网穿透）。
 
-这是「A 版只读演示」：页面标明预计算结果回放，不开放真跑仿真。
-B 版全功能（云端真跑 SUMO + 限流）另行升级。
+本文件保留 A 版时期的数据发现、下载与安全校验工具函数（supply
+test_workbench 单测用），但对外首页统一由 serve_chat 的离线 handler 提供。
 
 用法
 ----
-    # 1) 准备数据（没有真跑产物时，bootstrap 会把 demo/compare 引导进来）
-    python tools/bootstrap_demo.py
-
-    # 2) 打包地图前端（首次或前端更新后）
-    cd frontend/t3-map && npm install && npm run build
-
-    # 3) 起演示服务
     python serve_demo.py --port 8080
-
-工作台（8501）不在本服务里：演示页只展示「一次对比实验」的完整结果，
-操作类演示在答辩现场用本地 start_all.bat 全功能版。
+部署沙箱注入 PORT 时自动绑定 0.0.0.0 并用该端口。
 
 Git Bash 用户注意：--mount 一类以 / 开头的参数会被 MSYS 路径转换改写，
 需要 MSYS_NO_PATHCONV=1（cmd / PowerShell 不受影响）。
@@ -742,65 +728,21 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    try:
-        data_dir, note = resolve_data_dir(Path(args.data) if args.data else None)
-    except FileNotFoundError as exc:
-        print(f"ERROR: {exc}")
-        return 2
-    print(f"[serve-demo] 数据目录 {data_dir}{note}")
-    print(f"[serve-demo] 回放倍速 {1.0 / args.frame_interval:.2f}x（每仿真秒 {args.frame_interval:g} s）")
+    # 对外首页统一复用 B 版页面与全部只读回放功能（沙盘库/历史 case/
+    # 三视图/多轮/双地图对比），以 offline=True 关闭唯一的真跑接口。
+    import serve_chat
 
-    mounts: dict[str, rp.ReplayWorker] = {}
-    try:
-        plan = discover_mounts(data_dir)
-    except FileNotFoundError as exc:
-        print(f"ERROR: {exc}")
-        return 2
-    replay_args = argparse.Namespace(run_dir="", frame_interval=args.frame_interval, loop=args.loop)
-    for prefix, run_dir in plan:
-        worker = rp.ReplayWorker(replay_args, locked=True)
-        try:
-            worker.load(run_dir)
-        except (FileNotFoundError, ValueError, rp.ET.ParseError) as exc:
-            print(f"ERROR: 挂载 {prefix} <- {run_dir}: {exc}")
-            return 2
-        mounts[prefix] = worker
-        info = worker.summary()
-        print(
-            f"[serve-demo] {prefix} <- {info['scene_id']}（{Path(info['run_dir']).name}）"
-            f" · {info['frames']} 帧 · 平均速度 {info['metrics_mean_speed_ms']} m/s"
-        )
-
-    dist = Path(args.dist) if args.dist else None
-    if not (dist and (dist / "index.html").is_file()):
-        # 部署沙箱可能已排除 dist/，回退到随源码上传的副本
-        fallback = Path(args.dist).name == "dist" and (SHIPPED_DIST / "index.html").is_file()
-        if fallback:
-            dist = SHIPPED_DIST
-            print(f"[serve-demo] dist 不可用，回退随源码副本 {SHIPPED_DIST.relative_to(ROOT).as_posix()}")
-        else:
-            print(f"[serve-demo] 提醒：地图前端产物缺失（{dist}），/map/ 将显示打包指引")
-            dist = None
-    _, _, series_dir = load_series_snapshot()
-    if series_dir:
-        print(f"[serve-demo] 多轮实验快照 {series_dir.relative_to(ROOT).as_posix()}")
-    else:
-        print("[serve-demo] 提醒：没有找到 demo/series 快照，首页不显示多轮实验区块")
-    site = DemoSite(data_dir, dist, plan, note, series_dir=series_dir)
-
-    for worker in mounts.values():
-        worker.start()
-        worker.control("start")
-
-    server = ThreadingHTTPServer((args.host, args.port), build_demo_handler(site, mounts))
-    print(f"[serve-demo] 演示页 http://{args.host}:{args.port}  （Ctrl+C 退出）")
+    handler = serve_chat.build_handler(offline=True)
+    server = ThreadingHTTPServer((args.host, args.port), handler)
+    print(f"[serve-demo] 对外演示页（B 版对齐 · 离线回放）"
+          f" http://{args.host}:{args.port}  （Ctrl+C 退出）")
+    print("[serve-demo] 沙盘库 / 历史 case / 三视图 / 多轮 / 双地图对比均可用；"
+          "实时对话不开放（会提示「仿真失败」）")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n[serve-demo] 收到中断，正在退出")
     finally:
-        for worker in mounts.values():
-            worker.stop()
         server.server_close()
     return 0
 

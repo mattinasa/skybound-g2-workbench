@@ -474,11 +474,18 @@ async def decide_next_action(llm, state) -> Dict[str, Any]:
 
         action = str(parsed.get("action", "")).strip().upper()
         params = parsed.get("params") or {}
-        reason = parsed.get("reason") or "by deepseek planner"
+        # 部分兼容端点（如百炼 qwen3.8-flash）偶发把 decision/params 返回成
+        # JSON 字符串而不是对象；直接 .get/.items 会抛 AttributeError 并误触发
+        # 规则回退。这里做类型防御：非 dict 时降级为空对象 / 字符串摘要。
+        if not isinstance(params, dict):
+            params = {}
+        reason = parsed.get("reason") or "by llm planner"
         decision = parsed.get("decision") or {}
-        summary = str(decision.get("summary") or reason)[
-            :80
-        ]  # Fallback: use reason and cap its length.
+        if isinstance(decision, dict):
+            summary = str(decision.get("summary") or reason)[:80]
+        else:
+            # decision 是字符串时，直接把它当作摘要内容。
+            summary = str(decision)[:80] or str(reason)[:80]
 
         # Enforce action validity.
         # Validation and defaulting logic follow the existing behavior.
