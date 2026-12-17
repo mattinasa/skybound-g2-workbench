@@ -202,7 +202,8 @@ def render_index(offline: bool = False) -> str:
   body { margin:0; background:var(--paper); color:var(--ink);
          font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
   header { padding:14px 26px; border-bottom:1px solid var(--border); background:#fff;
-           display:flex; align-items:center; gap:14px; position:relative; z-index:60; }
+           display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px;
+           position:relative; z-index:60; }
   .mark { width:34px; height:34px; border-radius:9px; background:var(--green); color:#fff;
           display:grid; place-items:center; font-weight:800; font-size:13px; letter-spacing:1px; }
   .eyebrow { margin:0; color:var(--green); font-size:11px; font-weight:700; letter-spacing:1px; }
@@ -210,7 +211,8 @@ def render_index(offline: bool = False) -> str:
   .badge { font-size:11px; padding:4px 12px; border-radius:999px;
            background:#eaf4f0; color:var(--green-d); white-space:nowrap; }
   /* 右上角显眼模式切换：实时仿真 / 历史 case 回放 */
-  .mode-tabs { margin-left:auto; display:flex; gap:0; border:1px solid var(--green);
+  .mode-tabs { margin-left:auto; display:flex; flex-wrap:wrap; max-width:100%;
+               gap:0; border:1px solid var(--green);
                border-radius:9px; overflow:hidden; box-shadow:0 2px 8px #146b6022; }
   .mode-tabs button { border:0; background:#fff; color:var(--green-d); cursor:pointer;
       font-size:13px; font-weight:700; padding:9px 13px; white-space:nowrap;
@@ -233,7 +235,8 @@ def render_index(offline: bool = False) -> str:
       box-shadow:inset 3px 0 0 var(--green); }
   .case-card b { display:block; font-size:13px; color:var(--ink); margin-bottom:3px; }
   .case-card span { display:block; font-size:11px; color:var(--sub); line-height:1.5; }
-  .layout { display:grid; grid-template-columns:35fr 65fr; height:calc(100vh - 63px); }
+  .layout { display:grid; grid-template-columns:35fr 65fr;
+            height:calc(100vh - var(--hdr-h, 63px)); }
   /* ---------- 左：AI 场景建模对话舱 ---------- */
   .chat { border-right:1px solid var(--border); background:#fff;
           display:flex; flex-direction:column; min-height:0; }
@@ -373,8 +376,8 @@ def render_index(offline: bool = False) -> str:
   .map-card h2 { font-size:13px; margin:0; padding:9px 14px; border-bottom:1px solid var(--border);
                  display:flex; align-items:baseline; gap:8px; }
   .map-card h2 span { color:var(--sub); font-weight:400; font-size:11px; }
-  /* 高度由 fitDemoMaps() 按「画布宽 × 3/4 + 底部播放条」动态设置，让绘图区为 3:4；
-     340px 仅作为脚本未执行时的回退值。 */
+  /* 高度由 fitDemoMaps() 动态设置：双图 高 = 宽 × 3/4（横屏 3:4），
+     单图高度再小 1/3（高 = 宽 × 1/2）；340px 仅作为脚本未执行时的回退值。 */
   .map-card iframe { width:100%; height:340px; border:0; display:block; background:#eef3ee; }
   .legend { display:flex; gap:18px; flex-wrap:wrap; margin:10px 2px 0; color:var(--sub); font-size:11px; }
   .legend span { display:flex; align-items:center; gap:6px; }
@@ -556,6 +559,8 @@ def render_index(offline: bool = False) -> str:
   .ext-card h3 { font-size:14px; margin:8px 0 8px; }
   .ext-card p { margin:0; font-size:12px; color:var(--sub); line-height:1.75; }
   @media (max-width: 1000px) {
+    header { padding:10px 14px; }
+    .mode-tabs button { font-size:12px; padding:7px 9px; }
     .layout { grid-template-columns:1fr; height:auto; }
     .chat { border-right:0; border-bottom:1px solid var(--border); }
     .messages { max-height:280px; }
@@ -572,7 +577,6 @@ def render_index(offline: bool = False) -> str:
     <p class="eyebrow">TEAM SKYBOUND · 智绘交通工作台</p>
     <h1>智绘交通工作台</h1>
   </div>
-  <span class="badge">真实 SUMO 双策略仿真 · 一次性完整轨迹</span>
   <div class="mode-tabs" role="group" aria-label="演示模式切换">
     <button id="tab-live" class="active" onclick="setMode('live')">实时仿真</button>
     <button id="tab-showcase" onclick="setMode('showcase')">历史 case 回放</button>
@@ -586,10 +590,9 @@ def render_index(offline: bool = False) -> str:
   <section class="chat">
     <div class="chat-head">
       <h2><span class="dot"></span>AI 场景建模对话舱</h2>
-      <p class="mode-note">历史 case 回放：左侧为当时真实输入的 prompt 原文与参数摘要，右侧双地图播放已存轨迹，不重跑 SUMO。</p>
     </div>
     <div class="case-list" id="caseList">
-      <p class="list-title">选择历史 case（点击即回放，无需输入）</p>
+      <p class="list-title">选择历史 case</p>
       <div id="caseCards">正在加载历史 case…</div>
     </div>
     <div class="messages" id="messages">
@@ -618,7 +621,7 @@ def render_index(offline: bool = False) -> str:
         </button>
       </div>
       <div class="row">
-        <span class="hint">跟驰 / 换道 / 公交发车 / 信号均用 SUMO 默认规则模型 · 支持 2x2 / 3x3 / 4x4 网格 · 地图滚轮缩放、拖动平移</span>
+        <span class="hint">跟驰 / 换道 / 公交发车 / 信号均用 SUMO 默认规则模型 · 支持 2x2 / 3x3 / 4x4 网格</span>
         <button class="send" id="send">生成仿真</button>
       </div>
     </div>
@@ -655,8 +658,8 @@ def render_index(offline: bool = False) -> str:
   <section class="stage">
     <div class="playbar">
       <span class="playbar-label">回放控制</span>
-      <label class="compare-toggle" title="默认只看感应控制；勾上后并列显示固定配时做双策略对比">
-        <input type="checkbox" id="compareToggle" onchange="toggleCompare(this.checked)">对比固定配时</label>
+      <label class="compare-toggle" id="compareToggleLbl" title="默认只看感应控制；勾上后并列显示固定配时做双策略对比">
+        <input type="checkbox" id="compareToggle" onchange="toggleCompare(this.checked)"><span id="compareToggleText">对比固定配时</span></label>
       <button onclick="ctl('action=pause')">暂停</button>
       <button onclick="ctl('action=resume')">继续</button>
       <button onclick="ctl('action=seek&amp;t=0')">从头播放</button>
@@ -684,7 +687,7 @@ def render_index(offline: bool = False) -> str:
     </div>
 
     <div class="insight">
-      <h3>千问诊断点评 · 基于真实指标</h3>
+      <h3>点评</h3>
       <p id="diagnosis">生成仿真后，这里会根据两次真实 SUMO 运行的指标给出约 100 字诊断。</p>
     </div>
 
@@ -711,7 +714,6 @@ def render_index(offline: bool = False) -> str:
   <div class="view-head">
     <div>
       <h2>事件与政策沙盘库</h2>
-      <p>四套预设场景基于真实 SUMO 预跑生成，点击卡片即可把完整轨迹载入主工作台流畅回放，无需手动输入、无需重新仿真。</p>
     </div>
     <button id="btnSeries" class="series-open-btn" onclick="openSeries()">多轮实验对比</button>
   </div>
@@ -759,27 +761,34 @@ function withSC(u) {
   if (SHARECODE && f && f.src.indexOf("sharecode=") < 0) f.src = withSC(f.src);
 });
 
-// ---------- 演示地图：3:4 绘图区 + 尺寸恒定 ----------
-// 用户先要求「绘图区正方形（不含顶上标题与底部倍速栏）、纵向扩展」，
-// 后因 1:1 过高改为 3:4（高:宽 = 3:4，即绘图区高度 = 宽度 × 0.75）。
+// ---------- 演示地图：横屏 3:4 + 尺寸恒定 ----------
+// 双图绘图区高度 = 宽 × 3/4（横屏 3:4）；单图高度再小 1/3，
+// 即 3/4 × 2/3 = 1/2（高 = 宽 × 0.5）。
 // iframe 内 demo 模式为 flex 列：canvas-wrap(flex:1) + playback-bar(固定高)。
-// 故令 iframe 高 = 画布宽 × 3/4 + 播放条高。
 function syncHeaderHeight() {
   const h = document.querySelector("header");
   if (h) document.documentElement.style.setProperty(
       "--hdr-h", h.getBoundingClientRect().height + "px");
 }
 function fitDemoMaps(force) {
-  document.querySelectorAll(".maps .map-card iframe").forEach(function(f) {
+  const single = document.body.classList.contains("single-map");
+  document.querySelectorAll(".maps .map-card").forEach(function(card) {
+    const f = card.querySelector("iframe");
+    if (!f) return;
+    card.style.width = "";
+    const hidden = card.classList.contains("side-static");
+    const hf = (single && !hidden) ? 0.5 : 0.75;  // 单图高度再小 1/3
     const w = Math.round(f.getBoundingClientRect().width);
-    if (!w || (!force && f.dataset.sqW === String(w))) return;  // 宽度未变则不重设，避免 RO 回环
+    const key = w + "|" + hf;
+    if (!w || (!force && f.dataset.sqKey === key)) return;  // 宽度/画幅未变不重设，避免 RO 回环
     let bar = 67;   // 播放条默认高度（iframe 尚未加载时的回退值）
     try {
       const d = f.contentDocument;
       const el = d && d.querySelector(".playback-bar");
       if (el) bar = Math.round(el.getBoundingClientRect().height) || bar;
     } catch (e) { /* 跨域或未就绪：用默认值 */ }
-    const target = (Math.round(w * 3 / 4) + bar) + "px";
+    const target = (Math.round(w * hf) + bar) + "px";
+    f.dataset.sqKey = key;
     f.dataset.sqW = String(w);
     // 幂等：目标高度与当前一致时不写入，避免无谓的高度变化触发 iframe 内
     // ResizeObserver 回环（前端 canvas 尺寸由 RO 驱动，反复改高会闪动）
@@ -1171,6 +1180,19 @@ document.addEventListener("keydown", e => {
 // ---------- 双地图对比开关：默认单图只看感应控制 ----------
 // 右卡只是移出视口、尺寸不变，iframe 画布不会因宽度归零被钉死。
 let COMPARE_ON = false;
+let COMPARE_HINT = "对比固定配时";   // 勾选文案随当前回放口径切换（政策卡等非信号对比场景）
+const COMPARE_HINT_DEFAULT = "对比固定配时";
+function setCompareToggleLabel(text, title) {
+  COMPARE_HINT = text || COMPARE_HINT_DEFAULT;
+  const span = document.getElementById("compareToggleText");
+  if (span) span.textContent = COMPARE_HINT;
+  const lbl = document.getElementById("compareToggleLbl");
+  if (lbl) lbl.title = title || ("勾上后并列显示：" + COMPARE_HINT);
+}
+function resetCompareToggleLabel() {
+  setCompareToggleLabel(COMPARE_HINT_DEFAULT,
+    "默认只看感应控制；勾上后并列显示固定配时做双策略对比");
+}
 function toggleCompare(on) {
   COMPARE_ON = Boolean(on);
   document.body.classList.toggle("single-map", !COMPARE_ON);
@@ -1180,7 +1202,8 @@ function toggleCompare(on) {
   // 仍是旧宽度，会把画布高度算小（表现为地图只占卡片左上角一块、下方大片空白）。
   syncHeaderHeight();
   requestAnimationFrame(() => requestAnimationFrame(() => fitDemoMaps(true)));
-  if (!COMPARE_ON) setStatus("单图模式 · 仅感应控制回放（勾选「对比固定配时」看双策略）", "");
+  if (COMPARE_ON) setStatus("对比模式", "");
+  else setStatus("单图模式", "");
 }
 
 // ---------- 历史会话（P1）：后端 /api/history 未上线时静默隐藏 ----------
@@ -1273,15 +1296,15 @@ async function loadHistoryRun(caseId) {
     box.innerHTML =
       '<div class="msg user"><div class="who">我 · 历史会话</div><div class="bubble">' +
         esc(meta.text || historyBrief(meta)) + '</div></div>' +
-      '<div class="msg bot"><div class="who">场景助手 · 已回放（未重跑 SUMO）</div>' +
+      '<div class="msg bot"><div class="who">场景助手 · 已回放</div>' +
         '<div class="bubble decision">' + renderDecision(decData, {
-          note: '<div class="change-note">历史会话回放 · 双地图为当时真实轨迹，未重新运行 SUMO</div>',
+          note: '<div class="change-note">历史会话回放 · 双地图为当时真实轨迹</div>',
         }) + '</div></div>';
     box.scrollTop = box.scrollHeight;
     document.getElementById("traceBody").textContent =
       "【历史会话参数】\n" + JSON.stringify(d.params, null, 2) +
       "\n\n本次为已存轨迹回放，未调用 SUMO。";
-    setStatus("历史会话已载入 · " + caseId + "（未重跑 SUMO）", "");
+    setStatus("历史会话已载入 · " + caseId, "");
   } catch (err) {
     setStatus("历史会话回放失败 · " + err.message, "err");
   }
@@ -1295,6 +1318,7 @@ function setMode(mode) {
   // 切视图一律先回到双策略默认口径；loadSandbox 会在这之后按 sides 覆盖。
   resetMapTitles();
   setSignalLegend(true);
+  resetCompareToggleLabel();
   document.body.classList.toggle("showcase-mode", showcase);
   document.body.classList.toggle("sandbox-mode", sandbox);
   document.body.classList.toggle("opensource-mode", opensource);
@@ -1302,11 +1326,9 @@ function setMode(mode) {
   document.getElementById("tab-showcase").classList.toggle("active", showcase);
   document.getElementById("tab-sandbox").classList.toggle("active", sandbox);
   document.getElementById("tab-opensource").classList.toggle("active", opensource);
-  const mh = document.querySelector(".chat-head .mode-hint");
-  if (mh) mh.style.display = showcase ? "none" : "";
   if (showcase) {
     loadShowcaseIndex();
-    setStatus("历史 case 回放 · 请选择左侧案例（不重跑 SUMO）", "");
+    setStatus("历史 case 回放 · 请选择左侧案例", "");
   } else if (sandbox) {
     loadSandboxIndex();
     setStatus("事件与政策沙盘库 · 选择卡片载入回放", "");
@@ -1352,6 +1374,7 @@ async function loadShowcase(id) {
   renderCaseCards();
   resetMapTitles();
   setSignalLegend(true);
+  resetCompareToggleLabel();
   // 左侧：把当时真实输入的 prompt 原文 + 参数摘要完整展示给评委
   const box = document.getElementById("messages");
   box.innerHTML =
@@ -1359,11 +1382,11 @@ async function loadShowcase(id) {
       esc(c.prompt) + '</div></div>' +
     '<div class="msg bot"><div class="who">场景助手 · 已保存的仿真结果</div><div class="bubble">' +
       '<b>' + esc(c.title) + '</b><br>' + esc(c.summary) +
-      '<br>正在回放该 case 已保存的完整轨迹（感应控制 / 固定配时双路），未重跑 SUMO。' +
+      '<br>正在回放该 case 已保存的完整轨迹（感应控制 / 固定配时双路）。' +
       '</div></div>';
   // 清空上一条 case / 新仿真残留的诊断点评
   document.getElementById("diagnosis").textContent =
-    "本 case 为历史已保存结果，指标见下方对比表（未重跑 SUMO）。";
+    "本 case 为历史已保存结果，指标见下方对比表。";
 
   // 场景助手回复：用与实时仿真完全相同的 renderDecision 样式
   // （工具调用轨迹 + AI 推演结论），内容来自该 case 保存时的 dialog.json
@@ -1390,7 +1413,7 @@ async function loadShowcase(id) {
         workzone: bundle.workzone || null
       }, "*");
     }
-    setStatus("历史 case 回放 · " + c.title + "（未重跑 SUMO）", "");
+    setStatus("历史 case 回放 · " + c.title, "");
   } catch (err) {
     setStatus("历史 case 回放失败 · " + err.message, "err");
     return;
@@ -1481,13 +1504,16 @@ async function loadSandbox(id) {
   const sides = c.sides || [];
   try {
     let hasSignal = false;
-    for (const s of sides) {
+    for (let si = 0; si < sides.length; si++) {
+      const s = sides[si];
       const url = "/sandbox/" + encodeURIComponent(replayCard) +
                   "/api/replay/" + encodeURIComponent(s.side);
       const bundle = await (await fetch(withSC(url), {cache:"no-store"})).json();
       if (!bundle || !bundle.frame_count) throw new Error("回放数据为空");
       if (((bundle.scene || {}).traffic_light_ids || []).length) hasSignal = true;
-      const frame = s.side === "static" || s.side === "after" ? "rightFrame" : "leftFrame";
+      // 左右位置按 sides 顺序决定（第一条左图、第二条右图），不再按 side 名硬编码，
+      // 以便政策卡把「政策后」放左侧、「现状/政策前」放右侧。
+      const frame = si === 0 ? "leftFrame" : "rightFrame";
       document.getElementById(frame).contentWindow.postMessage({
         source:"skybound-host", action:"loadBundle", bundle:bundle,
         workzone: c.workzone ? bundle.workzone : null
@@ -1497,6 +1523,9 @@ async function loadSandbox(id) {
     const l = sides[0] || {side:"actuated", label:"感应控制"};
     const r = sides[1] || {side:"static", label:"固定配时"};
     setMapTitles(l.label, l.side, r.label, r.side);
+    // 勾选文案按本卡真实对比对象改写（如政策分流卡对比的是「新开支路」）
+    setCompareToggleLabel(c.compare_hint || ("对比" + r.label),
+                          "左：" + l.label + "；勾上后并列显示右：" + r.label);
     setSignalLegend(hasSignal);
     // UAV 卡：两张地图都打开俯视感知框
     if (c.uav) postToMaps({action:"drone", value:true});
@@ -1504,7 +1533,7 @@ async function loadSandbox(id) {
     // （后两者与实时仿真/历史 case 的 renderDecision 输出同款，避免只有文字描述）
     const decHtml = '<div class="decision">' + renderDecision(
         {tool_calls: c.tool_calls || [], decision: {headline: c.decision_headline || c.desc}},
-        "沙盘预生成回放 · 生成该轨迹时的参数与 Skill 编排（本次未重跑 SUMO）") + '</div>';
+        "沙盘预生成回放 · 生成该轨迹时的参数与 Skill 编排") + '</div>';
     const box = document.getElementById("messages");
     box.innerHTML =
       '<div class="msg user"><div class="who">我 · 沙盘预设</div><div class="bubble">' +
@@ -1516,14 +1545,14 @@ async function loadSandbox(id) {
         renderSandboxParams(c) + decHtml +
         '<div class="sb-foot">双地图正在回放预生成轨迹（' +
           esc(sides.map(function(s){ return s.label; }).join(" / ")) +
-          '），未重新运行 SUMO。' + (c.uav ? ' 已打开 UAV 俯视感知框。' : '') + '</div>' +
+          '）。' + (c.uav ? ' 已打开 UAV 俯视感知框。' : '') + '</div>' +
         '</div></div>';
     // 与实时仿真一致滚到最新消息，确保「Skill 参数选择 + AI 推演结论」首屏可见；
     // 自然语言描述与默认参数表仍保留在同一气泡内，向上滚动即可查看。
     box.scrollTop = box.scrollHeight;
     document.getElementById("diagnosis").textContent =
       "本沙盘为预生成轨迹回放：" + (c.badge || c.title) + "。指标见下方对比表。";
-    setStatus("沙盘回放 · " + c.title + "（预生成轨迹，未重跑 SUMO）", "");
+    setStatus("沙盘回放 · " + c.title, "");
   } catch (err) {
     setStatus("沙盘回放失败 · " + err.message, "err");
   }
@@ -1641,6 +1670,8 @@ async function run(opts) {
       });
     }
     LAST = {params: data.params, case_id: data.case_id};
+    // 每次真实仿真落盘后立即刷新左侧历史会话列表（新记录排在最前）
+    loadHistoryIndex();
     setStatus("新仿真已注入 · 双路同步播放（" + ((performance.now()-t0)/1000).toFixed(1) + " s）", "");
     document.getElementById("trace").open = false;
     // 降级透明化：无 Key 时规则回退会忽略自然语言，2x2 网格等输入不会生效。
@@ -1677,8 +1708,8 @@ document.getElementById("prompt").addEventListener("keydown", e => {
         # 对外离线演示：口径如实说明「预生成回放、不开放实时仿真」，页面其余
         # 功能（沙盘库/历史 case/三视图/多轮/双地图/对比）与 B 版完全一致。
         page = page.replace(
-            '<span class="badge">真实 SUMO 双策略仿真 · 一次性完整轨迹</span>',
-            '<span class="badge">预生成实验回放 · 不开放实时仿真</span>',
+            '  <div class="mode-tabs"',
+            '  <span class="badge">预生成实验回放 · 不开放实时仿真</span>\n  <div class="mode-tabs"',
         )
         # 远端新版把旧 mode-hint 文案换成了 mode-note；这里在对话舱头部追加
         # 一条离线说明，锚点用稳定的 h2（两种版本都唯一）。

@@ -1232,7 +1232,7 @@ export default function TrafficCanvas({
         ref={canvasRef}
         className="traffic-canvas"
         onClick={handleClick}
-        aria-label="SUMO 车辆与信号实时地图（滚轮缩放、中键或左键拖动平移、双击复位）"
+        aria-label="SUMO 车辆与信号实时地图"
       />
       <div
         style={{
@@ -1252,9 +1252,6 @@ export default function TrafficCanvas({
         <button style={hudBtn} onClick={() => zoomBy(0.8)} title="缩小">－</button>
         <button style={{ ...hudBtn, width: "auto", padding: "0 6px" }}
                 onClick={resetView} title="恢复默认视野">复位</button>
-        <span style={{ opacity: 0.68, marginLeft: 3 }}>
-          滚轮缩放 · 拖动平移 · 双击复位
-        </span>
       </div>
     </div>
   );
