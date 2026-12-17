@@ -395,6 +395,25 @@ def render_index(offline: bool = False) -> str:
   th { background:#f1f5f3; color:var(--sub); font-weight:600; }
   td.delta-down { color:var(--green); } td.delta-up { color:var(--warn); }
   .cond { font-size:11px; color:var(--sub); margin:8px 0 0; }
+  details.summary-box { margin-top:14px; border:1px solid var(--border);
+      border-radius:8px; background:#fff; }
+  details.summary-box[hidden] { display:none; }
+  details.summary-box summary { cursor:pointer; padding:10px 14px; font-size:13px;
+      color:var(--green-d); font-weight:600; list-style:none; user-select:none; }
+  details.summary-box summary::-webkit-details-marker { display:none; }
+  details.summary-box summary::before { content:"▸"; display:inline-block; margin-right:7px;
+      transition:transform .15s; }
+  details.summary-box[open] summary::before { transform:rotate(90deg); }
+  .summary-body { padding:0 16px 16px; }
+  .summary-body h4 { font-size:13px; margin:12px 0 4px; color:var(--ink); }
+  .summary-body p { font-size:12px; line-height:1.7; margin:6px 0; color:var(--sub); }
+  .summary-body table { margin:8px 0; }
+  .summary-body th, .summary-body td { padding:6px 9px; }
+  .summary-dl-row { margin-top:12px; display:flex; align-items:center; gap:10px; }
+  .summary-dl { background:#fff; border:1px solid var(--green); color:var(--green-d);
+      border-radius:5px; padding:6px 12px; font-size:12px; cursor:pointer; }
+  .summary-dl:hover { background:#edf5f2; }
+  .summary-hint { font-size:11px; color:var(--sub); }
   .status { font-size:12px; color:var(--green); margin-left:6px; }
   .status.busy { color:var(--warn); }
   .status.err { color:#b3372b; }
@@ -673,6 +692,16 @@ def render_index(offline: bool = False) -> str:
       <h2>实验结果对比</h2>
       <div id="compare">正在加载内置对比数据…</div>
       <p class="cond" id="cond"></p>
+      <details class="summary-box" id="summaryBox" hidden>
+        <summary>实验小结</summary>
+        <div class="summary-body">
+          <div id="summaryMd"></div>
+          <div class="summary-dl-row">
+            <button class="summary-dl" id="summaryDl" onclick="downloadSummary()">下载 Markdown</button>
+            <span class="summary-hint" id="summaryHint"></span>
+          </div>
+        </div>
+      </details>
     </section>
   </section>
 </div>
@@ -872,6 +901,77 @@ function addMsg(who, html) {
   return d;   // 过程可见：拿到这条"生成中"气泡，便于原地滚动更新步骤
 }
 function esc(s) { return String(s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+// ---------- 实验小结：/api/summary/<case_id> 现场生成 Markdown，可下载 ----------
+let SUMMARY_MD = "";
+let SUMMARY_CASE = "";
+
+// 极简 Markdown 预览：只处理标题 / 表格 / 粗体，不引外部库。
+function renderMarkdownLite(md) {
+  const lines = String(md || "").split(/\r?\n/);
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*\|/.test(line)) {
+      const rows = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) {
+        const cells = lines[i].trim().replace(/^\||\|$/g, "").split("|").map(s => s.trim());
+        if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells);
+        i++;
+      }
+      if (rows.length) {
+        out.push("<table><thead><tr>" +
+          rows[0].map(c => "<th>" + esc(c) + "</th>").join("") +
+          "</tr></thead><tbody>" +
+          rows.slice(1).map(r => "<tr>" +
+            r.map(c => "<td>" + esc(c) + "</td>").join("") + "</tr>").join("") +
+          "</tbody></table>");
+      }
+      continue;
+    }
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (h) { out.push("<h4>" + esc(h[2]) + "</h4>"); i++; continue; }
+    if (!line.trim()) { i++; continue; }
+    const para = [line.trim()];
+    i++;
+    while (i < lines.length && lines[i].trim() && !/^\s*\|/.test(lines[i]) && !/^#{1,4}\s/.test(lines[i])) {
+      para.push(lines[i].trim()); i++;
+    }
+    out.push("<p>" + esc(para.join(" ")).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>") + "</p>");
+  }
+  return out.join("");
+}
+
+async function loadSummary(caseId) {
+  const box = document.getElementById("summaryBox");
+  SUMMARY_MD = "";
+  SUMMARY_CASE = caseId || "";
+  box.hidden = true;
+  if (!caseId) return;
+  try {
+    const res = await fetch(withSC("/api/summary/" + encodeURIComponent(caseId)), {cache:"no-store"});
+    const d = await res.json();
+    if (!res.ok || !d.ok || !d.md) return;
+    SUMMARY_MD = d.md;
+    document.getElementById("summaryMd").innerHTML = renderMarkdownLite(d.md);
+    document.getElementById("summaryHint").textContent = "由本轮真实指标生成 · " + caseId;
+    box.hidden = false;
+  } catch (e) { /* 小结是附加功能，失败静默，不挡主流程 */ }
+}
+
+function downloadSummary() {
+  if (!SUMMARY_MD) return;
+  const blob = new Blob([SUMMARY_MD], {type:"text/markdown;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "实验小结_" + (SUMMARY_CASE || "latest") + ".md";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 // ---------- 连续对话：上下文 / 改动回显 / 建议 chips ----------
 // LAST 仅在 kind=run 成功后更新；kind=answer 不碰它，追问不会冲掉上一轮参数。
@@ -1133,6 +1233,9 @@ async function loadHistoryIndex() {
     HISTORY_ROWS = rows.slice(0, 30);
     renderHistoryList();
     if (panel) panel.hidden = false;
+    // 首页首次打开就用最新一条历史 case 带出小结，打开即可看到效果；
+    // 之后跑新仿真或点开别的 case 会覆盖。
+    if (!LAST && rows.length) loadSummary(rows[0].case_id);
   } catch (e) {
     // 接口未上线：整块隐藏，绝不挡住主流程
     if (panel) panel.hidden = true;
@@ -1157,6 +1260,7 @@ async function loadHistoryRun(caseId) {
     resetMapTitles();
     setSignalLegend(true);
     if (d.compare) renderCompare(d.compare);
+    loadSummary(caseId);
     const meta = HISTORY_ROWS.find(x => x.case_id === caseId) || {};
     const fallbackDiag = d.diagnosis || historyFallbackDiag(d.compare && d.compare.rows);
     if (fallbackDiag) document.getElementById("diagnosis").textContent = fallbackDiag;
@@ -1296,7 +1400,10 @@ async function loadShowcase(id) {
     const res = await fetch(withSC(
       "/showcase-data/" + encodeURIComponent(id) + "/compare.json"
     ), {cache:"no-store"});
-    if (res.ok) renderCompare(await res.json());
+    if (res.ok) {
+      renderCompare(await res.json());
+      loadSummary(id);   // 历史 case 切换时同步刷新实验小结
+    }
   } catch (err) { /* 指标表可选，失败不影响地图回放 */ }
 }
 
@@ -1363,6 +1470,8 @@ function renderSandboxParams(c) {
 async function loadSandbox(id) {
   const c = SANDBOX_CARDS.find(x => x.id === id);
   if (!c) return;
+  // 沙盘只有预生成回放帧、无指标对比数据，隐藏小结块，避免停留在上一场景的旧内容。
+  loadSummary("");
   currentSandboxId = id;
   // 切回主工作台（live 布局）承载回放，不跳转网址
   setMode("live");
@@ -1511,6 +1620,7 @@ async function run(opts) {
         bundle: data.cases.static, workzone: data.workzone}, "*");
 
     renderCompare(data.compare);
+    loadSummary(data.case_id);
     document.getElementById("diagnosis").textContent = data.diagnosis;
     renderLog(data);
 
@@ -2191,6 +2301,36 @@ def build_handler(offline: bool = False):
                     self._json({"ok": False, "error": "无此历史记录"}, status=404)
                     return
                 self._json(detail, compact=True)
+                return
+
+            # ---------- 实验小结：读 compare.json 现场生成 Markdown（不联网、不重跑） ----------
+            if path.startswith("/api/summary/"):
+                case_id = unquote(path[len("/api/summary/"):]).strip("/")
+                if not case_id or any(ch in case_id for ch in ("/", "\\", "..")):
+                    self._json({"ok": False, "error": "无效 case_id"}, status=400)
+                    return
+                # 两类来源：实时仿真产物 runs/chat_sim，历史 case 回放 demo/showcase。
+                # case_id 已过滤路径字符，逐类找第一个存在的 compare.json。
+                cmp_path = None
+                for root in (CHAT_RUNS_DIR, SHOWCASE_DIR):
+                    candidate = (root / case_id / "compare.json").resolve()
+                    if candidate.is_file() and root.resolve() in candidate.parents:
+                        cmp_path = candidate
+                        break
+                if cmp_path is None:
+                    self._json({"ok": False, "error": "无此实验数据"}, status=404)
+                    return
+                cmp_ = _read_json_file(cmp_path)
+                if not isinstance(cmp_, dict):
+                    self._json({"ok": False, "error": "实验数据格式异常"}, status=400)
+                    return
+                try:
+                    from t5.summary import build_summary
+                    md = build_summary(comparison=cmp_)
+                except Exception as exc:
+                    self._json({"ok": False, "error": f"小结生成失败: {exc}"}, status=500)
+                    return
+                self._json({"ok": True, "md": md})
                 return
 
             if path.startswith("/data/"):
